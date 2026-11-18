@@ -1,4 +1,4 @@
-const DEFAULT_SERVER_URL = location.protocol.startsWith('http') ? location.origin : 'https://discordgr.onrender.com';
+const DEFAULT_SERVER_URL = location.protocol.startsWith('http') ? location.origin : 'http://localhost:3000';
 
 let socket;
 let myUser = null;

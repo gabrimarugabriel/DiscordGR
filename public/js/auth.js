@@ -1,0 +1,192 @@
+// Tela de entrada: login por ID, criação de conta, recuperação e troca de senha vencida.
+const authState = { regMode: 'fixed', recMode: 'fixed', expMode: 'temp', ticket: null, remember: true };
+
+function showAuthForm(name) {
+  ['login', 'register', 'recover', 'expired'].forEach(n => $(`#form-${n}`).classList.toggle('hidden', n !== name));
+  $('#auth-credentials').classList.add('hidden');
+  const f = $(`#form-${name} input`);
+  if (f) setTimeout(() => f.focus(), 20);
+}
+
+function showAuth() {
+  $('#auth').classList.remove('hidden');
+  $('#app').classList.add('hidden');
+  showAuthForm('login');
+}
+
+function saveToken(token, remember = true) {
+  S.token = token;
+  localStorage.removeItem('dgr_token');
+  sessionStorage.removeItem('dgr_token');
+  (remember ? localStorage : sessionStorage).setItem('dgr_token', token);
+}
+
+function clearToken() {
+  S.token = '';
+  localStorage.removeItem('dgr_token');
+  sessionStorage.removeItem('dgr_token');
+}
+
+// garante conexão com o endereço digitado antes de mandar o formulário
+function ensureConnected() {
+  const url = ($('#server-url').value.trim() || DEFAULT_URL).replace(/\/+$/, '');
+  return new Promise((resolve) => {
+    if (S.socket && S.socket.connected && S.serverUrl === url) return resolve(true);
+    const sock = connect(url);
+    const t = setTimeout(() => { toast(`Não foi possível conectar em ${url}.`, 'error'); resolve(false); }, 6000);
+    sock.once('connect', () => { clearTimeout(t); resolve(true); });
+  });
+}
+
+function bindSegmented(id, key, onChange) {
+  $$(`#${id} .seg`).forEach(b => b.onclick = () => {
+    $$(`#${id} .seg`).forEach(x => x.classList.toggle('active', x === b));
+    authState[key] = b.dataset.mode;
+    onChange?.(b.dataset.mode);
+  });
+}
+
+function passwordScore(pw) {
+  let s = 0;
+  if (pw.length >= 8) s++;
+  if (pw.length >= 12) s++;
+  if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) s++;
+  if (/[0-9]/.test(pw)) s++;
+  if (/[^A-Za-z0-9]/.test(pw)) s++;
+  return Math.min(4, s);
+}
+
+function setBusy(form, busy) {
+  const b = form.querySelector('button[type=submit]');
+  if (b) { b.disabled = busy; b.classList.toggle('loading', busy); }
+}
+
+// Exibe ID, senha temporária e códigos de recuperação (uma única vez)
+function showCredentials({ id, tempPassword, passwordExpiresAt, recoveryCodes, title, intro, onContinue }) {
+  ['login', 'register', 'recover', 'expired'].forEach(n => $(`#form-${n}`).classList.add('hidden'));
+  const box = $('#auth-credentials');
+  box.classList.remove('hidden');
+  const fileText = [
+    'DiscordGR — guarde este arquivo em um lugar seguro',
+    `Servidor: ${S.serverUrl}`,
+    `ID da conta: #${id}`,
+    tempPassword ? `Senha temporária: ${tempPassword} (vence em ${new Date(passwordExpiresAt).toLocaleDateString('pt-BR')})` : '',
+    recoveryCodes?.length ? '\nCódigos de recuperação (cada um funciona uma vez):\n' + recoveryCodes.join('\n') : ''
+  ].filter(Boolean).join('\n');
+  box.innerHTML = `
+    <h1>${esc(title || 'Sua conta está pronta')}</h1>
+    <p class="muted">${esc(intro || 'Guarde estas informações. Elas não serão mostradas de novo.')}</p>
+    <div class="id-card">
+      <span class="id-label">Seu ID</span>
+      <span class="id-number">#${esc(id)}</span>
+      <button class="btn sm" type="button" id="cred-copy-id">${icon('copy', 15)} Copiar</button>
+    </div>
+    ${tempPassword ? `<div class="secret-row"><div><span class="muted small">Senha temporária · vence ${esc(fmtRelative(passwordExpiresAt))}</span><code class="secret">${esc(tempPassword)}</code></div><button class="btn sm" type="button" id="cred-copy-pw">${icon('copy', 15)}</button></div>` : ''}
+    ${recoveryCodes?.length ? `<div class="codes"><span class="muted small">Códigos de recuperação — usados no "Esqueci a senha"</span><div class="code-grid">${recoveryCodes.map(c => `<code>${esc(c)}</code>`).join('')}</div></div>` : ''}
+    <div class="row gap">
+      <button class="btn" type="button" id="cred-download">${icon('download', 16)} Baixar .txt</button>
+    </div>
+    <label class="check"><input type="checkbox" id="cred-ok" /> Guardei meu ID${tempPassword ? ', a senha' : ''}${recoveryCodes?.length ? ' e os códigos' : ''}</label>
+    <button class="btn primary wide" type="button" id="cred-continue" disabled>Continuar</button>`;
+  $('#cred-copy-id').onclick = () => copyText(`#${id}`, 'ID copiado.');
+  if (tempPassword) $('#cred-copy-pw').onclick = () => copyText(tempPassword, 'Senha copiada.');
+  $('#cred-download').onclick = () => download(`discordgr-conta-${id}.txt`, fileText);
+  $('#cred-ok').onchange = (e) => { $('#cred-continue').disabled = !e.target.checked; };
+  $('#cred-continue').onclick = onContinue;
+}
+
+async function resumeSession() {
+  if (!S.token) return showAuth();
+  const res = await rpc('auth:resume', { token: S.token }, { silent: true });
+  if (!res.ok) {
+    if (res.error !== 'timeout') { clearToken(); showAuth(); if (res.error) toast(res.error, 'error'); }
+    return;
+  }
+  bootApp(res);
+}
+
+function initAuth() {
+  $('#server-url').value = S.serverUrl;
+  $$('[data-auth-go]').forEach(b => b.onclick = () => showAuthForm(b.dataset.authGo));
+  $$('[data-toggle-pw]').forEach(b => b.onclick = () => {
+    const inp = $('#' + b.dataset.togglePw);
+    inp.type = inp.type === 'password' ? 'text' : 'password';
+    b.innerHTML = icon(inp.type === 'password' ? 'eye' : 'eye-off', 18);
+  });
+
+  bindSegmented('reg-mode', 'regMode', (m) => {
+    $('#reg-pw-field').classList.toggle('hidden', m === 'temp');
+    $('#reg-temp-note').classList.toggle('hidden', m !== 'temp');
+  });
+  bindSegmented('rec-mode', 'recMode', (m) => $('#rec-pw-field').classList.toggle('hidden', m === 'temp'));
+  bindSegmented('exp-mode', 'expMode', (m) => $('#exp-pw-field').classList.toggle('hidden', m === 'temp'));
+
+  $('#reg-password').oninput = (e) => {
+    const sc = passwordScore(e.target.value);
+    const m = $('#reg-meter');
+    m.style.width = `${(sc / 4) * 100}%`;
+    m.dataset.score = sc;
+    $('#reg-hint').textContent = ['Mínimo de 8 caracteres, com letras e números.', 'Fraca', 'Razoável', 'Boa', 'Forte'][sc];
+  };
+
+  // Entrar
+  $('#form-login').onsubmit = async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    setBusy(form, true);
+    if (!(await ensureConnected())) return setBusy(form, false);
+    authState.remember = $('#login-remember').checked;
+    const res = await rpc('auth:login', { id: $('#login-id').value, password: $('#login-password').value });
+    setBusy(form, false);
+    if (!res.ok) return;
+    if (res.passwordExpired) { authState.ticket = res.ticket; return showAuthForm('expired'); }
+    saveToken(res.token, authState.remember);
+    $('#login-password').value = '';
+    resumeSession();
+  };
+
+  // Criar conta
+  $('#form-register').onsubmit = async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    setBusy(form, true);
+    if (!(await ensureConnected())) return setBusy(form, false);
+    const res = await rpc('auth:register', { displayName: $('#reg-name').value, passwordMode: authState.regMode, password: $('#reg-password').value });
+    setBusy(form, false);
+    if (!res.ok) return;
+    $('#reg-password').value = '';
+    showCredentials({
+      ...res,
+      intro: res.isCreator ? 'Você é o #1: o criador do DiscordGR, dono do servidor principal e com GR vitalício. Guarde estas informações.' : undefined,
+      onContinue: () => { saveToken(res.token, true); resumeSession(); }
+    });
+  };
+
+  // Recuperar
+  $('#form-recover').onsubmit = async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    setBusy(form, true);
+    if (!(await ensureConnected())) return setBusy(form, false);
+    const res = await rpc('auth:recover', { id: $('#rec-id').value, code: $('#rec-code').value, mode: authState.recMode, newPassword: $('#rec-password').value });
+    setBusy(form, false);
+    if (!res.ok) return;
+    $('#rec-password').value = '';
+    const go = () => { saveToken(res.token, true); resumeSession(); };
+    if (res.tempPassword) showCredentials({ ...res, title: 'Senha trocada', intro: `Você ainda tem ${res.codesLeft} código(s) de recuperação. Todas as outras sessões foram desconectadas.`, onContinue: go });
+    else { toast(`Senha trocada. Restam ${res.codesLeft} código(s) de recuperação.`); go(); }
+  };
+
+  // Senha temporária vencida
+  $('#form-expired').onsubmit = async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    setBusy(form, true);
+    const res = await rpc('auth:change-expired', { ticket: authState.ticket, mode: authState.expMode, newPassword: $('#exp-password').value });
+    setBusy(form, false);
+    if (!res.ok) { if (/expirou/.test(res.error || '')) showAuthForm('login'); return; }
+    const go = () => { saveToken(res.token, authState.remember); resumeSession(); };
+    if (res.tempPassword) showCredentials({ ...res, title: 'Nova senha temporária', intro: 'Guarde a nova senha. Ela vale por 7 dias.', onContinue: go });
+    else go();
+  };
+}

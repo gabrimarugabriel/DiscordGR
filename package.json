@@ -1,7 +1,7 @@
 {
   "name": "discordgr",
-  "version": "2.0.0",
-  "description": "DiscordGR - Comunicacao, Cargos, Loja e Transmissao 4K 120fps",
+  "version": "3.0.0",
+  "description": "DiscordGR - conversas, calls, loja e GR",
   "main": "electron-main.js",
   "scripts": {
     "server": "node server.js",
@@ -15,8 +15,8 @@
     "socket.io-client": "^4.7.5"
   },
   "devDependencies": {
-    "electron": "^32.0.0",
-    "electron-builder": "^25.0.0"
+    "electron": "^45.3.4",
+    "electron-builder": "^26.0.0"
   },
   "build": {
     "appId": "com.discordgr.app",
