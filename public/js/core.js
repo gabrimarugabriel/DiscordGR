@@ -1,0 +1,386 @@
+// Núcleo do cliente: estado, conexão, utilitários de interface.
+// A interface é servida pelo próprio servidor; o endereço dele é o da página.
+const SERVED_BY_SERVER = location.protocol.startsWith('http');
+const DEFAULT_URL = SERVED_BY_SERVER ? location.origin : (localStorage.getItem('dgr_url') || 'http://localhost:3000');
+
+// "serial" do aparelho (no app vem do Windows; no navegador é um ID guardado)
+function deviceId() {
+  if (window.electronAPI?.deviceId) return window.electronAPI.deviceId;
+  let id = localStorage.getItem('dgr_device');
+  if (!id) { id = 'web-' + Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join(''); localStorage.setItem('dgr_device', id); }
+  return id;
+}
+const fmtLimit = (mb) => (mb >= 1024 ? `${(mb / 1024).toLocaleString('pt-BR')} GB` : `${mb} MB`);
+
+const S = {
+  socket: null,
+  serverUrl: DEFAULT_URL,
+  token: localStorage.getItem('dgr_token') || sessionStorage.getItem('dgr_token') || '',
+  me: null,
+  profiles: {},
+  servers: [],
+  groups: [],
+  shop: null,
+  permissions: [],
+  games: [],
+  fileLimitMB: 500,
+  loadedVersion: null,
+  updatePending: false,
+  view: 'home',
+  homeTab: 'online',
+  activeServerId: null,
+  activeChannelId: null,
+  lastChannelByServer: JSON.parse(localStorage.getItem('dgr_last_channels') || '{}'),
+  channelCache: new Map(),   // channelId -> {list, hasMore}
+  unread: new Map(),         // channelId -> {count, mention, serverId}
+  voiceStates: {},           // channelId -> [{socketId, uid, muted, deafened, streaming}]
+  typing: new Map(),         // uid -> timeout
+  ready: false
+};
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const esc = escapeHtml;
+
+// ---------- conexão ----------
+function connect(url) {
+  if (S.socket) { S.socket.removeAllListeners(); S.socket.disconnect(); }
+  S.serverUrl = url.replace(/\/+$/, '');
+  localStorage.setItem('dgr_url', S.serverUrl);
+  S.socket = io(S.serverUrl, { transports: ['websocket', 'polling'], reconnectionDelayMax: 4000, auth: { device: deviceId(), shell: window.electronAPI?.shellVersion || null } });
+  bindSocketEvents(S.socket);
+  return S.socket;
+}
+
+function rpc(event, data = {}, { silent = false, timeout = 12000 } = {}) {
+  return new Promise((resolve) => {
+    if (!S.socket) return resolve({ ok: false, error: 'Sem conexão.' });
+    let done = false;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      if (!silent) toast('O servidor não respondeu. Verifique a conexão.', 'error');
+      resolve({ ok: false, error: 'timeout' });
+    }, timeout);
+    S.socket.emit(event, data, (res) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      res = res || { ok: false, error: 'Resposta vazia.' };
+      if (!res.ok && !silent && res.error) toast(res.error, 'error');
+      if (res.ok && res.text && !silent) toast(res.text);
+      resolve(res);
+    });
+  });
+}
+
+const asset = (p) => (!p ? '' : /^(https?:|data:|blob:)/.test(p) ? p : S.serverUrl + p);
+const uploadUrl = (id) => `${S.serverUrl}/uploads/${id}`;
+
+// ---------- formatação ----------
+function fmtTime(ts) { return new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); }
+function fmtDay(ts) {
+  const d = new Date(ts), today = new Date();
+  const y = new Date(); y.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return 'Hoje';
+  if (d.toDateString() === y.toDateString()) return 'Ontem';
+  return d.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: d.getFullYear() !== today.getFullYear() ? 'numeric' : undefined });
+}
+function fmtStamp(ts) {
+  const day = fmtDay(ts);
+  return (day === 'Hoje' || day === 'Ontem' ? `${day} às ` : `${new Date(ts).toLocaleDateString('pt-BR')} `) + fmtTime(ts);
+}
+function fmtSize(b) {
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(0)} KB`;
+  if (b < 1024 * 1024 * 1024) return `${(b / 1024 / 1024).toFixed(1).replace('.', ',')} MB`;
+  return `${(b / 1024 / 1024 / 1024).toFixed(2).replace('.', ',')} GB`;
+}
+const fmtNum = (n) => Number(n || 0).toLocaleString('pt-BR');
+function fmtRelative(ts) {
+  const diff = ts - Date.now();
+  const days = Math.round(diff / 86400000);
+  if (Math.abs(days) >= 1) return days > 0 ? `em ${days} dia${days > 1 ? 's' : ''}` : `há ${-days} dia${days < -1 ? 's' : ''}`;
+  const h = Math.round(diff / 3600000);
+  return h > 0 ? `em ${h} h` : 'em breve';
+}
+
+// ---------- perfis, nomes e avatares ----------
+function prof(uid) {
+  return S.profiles[uid] || { id: String(uid), displayName: `#${uid}`, avatar: '', equipped: {}, status: 'offline', gr: 'none' };
+}
+const shopItem = (id) => S.shop?.items.find(i => i.id === id);
+
+const AVATAR_TINTS = ['#8b7cf6', '#4fb3d9', '#4fd1a5', '#f2a65a', '#ef7aa1', '#a3b1ff', '#6fc7b0', '#d68cf2'];
+function tintFor(uid) { let h = 0; for (const ch of String(uid)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return AVATAR_TINTS[h % AVATAR_TINTS.length]; }
+function initials(name) {
+  const parts = String(name || '?').trim().split(/\s+/);
+  return ((parts[0]?.[0] || '?') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+}
+
+function avatarHtml(uid, size = 36, { status = false, speaking = false, cls = '' } = {}) {
+  const p = prof(uid);
+  const frame = p.equipped?.frame ? `frame ${p.equipped.frame}` : '';
+  const inner = p.isSystem
+    ? `<span class="av-sys">${icon('sparkle', size * 0.5)}</span>`
+    : p.avatar ? `<img src="${esc(asset(p.avatar))}" alt="" loading="lazy" />` : `<span>${esc(initials(p.displayName))}</span>`;
+  const dot = status ? `<i class="status-dot s-${esc(p.status || 'offline')}"></i>` : '';
+  return `<div class="avatar ${frame} ${cls}" style="--s:${size}px;--tint:${tintFor(uid)}" data-avatar="${esc(uid)}">${inner}${dot}</div>`;
+}
+
+function badgesHtml(uid) {
+  const p = prof(uid);
+  let out = '';
+  if (p.isCreator) out += `<span class="badge-ico creator" title="Criador do DiscordGR">${icon('crown', 13)}</span>`;
+  if (p.gr && p.gr !== 'none') out += `<span class="badge-ico gr" title="${p.gr === 'plus' ? 'GR' : 'GR Lite'}">${icon('gem', 13)}</span>`;
+  const b = p.equipped?.badge && shopItem(p.equipped.badge);
+  if (b) out += `<span class="badge-ico bdg" title="${esc(b.name)}">${b.image ? `<img class="bdg-img" src="${esc(asset(b.image))}" alt="" />` : icon(b.icon, 13)}</span>`;
+  return out;
+}
+
+function nameHtml(uid, { color = '', withBadges = true, tag = 'span' } = {}) {
+  const p = prof(uid);
+  const style = p.equipped?.nameColor ? '' : color ? `style="color:${esc(color)}"` : '';
+  return `<${tag} class="uname ${esc(p.equipped?.nameColor || '')}" ${style} data-user="${esc(uid)}">${esc(p.displayName)}</${tag}>${withBadges ? badgesHtml(uid) : ''}`;
+}
+
+const STATUS_LABEL = { online: 'Disponível', idle: 'Ausente', dnd: 'Não perturbe', invisible: 'Invisível', offline: 'Offline' };
+
+// ---------- servidores e permissões ----------
+const activeServer = () => S.servers.find(s => s.id === S.activeServerId) || null;
+function canI(perm, srv = activeServer()) {
+  if (!srv) return false;
+  return srv.myPerms?.includes(perm) || srv.myPerms?.includes('ADMINISTRATOR');
+}
+function topRole(srv, uid) {
+  if (!srv) return null;
+  const mine = srv.members?.[uid] || [];
+  let best = null;
+  srv.roles.forEach((r, i) => { if (r.id !== 'role-everyone' && mine.includes(r.id)) best = { ...r, pos: i }; });
+  return best;
+}
+function findChannel(channelId) {
+  for (const s of S.servers) { const c = s.channels.find(x => x.id === channelId); if (c) return { srv: s, ch: c }; }
+  return null;
+}
+function dmChannelId(otherId) { return 'dm:' + [S.me.id, String(otherId)].sort((a, b) => a - b).join(':'); }
+function dmOther(channelId) { return channelId.split(':').slice(1).find(x => x !== S.me.id); }
+
+// ---------- toasts ----------
+function toast(text, kind = 'info') {
+  const box = $('#toasts');
+  const el = document.createElement('div');
+  el.className = `toast ${kind}`;
+  el.innerHTML = `${icon(kind === 'error' ? 'triangle-alert' : kind === 'gem' ? 'gem' : 'check', 16)}<span>${esc(text)}</span>`;
+  box.appendChild(el);
+  setTimeout(() => el.classList.add('out'), 3600);
+  setTimeout(() => el.remove(), 4000);
+}
+
+// ---------- modais ----------
+const modalStack = [];
+function openModal({ title = '', body = '', size = '', actions = [], onMount, onClose, dismissable = true, cls = '' }) {
+  const wrap = document.createElement('div');
+  wrap.className = 'modal-backdrop';
+  wrap.innerHTML = `<div class="modal ${size} ${cls}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      ${title ? `<header class="modal-head"><h2>${esc(title)}</h2>${dismissable ? `<button class="ghost-icon" data-close aria-label="Fechar">${icon('x', 18)}</button>` : ''}</header>` : ''}
+      <div class="modal-body">${body}</div>
+      ${actions.length ? `<footer class="modal-foot">${actions.map((a, i) => `<button class="btn ${a.kind || ''}" data-modal-action="${i}">${esc(a.label)}</button>`).join('')}</footer>` : ''}
+    </div>`;
+  $('#layer').appendChild(wrap);
+  const close = () => {
+    if (!wrap.isConnected) return;
+    wrap.classList.add('closing');
+    setTimeout(() => wrap.remove(), 140);
+    const i = modalStack.indexOf(api);
+    if (i >= 0) modalStack.splice(i, 1);
+    onClose?.();
+  };
+  const api = { el: wrap.firstElementChild, close, dismissable };
+  modalStack.push(api);
+  wrap.addEventListener('mousedown', (e) => { if (e.target === wrap && dismissable) close(); });
+  wrap.querySelectorAll('[data-close]').forEach(b => b.onclick = close);
+  wrap.querySelectorAll('[data-modal-action]').forEach(b => {
+    b.onclick = async () => {
+      const a = actions[Number(b.dataset.modalAction)];
+      if (!a.fn) return close();
+      b.disabled = true;
+      const res = await a.fn(api);
+      b.disabled = false;
+      if (res !== false) close();
+    };
+  });
+  hydrateIcons(wrap);
+  onMount?.(api);
+  const first = wrap.querySelector('input:not([type=hidden]):not([type=checkbox]), textarea, select');
+  if (first) setTimeout(() => first.focus(), 30);
+  return api;
+}
+
+function confirmDialog(title, text, { ok = 'Confirmar', danger = false } = {}) {
+  return new Promise((resolve) => {
+    let answered = false;
+    openModal({
+      title, size: 'sm',
+      body: `<p class="muted">${esc(text)}</p>`,
+      actions: [
+        { label: 'Cancelar', fn: () => { answered = true; resolve(false); } },
+        { label: ok, kind: danger ? 'danger' : 'primary', fn: () => { answered = true; resolve(true); } }
+      ],
+      onClose: () => { if (!answered) resolve(false); }
+    });
+  });
+}
+
+function promptDialog(title, { label = '', value = '', placeholder = '', ok = 'Salvar', maxlength = 100 } = {}) {
+  return new Promise((resolve) => {
+    let answered = false;
+    openModal({
+      title, size: 'sm',
+      body: `<label class="field"><span>${esc(label)}</span><input id="prompt-input" maxlength="${maxlength}" value="${esc(value)}" placeholder="${esc(placeholder)}" /></label>`,
+      actions: [
+        { label: 'Cancelar', fn: () => { answered = true; resolve(null); } },
+        { label: ok, kind: 'primary', fn: (m) => { answered = true; resolve(m.el.querySelector('#prompt-input').value.trim()); } }
+      ],
+      onMount: (m) => m.el.querySelector('#prompt-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') m.el.querySelector('[data-modal-action="1"]').click(); }),
+      onClose: () => { if (!answered) resolve(null); }
+    });
+  });
+}
+
+// ---------- menus de contexto / popovers ----------
+let openMenuEl = null;
+function closeMenu() { openMenuEl?.remove(); openMenuEl = null; }
+function openMenu(x, y, items, { header = '' } = {}) {
+  closeMenu();
+  const el = document.createElement('div');
+  el.className = 'menu';
+  el.innerHTML = header + items.filter(Boolean).map((it, i) => it === '-' ? '<div class="menu-sep"></div>'
+    : it.html ? `<div class="menu-html">${it.html}</div>`
+    : `<button class="menu-item ${it.danger ? 'danger' : ''}" data-i="${i}">${it.icon ? icon(it.icon, 16) : ''}<span>${esc(it.label)}</span>${it.hint ? `<kbd>${esc(it.hint)}</kbd>` : ''}</button>`).join('');
+  document.body.appendChild(el);
+  const list = items.filter(Boolean);
+  el.querySelectorAll('.menu-item').forEach(b => b.onclick = (e) => { const it = list[Number(b.dataset.i)]; closeMenu(); it.fn?.(e); });
+  const r = el.getBoundingClientRect();
+  el.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
+  el.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
+  openMenuEl = el;
+  return el;
+}
+document.addEventListener('mousedown', (e) => { if (openMenuEl && !openMenuEl.contains(e.target)) closeMenu(); });
+window.addEventListener('blur', closeMenu);
+
+let popEl = null;
+function closePop() { popEl?.remove(); popEl = null; }
+function openPopover(anchorRect, html, { cls = '', side = 'right' } = {}) {
+  closePop();
+  const el = document.createElement('div');
+  el.className = `popover ${cls}`;
+  el.innerHTML = html;
+  document.body.appendChild(el);
+  hydrateIcons(el);
+  const r = el.getBoundingClientRect();
+  let x = side === 'right' ? anchorRect.right + 10 : side === 'left' ? anchorRect.left - r.width - 10 : anchorRect.left;
+  let y = side === 'top' ? anchorRect.top - r.height - 10 : anchorRect.top;
+  x = Math.max(8, Math.min(x, innerWidth - r.width - 8));
+  y = Math.max(8, Math.min(y, innerHeight - r.height - 8));
+  el.style.left = x + 'px';
+  el.style.top = y + 'px';
+  popEl = el;
+  return el;
+}
+document.addEventListener('mousedown', (e) => { if (popEl && !popEl.contains(e.target) && !e.target.closest('[data-user],[data-avatar]')) closePop(); });
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (openMenuEl) return closeMenu();
+  if (popEl) return closePop();
+  const top = modalStack[modalStack.length - 1];
+  if (top && top.dismissable) top.close();
+});
+
+// ---------- emoji picker ----------
+const EMOJI_SETS = {
+  'Rostos': '😀 😃 😄 😁 😆 😅 🤣 😂 🙂 😉 😊 😇 🥰 😍 🤩 😘 😋 😛 😜 🤪 🤗 🤭 🤫 🤔 🫡 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 😮‍💨 😌 😔 😪 😴 😷 🤒 🥵 🥶 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 🥺 🥹 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 💀 🤡 👻 👽 🤖 💩',
+  'Gestos': '👍 👎 👊 ✊ 🤛 🤜 👏 🙌 🫶 👐 🤲 🤝 🙏 ✌️ 🤞 🫰 🤟 🤘 👌 🤌 🤏 👈 👉 👆 👇 ☝️ ✋ 🤚 🖐️ 🖖 👋 🤙 💪 🫡 👀 🧠',
+  'Coisas': '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❤️‍🔥 💯 💥 💫 ⭐ 🌟 ✨ ⚡ 🔥 🎉 🎊 🎁 🏆 🥇 🎮 🕹️ 🎧 🎤 🎵 🎶 📌 📎 🔗 💎 👑 🚀 🛸 🌈 ☀️ 🌙 ☁️ 🌧️ ❄️ 🍕 🍔 🍟 🌮 🍿 🍩 🍪 🍫 ☕ 🧃 🍺',
+  'Símbolos': '✅ ❌ ⚠️ ❓ ❗ 💤 🆗 🆒 🆕 🔴 🟠 🟡 🟢 🔵 🟣 ⚫ ⚪ ➕ ➖ ➗ ✖️ 💲 ♻️ 🔒 🔓 🔔 🔕'
+};
+function openEmojiPicker(anchorRect, onPick) {
+  const recents = JSON.parse(localStorage.getItem('dgr_recent_emojis') || '["👍","😂","❤️","🔥","👀","🎉"]');
+  const section = (title, list) => `<div class="emoji-sec"><div class="emoji-title">${esc(title)}</div><div class="emoji-grid">${list.map(e => `<button class="emoji" data-emoji="${esc(e)}">${e}</button>`).join('')}</div></div>`;
+  const html = `<input class="emoji-search" placeholder="Buscar categoria…" /><div class="emoji-scroll">${section('Recentes', recents)}${Object.entries(EMOJI_SETS).map(([t, l]) => section(t, l.split(' '))).join('')}</div>`;
+  const el = openPopover(anchorRect, html, { cls: 'emoji-pop', side: 'top' });
+  el.querySelector('.emoji-search').oninput = (e) => {
+    const q = e.target.value.toLowerCase();
+    el.querySelectorAll('.emoji-sec').forEach(s => { s.style.display = !q || s.querySelector('.emoji-title').textContent.toLowerCase().includes(q) ? '' : 'none'; });
+  };
+  el.querySelectorAll('[data-emoji]').forEach(b => b.onclick = () => {
+    const em = b.dataset.emoji;
+    localStorage.setItem('dgr_recent_emojis', JSON.stringify([em, ...recents.filter(x => x !== em)].slice(0, 16)));
+    onPick(em);
+    closePop();
+  });
+}
+
+// ---------- imagens ----------
+function readImage(file, { maxW, maxH, keepGif = false, quality = 0.88, crop = true } = {}) {
+  return new Promise((resolve, reject) => {
+    if (!file || !file.type.startsWith('image/')) return reject(new Error('Escolha uma imagem.'));
+    const fr = new FileReader();
+    fr.onerror = () => reject(new Error('Não foi possível ler a imagem.'));
+    fr.onload = () => {
+      if (keepGif && file.type === 'image/gif') {
+        if (file.size > 2.5 * 1024 * 1024) return reject(new Error('GIF grande demais (máx. 2,5 MB).'));
+        return resolve(fr.result);
+      }
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = maxW; c.height = maxH;
+        const g = c.getContext('2d');
+        // recorte central mantendo proporção (antes a imagem era esticada)
+        const scale = crop ? Math.max(maxW / img.width, maxH / img.height) : Math.min(maxW / img.width, maxH / img.height);
+        const w = img.width * scale, h = img.height * scale;
+        g.drawImage(img, (maxW - w) / 2, (maxH - h) / 2, w, h);
+        resolve(c.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = () => reject(new Error('Imagem inválida.'));
+      img.src = fr.result;
+    };
+    fr.readAsDataURL(file);
+  });
+}
+
+function pickFile(accept = 'image/*') {
+  return new Promise((resolve) => {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = accept;
+    inp.onchange = () => resolve(inp.files[0] || null);
+    inp.click();
+  });
+}
+
+function copyText(text, label = 'Copiado!') {
+  navigator.clipboard?.writeText(text).then(() => toast(label)).catch(() => toast('Não foi possível copiar.', 'error'));
+}
+
+function download(name, text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+function lightbox(src) {
+  openModal({ cls: 'lightbox', body: `<img src="${esc(src)}" alt="" /><a class="btn" href="${esc(src)}" download target="_blank" rel="noopener">${icon('download', 16)} Abrir original</a>` });
+}
+
+// notificações do sistema quando a janela está em segundo plano
+function desktopNotify(title, body) {
+  if (document.hasFocus() || S.me?.status === 'dnd') return;
+  if (!('Notification' in window)) return;
+  if (Notification.permission === 'granted') new Notification(title, { body, silent: true });
+}
