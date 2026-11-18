@@ -1,13 +1,14 @@
 {
   "name": "discordgr",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "DiscordGR - conversas, calls, loja e GR",
   "main": "electron-main.js",
   "scripts": {
     "server": "node server.js",
     "dev": "node --watch server.js",
     "start": "electron .",
-    "build": "electron-builder --win"
+    "build": "electron-builder --win",
+    "banco": "node scripts/banco.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
@@ -35,7 +36,8 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
-    }
+    },
+    "npmRebuild": false
   },
   "discordgr": {
     "serverUrl": "http://localhost:3000"
@@ -44,6 +46,7 @@
     "sharp": "^0.35.5",
     "nsfwjs": "^4.3.0",
     "@tensorflow/tfjs": "^4.22.0",
-    "@huggingface/transformers": "^4.3.2"
+    "@huggingface/transformers": "^4.3.2",
+    "better-sqlite3": "^12.4.1"
   }
 }

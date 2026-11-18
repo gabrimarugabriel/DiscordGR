@@ -138,6 +138,17 @@ app.whenReady().then(() => {
       captureAudio: CAPTURE_AUDIO ? 'excludeSelf' : 'unsupported', windowsBuild: windowsBuild()
     };
   });
+  // cópia da sessão fora do navegador: se o endereço do servidor mudar, o login continua salvo
+  ipcMain.on('session-get', (e) => {
+    const c = readConfig();
+    e.returnValue = { token: c.sessionToken || '', lastId: c.lastId || '' };
+  });
+  ipcMain.on('session-set', (_e, data) => {
+    const c = readConfig();
+    if (data && typeof data.token === 'string') c.sessionToken = data.token.slice(0, 200);
+    if (data && typeof data.lastId === 'string') c.lastId = data.lastId.replace(/\D/g, '').slice(0, 12);
+    try { writeConfig(c); } catch {}
+  });
   ipcMain.handle('set-server-url', (_e, url) => {
     writeConfig({ ...readConfig(), serverUrl: normalizeUrl(url) });
     app.relaunch();

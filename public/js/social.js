@@ -300,7 +300,7 @@ function renderMembersPanel(panel) {
     const r = srv ? topRole(srv, uid) : null;
     const timed = srv && (srv.timeouts?.[uid] || 0) > Date.now();
     const sub = p.richPresence ? `${icon('swords', 11)} ${esc(p.richPresence.game)}` : esc(p.customStatus || '');
-    return `<div class="member ${off ? 'off' : ''}" data-user="${esc(uid)}">
+    return `<div class="member ${off ? 'off' : ''} ${nameplateClass(uid)}" data-user="${esc(uid)}">
       ${avatarHtml(uid, 32, { status: !off })}
       <div class="member-text"><span class="member-name">${nameHtml(uid, { color: r?.color })}${srv?.ownerId === uid ? `<span class="owner" title="Dono do servidor">${icon('crown', 12)}</span>` : ''}${timed ? `<span title="De castigo">${icon('timer', 12, 'dim')}</span>` : ''}</span>${sub ? `<small>${sub}</small>` : ''}</div>
     </div>`;

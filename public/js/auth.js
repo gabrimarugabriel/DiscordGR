@@ -12,6 +12,9 @@ function showAuth() {
   $('#auth').classList.remove('hidden');
   $('#app').classList.add('hidden');
   showAuthForm('login');
+  const idInput = $('#login-id');
+  if (idInput && !idInput.value) idInput.value = lastUsedId();
+  if (idInput?.value) setTimeout(() => $('#login-password')?.focus(), 30);
 }
 
 function saveToken(token, remember = true) {
@@ -19,12 +22,24 @@ function saveToken(token, remember = true) {
   localStorage.removeItem('dgr_token');
   sessionStorage.removeItem('dgr_token');
   (remember ? localStorage : sessionStorage).setItem('dgr_token', token);
+  window.electronAPI?.saveSession?.({ token: remember ? token : '' });
+}
+
+// lembra o último ID usado para já vir preenchido na tela de entrada
+function rememberLastId(id) {
+  if (!id) return;
+  try { localStorage.setItem('dgr_last_id', String(id)); } catch {}
+  window.electronAPI?.saveSession?.({ lastId: String(id) });
+}
+function lastUsedId() {
+  try { return localStorage.getItem('dgr_last_id') || window.electronAPI?.savedSession?.lastId || ''; } catch { return ''; }
 }
 
 function clearToken() {
   S.token = '';
   localStorage.removeItem('dgr_token');
   sessionStorage.removeItem('dgr_token');
+  window.electronAPI?.saveSession?.({ token: '' });
 }
 
 // garante conexão com o endereço digitado antes de mandar o formulário

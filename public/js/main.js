@@ -3,6 +3,7 @@
 function bootApp(data) {
   const firstBoot = !S.ready;
   S.me = data.me;
+  rememberLastId(data.me.id);
   S.profiles = data.profiles;
   S.servers = data.servers;
   S.groups = data.groups;
@@ -159,7 +160,7 @@ function renderSidebar() {
   const dmRows = (S.me.dms || []).filter(id => S.profiles[id]).map(id => {
     const cid = dmChannelId(id);
     const u = S.unread.get(cid);
-    return `<div class="side-item dm ${S.activeChannelId === cid ? 'active' : ''} ${u?.count ? 'unread' : ''}" data-open-dm="${esc(id)}">
+    return `<div class="side-item dm ${S.activeChannelId === cid ? 'active' : ''} ${u?.count ? 'unread' : ''} ${nameplateClass(id)}" data-open-dm="${esc(id)}">
       ${avatarHtml(id, 32, { status: true })}
       <div class="side-item-text"><span class="side-name">${esc(prof(id).displayName)}</span>${prof(id).customStatus ? `<span class="side-sub">${esc(prof(id).customStatus)}</span>` : ''}</div>
       ${u?.count ? `<span class="pill-badge">${u.count}</span>` : `<button class="ghost-icon xs hover-only" data-close-dm="${esc(id)}" title="Fechar conversa">${icon('x', 14)}</button>`}
@@ -224,7 +225,7 @@ function renderTopbar() {
   const bar = $('#topbar');
   const btn = (act, ic, title, active = false) => `<button class="ghost-icon ${active ? 'on' : ''}" data-act="${act}" title="${title}">${icon(ic, 19)}</button>`;
   if (S.view === 'shop') { bar.innerHTML = `<div class="tb-title">${icon('shopping-bag', 20)}<h1>Loja</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`; return; }
-  if (S.view === 'admin') { bar.innerHTML = `<div class="tb-title">${icon('diamond', 20)}<h1>Painel ADM</h1><span class="tb-topic">Só a equipe (IDs ${esc('1, 2 e 3')}) vê esta área</span></div>`; return; }
+  if (S.view === 'admin') { bar.innerHTML = `<div class="tb-title">${icon('diamond', 20)}<h1>Painel ADM</h1><span class="tb-topic">Só a equipe ADM do DiscordGR vê esta área</span></div>`; return; }
   if (S.view === 'gr') { bar.innerHTML = `<div class="tb-title">${icon('gem', 20)}<h1>GR</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`; return; }
   const cid = S.activeChannelId;
   if (!cid) {
@@ -331,6 +332,7 @@ function bindSocketEvents(sock) {
   sock.on('me:update', (me) => {
     const prev = S.me;
     S.me = me;
+    if (!me.isPlatformAdmin && S.view === 'admin') { S.view = 'home'; renderAll(); }
     if (prev && prev.points !== me.points) $$('.wallet-amount').forEach(el => { el.textContent = fmtNum(me.points); });
     queueRender();
   });

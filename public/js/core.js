@@ -15,7 +15,7 @@ const fmtLimit = (mb) => (mb >= 1024 ? `${(mb / 1024).toLocaleString('pt-BR')} G
 const S = {
   socket: null,
   serverUrl: DEFAULT_URL,
-  token: localStorage.getItem('dgr_token') || sessionStorage.getItem('dgr_token') || '',
+  token: localStorage.getItem('dgr_token') || sessionStorage.getItem('dgr_token') || window.electronAPI?.savedSession?.token || '',
   me: null,
   profiles: {},
   servers: [],
@@ -127,6 +127,9 @@ function avatarHtml(uid, size = 36, { status = false, speaking = false, cls = ''
   const dot = status ? `<i class="status-dot s-${esc(p.status || 'offline')}"></i>` : '';
   return `<div class="avatar ${frame} ${cls}" style="--s:${size}px;--tint:${tintFor(uid)}" data-avatar="${esc(uid)}">${inner}${dot}</div>`;
 }
+
+// classe da plaquinha equipada (lista de membros e DMs)
+function nameplateClass(uid) { const np = prof(uid).equipped?.nameplate; return np ? `np ${np}` : ''; }
 
 function badgesHtml(uid) {
   const p = prof(uid);

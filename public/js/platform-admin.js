@@ -1,4 +1,4 @@
-// Painel ADM da plataforma (só IDs 1, 2 e 3).
+// Painel ADM da plataforma (IDs 1, 2 e 3 fixos + quem eles promoverem).
 const A = {
   tab: 'users',
   query: '',
@@ -18,6 +18,7 @@ const ADMIN_TABS = [
   ['users', 'Usuários', 'user-search'],
   ['bans', 'Banimentos', 'gavel'],
   ['shop', 'Loja', 'package'],
+  ['team', 'Equipe ADM', 'diamond'],
   ['platform', 'Plataforma', 'activity'],
   ['log', 'Registro', 'history']
 ];
@@ -35,7 +36,7 @@ function renderAdmin() {
   </div>`;
   view.querySelectorAll('[data-atab]').forEach(b => b.onclick = () => { A.tab = b.dataset.atab; renderAdmin(); });
   const body = $('#adm-body');
-  ({ users: admUsers, bans: admBans, shop: admShop, platform: admPlatform, log: admLog })[A.tab](body);
+  ({ users: admUsers, bans: admBans, shop: admShop, team: admTeam, platform: admPlatform, log: admLog })[A.tab](body);
   hydrateIcons(view);
 }
 
@@ -95,6 +96,7 @@ function admActionsHtml(u) {
   const activeBans = u.bans.filter(b => b.activeNow);
   const items = S.shop.items;
   return `${protectedTarget ? `<div class="note">${icon('shield', 15)} Esta conta é de um ADM. ${p.id === '1' ? 'Ninguém pode mexer no criador (#1).' : 'Só o criador (#1) pode fazer ações nela.'}</div>` : ''}
+    ${admRoleCardHtml(u)}
     <div class="adm-cards ${protectedTarget ? 'locked' : ''}">
     <article class="adm-card">
       <header>${icon('gem', 17)}<h3>Cristais</h3><span class="muted small">Atual: <b>${fmtNum(u.points)}</b></span></header>
@@ -155,6 +157,39 @@ function admActionsHtml(u) {
   </div>`;
 }
 
+// cartão "Cargo de ADM" (fica fora do bloqueio porque tem regras próprias)
+function admRoleCardHtml(u) {
+  const p = u.profile;
+  let inner;
+  if (!u.isAdmin) {
+    inner = S.me.isFixedAdmin
+      ? `<p class="muted small">Dá acesso a este painel. A pessoa vê a aba ADM na hora, sem precisar sair.</p>
+         <div class="row end"><button class="btn sm primary" id="ac-promote">${icon('diamond', 14)} Promover para Admin do DiscordGR</button></div>`
+      : '<p class="muted small">Só os ADMs fixos (#1, #2 e #3) podem promover alguém.</p>';
+  } else if (u.isFixedAdmin) {
+    inner = `<p class="muted small">${p.id === '1' ? 'Criador do DiscordGR.' : 'ADM fixo: não perde o cargo pelo painel.'}</p>`;
+  } else {
+    inner = S.me.id === '1'
+      ? `<p class="muted small">Promovido pelo painel.</p><div class="row end"><button class="btn sm danger" id="ac-demote">Remover de Admin</button></div>`
+      : '<p class="muted small">Promovido pelo painel. Só o criador (#1) pode tirar o cargo.</p>';
+  }
+  return `<article class="adm-card role-card">
+    <header>${icon('diamond', 17)}<h3>Cargo de ADM</h3>${u.isAdmin ? `<span class="pill adm-pill">${u.isFixedAdmin ? 'ADM fixo' : 'ADM'}</span>` : '<span class="muted small">Usuário comum</span>'}</header>
+    ${inner}
+  </article>`;
+}
+
+async function admPromote(id, name) {
+  if (!(await confirmDialog('Promover para Admin do DiscordGR', `${name ? `${name} #${id}` : `O usuário #${id}`} vai ter acesso ao painel ADM: banir, dar cristais e GR, mexer na loja e ver dados das contas.`, { ok: 'Promover' }))) return false;
+  const r = await rpc('admin:promote', { id });
+  return r.ok;
+}
+async function admDemote(id, name) {
+  if (!(await confirmDialog('Remover de Admin', `Tirar o cargo de ADM de ${name || 'usuário'} #${id}? A aba ADM some na hora para essa pessoa.`, { ok: 'Remover', danger: true }))) return false;
+  const r = await rpc('admin:demote', { id });
+  return r.ok;
+}
+
 function admBanScope(b) {
   return [b.account && 'conta', b.ip && `IP ${b.ip}`, b.device && 'serial'].filter(Boolean).join(' + ') || '—';
 }
@@ -162,6 +197,10 @@ function admBanScope(b) {
 function bindAdmActions(body, u) {
   const id = u.profile.id;
   const act = async (event, payload, after) => { const r = await rpc(event, { id, ...payload }); if (r.ok) { after?.(r); admRefresh(); } return r; };
+  const pr = $('#ac-promote');
+  if (pr) pr.onclick = async () => { if (await admPromote(id, u.profile.displayName)) admRefresh(); };
+  const dm = $('#ac-demote');
+  if (dm) dm.onclick = async () => { if (await admDemote(id, u.profile.displayName)) admRefresh(); };
   body.querySelectorAll('[data-pts]').forEach(b => b.onclick = () => {
     const amount = $('#ac-points').value;
     if (amount === '') return toast('Digite a quantidade de cristais.', 'error');
@@ -286,6 +325,7 @@ const ITEM_HELP = {
   badge: 'Envie um ícone pequeno e quadrado (PNG com fundo transparente fica melhor).',
   nameColor: 'Escolha as duas cores do gradiente do nome.',
   bubble: 'Escolha a cor da barra e do fundo das mensagens.',
+  nameplate: 'Escolha duas cores para o gradiente atrás do nome, ou envie uma imagem larga (ex.: 600×100).',
   sound: 'Envie um som curto (MP3, WAV ou OGG, até 2 MB).'
 };
 
@@ -304,8 +344,8 @@ function admShop(body) {
       </div>
       <label class="field"><span>Descrição</span><input id="if-desc" maxlength="160" value="${esc(d.desc)}" placeholder="Uma frase curta sobre o item" /></label>
       <p class="note small">${icon('info', 14)} ${esc(ITEM_HELP[cat])}</p>
-      ${['frame', 'theme', 'effect', 'badge'].includes(cat) ? `<div class="row gap"><button class="btn sm" id="if-img">${icon('image-up', 15)} ${d.image || d.previewImage ? 'Trocar imagem' : 'Escolher imagem'}</button><span class="muted small">${d.image ? 'Imagem nova escolhida' : d.previewImage ? 'Usando a imagem atual' : 'Nenhuma imagem'}</span></div>` : ''}
-      ${['nameColor', 'bubble', 'theme'].includes(cat) ? `<div class="row gap"><span class="muted small">${cat === 'theme' ? 'Cor de fundo do cartão' : 'Cores'}</span><input type="color" id="if-c1" value="${esc(d.colors[0])}" />${cat !== 'theme' ? `<input type="color" id="if-c2" value="${esc(d.colors[1])}" />` : ''}${cat === 'nameColor' ? `<label class="check"><input type="checkbox" id="if-anim" ${d.animated ? 'checked' : ''} /> Animado</label>` : ''}</div>` : ''}
+      ${['frame', 'theme', 'effect', 'badge', 'nameplate'].includes(cat) ? `<div class="row gap"><button class="btn sm" id="if-img">${icon('image-up', 15)} ${d.image || d.previewImage ? 'Trocar imagem' : 'Escolher imagem'}</button><span class="muted small">${d.image ? 'Imagem nova escolhida' : d.previewImage ? 'Usando a imagem atual' : 'Nenhuma imagem'}</span></div>` : ''}
+      ${['nameColor', 'bubble', 'theme', 'nameplate'].includes(cat) ? `<div class="row gap"><span class="muted small">${cat === 'theme' ? 'Cor de fundo do cartão' : 'Cores'}</span><input type="color" id="if-c1" value="${esc(d.colors[0])}" />${cat !== 'theme' ? `<input type="color" id="if-c2" value="${esc(d.colors[1])}" />` : ''}${['nameColor', 'nameplate'].includes(cat) ? `<label class="check"><input type="checkbox" id="if-anim" ${d.animated ? 'checked' : ''} /> Animado</label>` : ''}</div>` : ''}
       ${cat === 'sound' ? `<div class="row gap"><button class="btn sm" id="if-snd">${icon('music', 15)} ${d.sound ? 'Trocar som' : 'Escolher som'}</button>${d.sound ? `<button class="btn sm" id="if-snd-play">${icon('volume-2', 15)} Ouvir</button>` : ''}</div>` : ''}
       <div class="row gap wrap"><label class="check"><input type="checkbox" id="if-gr" ${d.grOnly ? 'checked' : ''} /> Exclusivo GR</label><label class="check"><input type="checkbox" id="if-hidden" ${d.hidden ? 'checked' : ''} /> Criar escondido</label></div>
       <div class="if-preview"><span class="muted small">Prévia</span><div id="if-prev"></div></div>
@@ -384,13 +424,13 @@ function drawItemPreview(d) {
   const temp = { id: 'cpreview', name: d.name || 'Item', category: d.category, rarity: d.rarity, price: d.price, colors: d.colors, animated: d.animated, image: d.image || d.previewImage, sound: d.sound, builtIn: false, icon: 'sparkles' };
   let el = document.getElementById('preview-item-css');
   if (!el) { el = document.createElement('style'); el.id = 'preview-item-css'; document.head.appendChild(el); }
-  el.textContent = temp.image || ['nameColor', 'bubble'].includes(temp.category) ? customItemCss(temp).replace(/url\("(data:[^"]+)"\)/, (m) => m) : '';
+  el.textContent = temp.image || ['nameColor', 'bubble', 'nameplate'].includes(temp.category) ? customItemCss(temp).replace(/url\("(data:[^"]+)"\)/, (m) => m) : '';
   if (temp.category === 'badge') {
     box.innerHTML = `<div class="prev-center"><span class="prev-badge r-${esc(temp.rarity)}">${temp.image ? `<img src="${esc(/^data:/.test(temp.image) ? temp.image : asset(temp.image))}" alt="" />` : icon('sparkles', 30)}</span></div>`;
     return;
   }
   if (temp.category === 'sound') { box.innerHTML = `<div class="prev-center"><span class="prev-badge">${icon('music', 30)}</span></div>`; return; }
-  if (temp.category === 'bubble' || temp.category === 'nameColor') { box.innerHTML = itemPreviewHtml(temp); return; }
+  if (['bubble', 'nameColor', 'nameplate'].includes(temp.category)) { box.innerHTML = itemPreviewHtml(temp); return; }
   const p = { ...S.me, equipped: { ...S.me.equipped, [temp.category]: temp.image ? 'cpreview' : null } };
   box.innerHTML = `<div class="if-card">${profileCardHtml(p, { preview: true })}</div>`;
 }
@@ -432,6 +472,17 @@ async function admPlatform(body) {
         <div class="row end"><button class="btn" id="fu-go">${icon('refresh-cw', 15)} Atualizar todo mundo agora</button></div>
       </article>
       <article class="adm-card">
+        <header>${icon('hard-drive', 17)}<h3>Banco de dados</h3>${res.database.saving ? '<span class="pill ok">gravando normal</span>' : '<span class="pill red">falha ao gravar</span>'}</header>
+        <div class="kv compact">
+          <span>Tipo</span><b>${res.database.driver === 'json' ? 'Arquivo JSON (modo reserva)' : 'SQLite (' + esc(res.database.driver) + ')'}</b>
+          <span>Arquivo</span><code class="path">${esc(res.database.path)}</code>
+          ${res.database.counts ? `<span>Guardado</span><b>${fmtNum(res.database.counts.usuarios)} contas · ${fmtNum(res.database.counts.mensagens)} mensagens · ${fmtNum(res.database.counts.sessoes)} sessões</b>` : ''}
+          <span>Backups</span><b>${res.database.backups} ${res.database.lastBackup ? `· último: ${esc(res.database.lastBackup)}` : ''}</b>
+        </div>
+        ${res.database.driver === 'json' ? '<p class="muted small err-text">O Node.js do servidor é antigo e não tem SQLite. Instale o Node 22 ou mais novo (ou rode "npm install") e reinicie o servidor.</p>' : '<p class="muted small">Backup automático ao ligar o servidor e a cada 6 horas (guarda os 20 mais recentes).</p>'}
+        <div class="row end"><button class="btn" id="db-backup" ${S.me.isFixedAdmin ? '' : 'disabled'}>${icon('download', 15)} Fazer backup agora</button></div>
+      </article>
+      <article class="adm-card">
         <header>${icon('shield-alert', 17)}<h3>Imagens bloqueadas recentemente</h3></header>
         <div class="flag-list">${res.flags.length ? res.flags.map(f => `<div class="flag-row">
           <button class="evid sm" data-evid title="Clique para ver"><img src="${esc(admEvidenceUrl(f.id))}" alt="" /><span>${icon('eye', 13)}</span></button>
@@ -451,8 +502,54 @@ async function admPlatform(body) {
   if (clr) clr.onclick = () => rpc('admin:announcement', { text: '' }).then(r => r.ok && renderAdmin());
   $('#na-send').onclick = () => { const t = $('#na-text').value.trim(); if (!t) return toast('Escreva o aviso.', 'error'); rpc('admin:notice', { id: 'all', text: t }).then(r => { if (r.ok) $('#na-text').value = ''; }); };
   $('#fu-go').onclick = async () => { if (await confirmDialog('Atualizar todo mundo', 'Quem está online recarrega o app agora (quem está em call recarrega ao sair).', { ok: 'Atualizar' })) rpc('admin:force-update'); };
+  $('#db-backup').onclick = async () => { const r = await rpc('admin:backup'); if (r.ok) renderAdmin(); };
   body.querySelectorAll('[data-evid]').forEach(b => b.onclick = () => b.classList.toggle('show'));
   body.querySelectorAll('[data-insp]').forEach(b => b.onclick = () => admInspect(b.dataset.insp));
+}
+
+// ======================= EQUIPE ADM =======================
+async function admTeam(body) {
+  body.innerHTML = `<div class="msg-loading">${icon('loader-circle', 22, 'spin')}</div>`;
+  const res = await rpc('admin:overview');
+  if (!res.ok || A.tab !== 'team') return;
+  A.overview = res;
+  const row = (a) => `<div class="team-row">
+      ${a.name ? avatarHtml(a.id, 34) : `<div class="avatar" style="--s:34px">?</div>`}
+      <div class="grow"><b>${esc(a.name || 'Conta ainda não criada')}</b> <small class="muted">#${esc(a.id)}</small><br>
+        <small class="muted">${a.fixed ? (a.id === '1' ? 'Criador · ADM fixo' : 'ADM fixo') : 'Promovido pelo painel'}${a.online ? ' · <span class="ok-text">online</span>' : ''}</small></div>
+      ${a.name ? `<button class="btn sm" data-insp="${esc(a.id)}">Inspecionar</button>` : ''}
+      ${!a.fixed && res.canDemote ? `<button class="btn sm danger" data-demote="${esc(a.id)}" data-name="${esc(a.name || '')}">Remover de Admin</button>` : ''}
+    </div>`;
+  body.innerHTML = `<div class="adm-page adm-team">
+    <article class="adm-card promote-card">
+      <header>${icon('diamond', 17)}<h3>Promover para Admin do DiscordGR</h3></header>
+      ${res.canPromote ? `<p class="muted small">Coloque o ID da pessoa. Ela ganha a aba ADM na hora.</p>
+      <div class="promote-row">
+        <label class="field grow"><span>Coloque o ID do usuário</span><div class="id-input"><span>#</span><input id="tm-id" inputmode="numeric" placeholder="6" /></div></label>
+        <button class="btn primary" id="tm-promote">${icon('diamond', 15)} Promover para Admin do DiscordGR</button>
+      </div>` : '<p class="muted small">Só os ADMs fixos (#1, #2 e #3) podem promover alguém. Peça para um deles.</p>'}
+      <p class="muted small">Os IDs fixos nunca perdem o cargo. Quem foi promovido só pode ser removido pelo criador (#1).</p>
+    </article>
+    <article class="adm-card">
+      <header>${icon('users', 17)}<h3>Equipe atual</h3><span class="muted small">${res.admins.length} ADMs</span></header>
+      <div class="team-list">${res.admins.map(row).join('')}</div>
+    </article>
+  </div>`;
+  const go = $('#tm-promote');
+  if (go) {
+    const input = $('#tm-id');
+    const run = async () => {
+      const id = input.value.replace(/\D/g, '');
+      if (!id) return toast('Coloque o ID do usuário.', 'error');
+      const known = S.profiles[id]?.displayName;
+      if (await admPromote(id, known)) renderAdmin();
+    };
+    go.onclick = run;
+    input.onkeydown = (e) => { if (e.key === 'Enter') run(); };
+  }
+  body.querySelectorAll('[data-demote]').forEach(b => b.onclick = async () => { if (await admDemote(b.dataset.demote, b.dataset.name)) renderAdmin(); });
+  body.querySelectorAll('[data-insp]').forEach(b => b.onclick = () => admInspect(b.dataset.insp));
+  hydrateIcons(body);
 }
 
 // ======================= REGISTRO =======================

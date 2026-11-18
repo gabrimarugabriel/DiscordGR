@@ -28,6 +28,7 @@ function itemPreviewHtml(item) {
     case 'badge': return `<div class="prev-center"><span class="prev-badge r-${item.rarity}">${item.image ? `<img src="${esc(asset(item.image))}" alt="" />` : icon(item.icon, 30)}</span></div>`;
     case 'bubble': return `<div class="prev-msg msg ${item.id}"><div class="msg-gutter">${previewAvatar(me, 26)}</div><div class="msg-body"><b>${esc(me.displayName)}</b><div>bora jogar?</div></div></div>`;
     case 'sound': return `<div class="prev-center"><button class="sound-play" data-play="${esc(item.id)}" title="Ouvir">${icon('volume-2', 22)}</button></div>`;
+    case 'nameplate': return `<div class="prev-np"><div class="member np ${esc(item.id)}">${previewAvatar(me, 30)}<div class="member-text"><span class="member-name"><span class="uname ${esc(me.equipped?.nameColor || '')}">${esc(me.displayName)}</span></span><small>${esc(me.customStatus || 'online')}</small></div></div></div>`;
     default: return '';
   }
 }
@@ -232,6 +233,7 @@ function customItemCss(i) {
     case 'effect': return `.fx.${id}{background:${img} center/cover no-repeat;opacity:.95}`;
     case 'nameColor': return `.uname.${id}{background-image:linear-gradient(90deg,${c1},${c2}${i.animated ? `,${c1}` : ''});-webkit-background-clip:text!important;background-clip:text!important;color:transparent!important;${i.animated ? 'background-size:200% auto;animation:slide 4s linear infinite;' : ''}}`;
     case 'bubble': return `.msg.${id}{box-shadow:inset 3px 0 0 ${c1};background:color-mix(in srgb, ${c2} 7%, transparent)}`;
+    case 'nameplate': return i.image ? `.np.${id}::before{background:linear-gradient(90deg,transparent 55%,var(--bg2)),${img} center/cover no-repeat;opacity:.7}` : `.np.${id}::before{background:linear-gradient(90deg,${c1},${c2} 65%,transparent)${i.animated ? `;background-size:200% 100%;animation:slide 4s linear infinite` : ''}}`;
     default: return '';
   }
 }

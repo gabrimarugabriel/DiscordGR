@@ -11,11 +11,68 @@ const store = require('./server/store');
 const catalog = require('./server/catalog');
 const moderation = require('./server/moderation');
 
-const { db, migrated } = store.loadDB();
-const { scheduleSave, writeNow } = store.createSaver(() => db);
+const database = require('./server/database');
+
+// ====================== BANCO DE DADOS ======================
+// As contas ficam num banco SQLite numa pasta fixa do PC (fora da pasta do projeto),
+// então atualizar/substituir os arquivos do DiscordGR não apaga ninguém.
+const persistCtx = {
+  isAdmin: (uid) => { try { return isPlatformAdmin(uid); } catch { return false; } },
+  isBanned: (uid) => { try { return !!activeBan({ uid }); } catch { return false; } }
+};
+
+function bootDatabase() {
+  const projectJson = path.join(__dirname, 'db.json');
+  let persist = database.createPersistence(persistCtx);
+  let loaded = null, from = null, pendingCols = [];
+  if (persist) {
+    if (persist.isEmpty()) {
+      // primeira vez com o banco novo: importa o db.json antigo, se existir
+      for (const file of [path.join(database.DATA_DIR, 'db.json'), projectJson]) {
+        loaded = store.loadJsonFile(file);
+        if (loaded) { from = file; break; }
+      }
+    } else {
+      const r = persist.load();
+      loaded = { db: store.normalize(r.db), migrated: null };
+      if (!loaded.db.version) loaded.db.version = store.DB_VERSION;
+      pendingCols = r.userColumns;
+    }
+  } else {
+    persist = database.createJsonFallback();
+    const raw = persist.load();
+    if (raw) loaded = store.parseRawDB(raw, persist.path);
+    else { loaded = store.loadJsonFile(projectJson); if (loaded) from = projectJson; }
+    console.warn('[banco] AVISO: SQLite indisponível neste Node. Usando arquivo JSON em ' + persist.path +
+      '. Atualize o Node.js para a versão 22 ou mais nova (ou rode "npm install") para usar o banco de dados.');
+  }
+  if (!loaded) loaded = { db: store.normalize(store.freshDB()), migrated: null };
+  loaded.db.version = store.DB_VERSION;
+  return { db: loaded.db, migrated: loaded.migrated, persist, importedFrom: from, pendingCols };
+}
+
+const { db, migrated, persist, importedFrom, pendingCols } = bootDatabase();
+
+let saveTimer = null, saveFailing = false;
+function writeNow() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  try {
+    persist.save(db);
+    if (saveFailing) console.log('[banco] Gravação voltou ao normal.');
+    saveFailing = false;
+  } catch (err) {
+    if (!saveFailing) console.error('[banco] FALHA AO GRAVAR:', err.message, '— tentando de novo em 3 s.');
+    saveFailing = true;
+    setTimeout(scheduleSave, 3000);
+  }
+}
+function scheduleSave() {
+  if (saveTimer) return;
+  saveTimer = setTimeout(writeNow, 300);
+}
 
 if (migrated) {
-  writeNow();
   const lines = [
     'DiscordGR — migração para contas por ID',
     'Cada conta antiga recebeu um ID. Entre usando o ID e a senha de antes.',
@@ -39,7 +96,9 @@ const SYSTEM_ID = '0';
 const SESSION_TTL = 30 * 86400000;
 const TEMP_PASSWORD_TTL = 7 * 86400000;
 // ADMs da plataforma (painel ADM). Dá para mudar com a variável ADMIN_IDS=1,2,3
-const PLATFORM_ADMINS = String(process.env.ADMIN_IDS || '1,2,3').split(',').map(x => x.trim()).filter(Boolean);
+// ADMs fixos da plataforma (não podem ser removidos). Outros podem ser promovidos pelo painel.
+const FIXED_ADMINS = String(process.env.ADMIN_IDS || '1,2,3').split(',').map(x => x.trim()).filter(Boolean);
+if (!Array.isArray(db.meta.extraAdmins)) db.meta.extraAdmins = [];
 const MIN_SHELL_VERSION = '3.1.0';
 const GAMES = ['Valorant', 'Counter-Strike 2', 'League of Legends', 'Minecraft', 'Fortnite', 'Roblox', 'EA FC', 'Spotify'];
 const STATUSES = ['online', 'idle', 'dnd', 'invisible'];
@@ -63,7 +122,9 @@ function userFromBearer(req) {
   return sessionUser(h.startsWith('Bearer ') ? h.slice(7) : '');
 }
 const normIp = (ip) => String(ip || '').replace(/^::ffff:/, '');
-const isPlatformAdmin = (uid) => PLATFORM_ADMINS.includes(String(uid));
+const isFixedAdmin = (uid) => FIXED_ADMINS.includes(String(uid));
+const isPlatformAdmin = (uid) => isFixedAdmin(uid) || db.meta.extraAdmins.includes(String(uid));
+const platformAdmins = () => [...new Set([...FIXED_ADMINS, ...db.meta.extraAdmins])];
 // limite por arquivo: 500 MB grátis, 5 GB com GR ou para ADMs
 function fileLimitMB(u) {
   return isPlatformAdmin(u.id) || grTier(u) !== 'none' ? catalog.FILE_LIMIT_GR_MB : catalog.FILE_LIMIT_MB;
@@ -300,6 +361,7 @@ function privateUser(u) {
     limits: tierInfo(u),
     fileLimitMB: fileLimitMB(u),
     isPlatformAdmin: isPlatformAdmin(u.id),
+    isFixedAdmin: isFixedAdmin(u.id),
     globalMuteUntil: u.globalMuteUntil || 0,
     password: { mode: u.password?.mode || 'fixed', expiresAt: u.password?.expiresAt || 0 },
     recoveryCodesLeft: (u.recoveryCodes || []).filter(c => !c.used).length,
@@ -310,6 +372,20 @@ function privateUser(u) {
 const emitToUser = (uid, event, payload) => io.to(`user:${uid}`).emit(event, payload);
 function pushMe(uid) { const u = db.users[uid]; if (u) emitToUser(uid, 'me:update', privateUser(u)); }
 function pushProfile(uid) { const u = db.users[uid]; if (u) io.emit('profile:update', publicProfile(u)); }
+
+// Liga/desliga o painel ADM de alguém na hora (sem precisar sair e entrar)
+function applyAdminChange(uid, byName = null) {
+  const admin = isPlatformAdmin(uid);
+  for (const sid of presence.get(uid) || []) {
+    const sock = io.sockets.sockets.get(sid);
+    if (sock) admin ? sock.join('platform-admins') : sock.leave('platform-admins');
+  }
+  pushMe(uid);
+  pushProfile(uid);
+  const notice = { text: admin ? 'Você agora é ADM do DiscordGR. A aba "ADM" (com o losango) apareceu na barra lateral.' : 'Você não é mais ADM do DiscordGR.', from: byName || 'Equipe', createdAt: now() };
+  if (isOnline(uid)) emitToUser(uid, 'app:notice', notice);
+  else if (db.users[uid]) db.users[uid].notices.push(notice);
+}
 
 // ====================== BANIMENTOS DA PLATAFORMA ======================
 const QUARANTINE_DIR = path.join(store.UPLOAD_DIR, 'quarentena');
@@ -338,7 +414,7 @@ const banPublic = (b) => ({ message: banMessage(b), expiresAt: b.expiresAt, reas
 function protectedIdentity(kind, value) {
   if (!value) return true;
   if (kind === 'ip' && LOOPBACK_IPS.has(value)) return true;
-  return PLATFORM_ADMINS.some(a => db.users[a] && (kind === 'ip' ? db.users[a].ips : db.users[a].devices).includes(value));
+  return platformAdmins().some(a => db.users[a] && (kind === 'ip' ? db.users[a].ips : db.users[a].devices).includes(value));
 }
 
 function kickBanned(ban) {
@@ -390,7 +466,7 @@ async function checkImage(u, buffer, { kind = 'imagem', file = null, mime = 'ima
   db.flags.unshift(flag);
   db.flags = db.flags.slice(0, 500);
   const what = r.verdict === 'sexual' ? 'conteúdo sexual' : 'violência gráfica (gore)';
-  for (const a of PLATFORM_ADMINS) emitToUser(a, 'admin:flag', { text: `Moderação automática bloqueou ${what} de ${u.displayName} #${u.id}.` });
+  for (const a of platformAdmins()) emitToUser(a, 'admin:flag', { text: `Moderação automática bloqueou ${what} de ${u.displayName} #${u.id}.` });
   if (r.action === 'ban') {
     const ban = createPlatformBan({ uid: u.id, scope: { account: true, device: true }, reason: `Moderação automática: ${what}`, byId: 'auto', auto: true, flagId: flag.id });
     flag.banId = ban.id;
@@ -733,7 +809,16 @@ io.on('connection', (socket) => {
   const shellVersion = str(socket.handshake.auth?.shell, 20) || null;
   socket.data.ip = ip;
   socket.data.device = device;
-  const banCheck = (uid) => { const b = activeBan({ uid, ip, device }); return b ? { ok: false, error: banMessage(b), banned: banPublic(b) } : null; };
+  // app 3.0 (instalado antes da atualização automática) não manda "device": não tem painel ADM nem as
+  // correções novas. Se já existe um instalador novo para baixar, pede para atualizar.
+  const outdatedApp = !device;
+  const outdatedCheck = () => {
+    if (!outdatedApp || !latestInstaller()) return null;
+    const host = str(socket.handshake.headers.host, 120) || `localhost:${PORT}`;
+    console.log(`[app antigo] Um app desatualizado tentou entrar (${ip}). Ele precisa instalar o novo: http://${host}/download`);
+    return { ok: false, error: `Seu app DiscordGR está desatualizado. Baixe a versão nova em http://${host}/download, instale e entre de novo (sua conta continua a mesma).` };
+  };
+  const banCheck = (uid) => { const old = outdatedCheck(); if (old) return old; const b = activeBan({ uid, ip, device }); return b ? { ok: false, error: banMessage(b), banned: banPublic(b) } : null; };
   const rate = new Map();
   const rateOk = (event, limitPer10s) => {
     const t = now();
@@ -934,7 +1019,7 @@ io.on('connection', (socket) => {
     const u = db.users[parseId(idText)];
     const code = str(data.code, 20).toUpperCase().replace(/[^A-Z0-9]/g, '');
     const entry = u && (u.recoveryCodes || []).find(c => !c.used && c.hash === store.sha256(code));
-    if (entry) { const banned = banCheck(u.id); if (banned) return banned; }
+    { const banned = entry ? banCheck(u.id) : outdatedCheck(); if (banned) return banned; }
     if (!entry) { registerFail('rec:' + idText); return fail('ID ou código de recuperação inválido.'); }
     const pw = setPassword(u, data.mode === 'temp' ? 'temp' : 'fixed', data.newPassword);
     if (pw.error) return fail(pw.error);
@@ -1891,7 +1976,7 @@ io.on('connection', (socket) => {
     io.to(to).emit('webrtc:signal', payload);
   }, { limit: 400 });
 
-  // ====================== PAINEL ADM DA PLATAFORMA (IDs 1, 2 e 3) ======================
+  // ====================== PAINEL ADM DA PLATAFORMA (IDs fixos + promovidos) ======================
   function adminOn(event, handler, opts = {}) {
     on(event, (data, me) => {
       if (!isPlatformAdmin(me.id)) return fail('Só a equipe do DiscordGR pode fazer isso.');
@@ -1909,7 +1994,7 @@ io.on('connection', (socket) => {
   }
   const banView = (b) => ({ ...b, userName: b.uid ? db.users[b.uid]?.displayName : null, byName: b.byId === 'auto' ? 'Moderação automática' : db.users[b.byId]?.displayName || '—', activeNow: banIsActive(b) });
 
-  adminOn('admin:overview', () => {
+  adminOn('admin:overview', (data, me) => {
     let msgCount = 0;
     for (const list of Object.values(db.messages)) msgCount += list.length;
     const uploadsBytes = Object.values(db.uploads).reduce((a, x) => a + (x.size || 0), 0);
@@ -1928,10 +2013,51 @@ io.on('connection', (socket) => {
       automod: db.meta.automod,
       automodStatus: moderation.state,
       announcement: db.meta.announcement,
-      admins: PLATFORM_ADMINS,
+      admins: platformAdmins().map(id => ({ id, name: db.users[id]?.displayName || null, fixed: isFixedAdmin(id), online: isOnline(id) })),
+      canPromote: isFixedAdmin(me.id),
+      canDemote: me.id === '1',
+      database: dbInfo(),
       appVersion: APP_VERSION,
       flags: db.flags.slice(0, 40).map(f => ({ ...f, userName: db.users[f.uid]?.displayName || '—', banActive: !!(f.banId && db.platformBans.find(b => b.id === f.banId && banIsActive(b))) }))
     });
+  });
+
+  adminOn('admin:promote', (data, me) => {
+    if (!isFixedAdmin(me.id)) return fail(`Só os ADMs fixos (${FIXED_ADMINS.map(x => '#' + x).join(', ')}) podem promover alguém.`);
+    const id = parseId(data.id);
+    const u = id && db.users[id];
+    if (!u) return fail('Nenhuma conta com esse ID.');
+    if (isPlatformAdmin(id)) return fail(`${u.displayName} #${id} já é ADM.`);
+    if (activeBan({ uid: id })) return fail('Essa conta está banida. Remova o ban antes de promover.');
+    db.meta.extraAdmins.push(id);
+    applyAdminChange(id, db.users[me.id]?.displayName);
+    adminLog(me.id, `Promoveu ${u.displayName} #${id} para ADM do DiscordGR`, id);
+    scheduleSave();
+    return ok({ text: `${u.displayName} #${id} agora é ADM do DiscordGR.` });
+  });
+
+  adminOn('admin:demote', (data, me) => {
+    if (me.id !== '1') return fail('Só o criador (#1) pode tirar o cargo de ADM.');
+    const id = parseId(data.id);
+    const u = id && db.users[id];
+    if (!u) return fail('Nenhuma conta com esse ID.');
+    if (isFixedAdmin(id)) return fail(`Os ADMs fixos (${FIXED_ADMINS.map(x => '#' + x).join(', ')}) não perdem o cargo pelo painel.`);
+    if (!db.meta.extraAdmins.includes(id)) return fail('Essa conta não é ADM.');
+    db.meta.extraAdmins = db.meta.extraAdmins.filter(x => x !== id);
+    applyAdminChange(id, db.users[me.id]?.displayName);
+    adminLog(me.id, `Tirou o cargo de ADM de ${u.displayName} #${id}`, id);
+    scheduleSave();
+    return ok({ text: `${u.displayName} #${id} não é mais ADM.` });
+  });
+
+  adminOn('admin:backup', (data, me) => {
+    if (!isFixedAdmin(me.id)) return fail('Só os ADMs fixos podem fazer backup.');
+    try {
+      writeNow();
+      const name = persist.backup('manual');
+      adminLog(me.id, 'Fez um backup do banco de dados');
+      return ok({ text: `Backup salvo: ${name}`, database: dbInfo() });
+    } catch (e) { return fail('Não deu para fazer o backup: ' + e.message); }
   });
 
   adminOn('admin:force-update', (data, me) => {
@@ -1977,7 +2103,7 @@ io.on('connection', (socket) => {
         globalMuteUntil: u.globalMuteUntil || 0,
         passwordMode: u.password?.mode, passwordExpiresAt: u.password?.expiresAt || 0,
         recoveryCodesLeft: (u.recoveryCodes || []).filter(c => !c.used).length,
-        isAdmin: isPlatformAdmin(u.id), isCreator: !!u.isCreator
+        isAdmin: isPlatformAdmin(u.id), isFixedAdmin: isFixedAdmin(u.id), isCreator: !!u.isCreator
       }
     });
   });
@@ -2214,6 +2340,7 @@ io.on('connection', (socket) => {
     if (needsImage && !item.image) return fail('Este tipo de item precisa de uma imagem.');
     if (cat === 'sound' && !item.sound) return fail('Envie o arquivo de som.');
     if (['nameColor', 'bubble'].includes(cat) && !item.colors) return fail('Escolha as cores do item.');
+    if (cat === 'nameplate' && !item.colors && !item.image) return fail('Escolha as cores ou envie uma imagem.');
     if (isNew) db.shopItems.push(item);
     adminLog(me.id, `${isNew ? 'Criou' : 'Editou'} o item da loja "${name}" (${fmtNumBR(price)} cristais)`);
     scheduleSave();
@@ -2262,7 +2389,56 @@ io.on('connection', (socket) => {
   });
 });
 
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { try { writeNow(); } catch {} process.exit(0); });
+// ====================== BANCO: inicialização, backups e edições externas ======================
+function dbInfo() {
+  const backups = persist.listBackups();
+  let counts = null;
+  try { counts = persist.counts(); } catch {}
+  return { driver: persist.driver, path: persist.path, dataDir: persist.dataDir, backupDir: persist.backupDir, backups: backups.length, lastBackup: backups[0] || null, counts, saving: !saveFailing };
+}
+
+// aplica no servidor o que foi mudado direto no arquivo (colunas da tabela "usuarios")
+function applyExternalUserEdit(uid, cols, { log = true } = {}) {
+  const u = db.users[uid];
+  if (!u) return;
+  const { adminWanted, changed } = database.applyUserColumns(u, cols, catalog.GR_TIERS);
+  let adminChanged = false;
+  if (adminWanted !== null && !isFixedAdmin(uid) && adminWanted !== isPlatformAdmin(uid)) {
+    db.meta.extraAdmins = adminWanted ? [...db.meta.extraAdmins, uid] : db.meta.extraAdmins.filter(x => x !== uid);
+    adminChanged = true;
+  }
+  if (!changed && !adminChanged) return;
+  if (log) console.log(`[banco] Conta #${uid} (${u.displayName}) foi editada direto no banco.`);
+  if (adminChanged) applyAdminChange(uid, 'Equipe');
+  else { pushMe(uid); pushProfile(uid); }
+  scheduleSave();
+}
+
+for (const { uid, cols } of pendingCols) applyExternalUserEdit(uid, cols, { log: false });
+writeNow();
+if (importedFrom) {
+  console.log(`[banco] Contas antigas importadas de ${importedFrom}.`);
+  if (persist.driver !== 'json' && path.resolve(importedFrom) !== path.resolve(persist.path)) {
+    try { fs.renameSync(importedFrom, importedFrom + '.importado'); } catch {}
+  }
+}
+try { persist.backup('inicio'); } catch (e) { console.error('[banco] backup falhou:', e.message); }
+setInterval(scheduleSave, 15000);                                            // garante que nada fica sem gravar
+setInterval(() => { try { persist.backup('auto'); } catch (e) { console.error('[banco] backup falhou:', e.message); } }, 6 * 3600000);
+setInterval(() => {
+  try { for (const c of persist.pollExternal()) applyExternalUserEdit(c.uid, c.cols); } catch (e) { console.error('[banco] leitura externa:', e.message); }
+}, 2500);
+
+let closing = false;
+function shutdown() {
+  if (closing) return;
+  closing = true;
+  writeNow();
+  persist.close();
+  process.exit(0);
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) { try { process.on(sig, shutdown); } catch {} }
+process.on('exit', () => { if (!closing) { try { persist.save(db); } catch {} } });
 process.on('uncaughtException', (err) => console.error('[erro não tratado]', err));
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -2273,6 +2449,9 @@ server.on('error', (err) => {
 });
 if (db.meta.automod.enabled) setTimeout(() => moderation.warmUp(), 2000);
 server.listen(PORT, '0.0.0.0', () => {
+  const info = dbInfo();
   console.log(`DiscordGR rodando em http://localhost:${PORT}`);
+  console.log(`Banco de dados (${info.driver}): ${info.path}`);
+  if (info.counts) console.log(`  ${info.counts.usuarios} contas, ${info.counts.servidores} servidores, ${info.counts.mensagens} mensagens. Backups em ${info.backupDir}`);
   console.log(`Token para bots: ${BOT_TOKEN}`);
 });

@@ -5,7 +5,7 @@ const crypto = require('crypto');
 
 const ROOT = path.join(__dirname, '..');
 const DB_FILE = path.join(ROOT, 'db.json');
-const UPLOAD_DIR = path.join(ROOT, 'uploads');
+const UPLOAD_DIR = process.env.DISCORDGR_ANEXOS ? path.resolve(process.env.DISCORDGR_ANEXOS) : path.join(ROOT, 'uploads');
 const DB_VERSION = 3;
 
 if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -89,7 +89,7 @@ function defaultUserFields() {
   return {
     about: '', avatar: '', banner: '', status: 'online', customStatus: '', richPresence: null,
     points: 2000, xp: 0, inventory: [],
-    equipped: { frame: null, theme: null, effect: null, nameColor: null, badge: null, bubble: null },
+    equipped: { frame: null, theme: null, effect: null, nameColor: null, badge: null, bubble: null, nameplate: null },
     friends: [], incoming: [], outgoing: [], blocked: [], notes: {}, dms: [],
     recoveryCodes: [], gr: { tier: 'none', expiresAt: 0, lifetime: false },
     daily: { last: '', streak: 0 },
@@ -287,46 +287,31 @@ function normalize(db) {
   return db;
 }
 
-function loadDB() {
-  if (!fs.existsSync(DB_FILE)) return { db: normalize(freshDB()), migrated: null };
+// Lê um db.json (de qualquer versão) e devolve { db, migrated }.
+function loadJsonFile(file) {
+  if (!file || !fs.existsSync(file)) return null;
   let raw;
   try {
-    raw = JSON.parse(fs.readFileSync(DB_FILE, 'utf-8'));
+    raw = JSON.parse(fs.readFileSync(file, 'utf-8'));
   } catch (err) {
-    // banco corrompido: guarda cópia e começa de novo em vez de derrubar o servidor
-    const bad = DB_FILE + '.corrompido-' + Date.now();
-    fs.copyFileSync(DB_FILE, bad);
-    console.error(`[db] db.json inválido (${err.message}). Cópia salva em ${bad}. Criando banco novo.`);
-    return { db: normalize(freshDB()), migrated: null };
+    console.error(`[banco] ${file} está ilegível (${err.message}) e foi ignorado.`);
+    return null;
   }
-  if (raw.version === DB_VERSION) return { db: normalize(raw), migrated: null };
-  // formato antigo
-  fs.copyFileSync(DB_FILE, DB_FILE.replace(/\.json$/, '') + '.backup-v2.json');
-  const { db, report } = migrateLegacy(raw);
-  return { db: normalize(db), migrated: report };
+  return parseRawDB(raw, file);
 }
 
-let saveTimer = null;
-function createSaver(getDb) {
-  function writeNow() {
-    clearTimeout(saveTimer);
-    saveTimer = null;
-    const tmp = DB_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(getDb()));
-    fs.renameSync(tmp, DB_FILE);
-  }
-  function scheduleSave() {
-    if (saveTimer) return;
-    saveTimer = setTimeout(() => {
-      try { writeNow(); } catch (e) { console.error('[db] falha ao salvar:', e.message); }
-    }, 400);
-  }
-  return { scheduleSave, writeNow };
+function parseRawDB(raw, file) {
+  if (raw.version === DB_VERSION) return { db: normalize(raw), migrated: null };
+  // formato antigo (contas por @usuario)
+  if (file) try { fs.copyFileSync(file, file.replace(/\.json$/, '') + '.backup-v2.json'); } catch {}
+  const { db, report } = migrateLegacy(raw);
+  return { db: normalize(db), migrated: report };
 }
 
 module.exports = {
   DB_FILE, UPLOAD_DIR, ALLOWED_INLINE,
   hashPassword, verifyPassword, sha256, generateTempPassword, generateRecoveryCodes, newId,
   saveUploadBuffer, dataUrlToBuffer, createDefaultRoles, defaultUserFields,
-  loadDB, createSaver
+  DB_VERSION, freshDB, normalize, loadJsonFile, parseRawDB,
+  ROOT
 };
