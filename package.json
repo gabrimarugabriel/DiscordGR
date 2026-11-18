@@ -1,0 +1,49 @@
+{
+  "name": "discordgr",
+  "version": "3.1.0",
+  "description": "DiscordGR - conversas, calls, loja e GR",
+  "main": "electron-main.js",
+  "scripts": {
+    "server": "node server.js",
+    "dev": "node --watch server.js",
+    "start": "electron .",
+    "build": "electron-builder --win"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5",
+    "socket.io-client": "^4.7.5"
+  },
+  "devDependencies": {
+    "electron": "^45.3.4",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.discordgr.app",
+    "productName": "DiscordGR",
+    "win": {
+      "target": "nsis"
+    },
+    "files": [
+      "electron-main.js",
+      "preload.js",
+      "package.json",
+      "shell/**/*",
+      "!**/node_modules/**/*"
+    ],
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "discordgr": {
+    "serverUrl": "http://localhost:3000"
+  },
+  "optionalDependencies": {
+    "sharp": "^0.35.5",
+    "nsfwjs": "^4.3.0",
+    "@tensorflow/tfjs": "^4.22.0",
+    "@huggingface/transformers": "^4.3.2"
+  }
+}
