@@ -156,7 +156,8 @@ function postUpload(token, key) {
 
     const bk = await get(`${HTTP}/api/admin/backup`, { Authorization: `Bearer ${rec.token}` });
     const bkNegado = await get(`${HTTP}/api/admin/backup`, { Authorization: 'Bearer token-errado' });
-    checks.backupBaixavel = bk.status === 200 && /attachment/i.test(String(bk.headers['content-disposition'] || '')) && (bk.body || '').length > 100 && bkNegado.status === 403;
+    const bkRepetido = await get(`${HTTP}/api/admin/backup`, { Authorization: `Bearer ${rec.token}` });
+    checks.backupBaixavel = bk.status === 200 && /attachment/i.test(String(bk.headers['content-disposition'] || '')) && (bk.body || '').length > 100 && bkNegado.status === 403 && bkRepetido.status === 429;
 
     const falhas = Object.entries(checks).filter(([, v]) => !v).map(([k]) => k);
     if (falhas.length) throw new Error('falharam: ' + falhas.join(', '));

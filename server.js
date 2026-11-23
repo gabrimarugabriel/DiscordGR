@@ -329,6 +329,8 @@ app.get('/uploads/:id', (req, res) => {
 app.get('/api/admin/backup', (req, res) => {
   const u = userFromBearer(req);
   if (!u || !isFixedAdmin(u.id)) return res.status(403).json({ error: 'Só os ADMs fixos podem baixar backups.' });
+  // VACUUM INTO é caro: evita que um ADM (ou um script) gere backups em loop.
+  if (!cooldown(`backup:${u.id}`, 20000)) return res.status(429).json({ error: 'Aguarde alguns segundos antes de baixar outro backup.' });
   try {
     writeNow();
     const name = persist.backup('download');
@@ -345,7 +347,8 @@ app.get('/api/admin/backup', (req, res) => {
 
 // prova guardada pela moderação automática (só ADMs)
 app.get('/api/admin/evidence/:id', (req, res) => {
-  const u = sessionUser(req.query.t);
+  //Bearer é o preferido; ?t= continua funcionando para clientes antigos.
+  const u = sessionUser(req.query.t) || userFromBearer(req);
   if (!u || !isPlatformAdmin(u.id)) return res.status(403).end();
   const flag = db.flags.find(f => f.id === String(req.params.id));
   const file = flag && path.join(QUARANTINE_DIR, flag.id);

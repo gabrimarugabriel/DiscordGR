@@ -142,6 +142,12 @@ Teste: `npm test` passou com **43 verificações** (persistência 12, integraç�
 
 Teste: `npm test` passou com **44 verificações** (persistência 12, integração 24, durabilidade 8).
 
+## Fase 8 — endurecimento dos endpoints (feita)
+
+- `/api/admin/backup` agora tem cooldown de 20 s por ADM: `VACUUM INTO` é caro e não pode virar alvo de repetição em loop.
+- `/api/admin/evidence/:id` aceita `Authorization: Bearer` (o antigo `?t=` continua funcionando), para o token de sessão não ficar registrado em URL/log.
+- Nenhum contrato antigo foi removido; clientes velhos continuam funcionando.
+
 ## O que o app já faz bem (não mexer)
 
 - Senhas com `scrypt` + salt e comparação `timingSafeEqual` (`server/store.js`).
