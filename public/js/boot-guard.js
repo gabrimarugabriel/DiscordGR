@@ -48,6 +48,7 @@
   // Se o bundle do Socket.IO não veio do servidor, a tela de login fica "morta".
   window.addEventListener('load', function () {
     if (typeof io !== 'function') show('Não foi possível carregar a conexão', 'O arquivo do Socket.IO não foi encontrado. Verifique se o servidor está atualizado e recarregue.');
+    if (typeof window.audioEngine === 'undefined') show('Não foi possível carregar o áudio', 'Falta o arquivo /js/audio-engine.js no servidor. Envie a pasta public completa e recarregue.');
   });
 
   // Boot bem-sucedido zera a contagem de falhas da sessão.

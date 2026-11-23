@@ -1,5 +1,12 @@
 // Motor de áudio do Zênite GR: volume por pessoa, equalizador, áudio 3D/8D,
 // detecção de fala, áudio separado para transmissões de tela e sons sintetizados.
+// Rede de segurança: este arquivo já foi carregado antes do core.js em versões antigas.
+// Se safeGet ainda não existir, usa um equivalente local para não quebrar o boot.
+if (typeof safeGet !== 'function') {
+  window.safeGet = function (key, fallback) {
+    try { const v = localStorage.getItem(key); return v === null ? fallback : v; } catch { return fallback; }
+  };
+}
 class ZeniteGRAudioEngine {
   constructor() {
     this.ctx = null;

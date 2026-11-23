@@ -14,6 +14,9 @@
 - O número **3.2.0** continua existindo internamente como "versão da casca". Ele é o que o servidor
   usa para saber se o app precisa de atualização — se o instalador também fosse 1.0.0, todo mundo
   veria "versão nova disponível" para sempre. Nada muda para quem já usa o app.
+- Corrigido o boot do motor de áudio: `core.js` agora carrega antes de `audio-engine.js`, e o
+  arquivo tem uma reserva local de `safeGet`. Se `js/audio-engine.js` faltar no servidor, o aviso
+  fica claro em vez de virar um `audioEngine is not defined` misterioso.
 
 ## Banco de dados (as contas não somem mais)
 - As contas, cristais, GR, mensagens, servidores, sessões e banimentos agora ficam num **banco de dados SQLite**,

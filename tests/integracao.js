@@ -95,6 +95,10 @@ function postUpload(token, key) {
     checks.cspConnectRestrito = csp.includes(`ws://127.0.0.1:${PORT}`) && !csp.includes("connect-src 'self' http: https:");
     checks.https = (await get(`${HTTPS_URL}/api/health`)).status === 200;
     checks.compressao = (await get(`${HTTP}/js/core.js`, { 'Accept-Encoding': 'gzip' })).headers['content-encoding'] === 'gzip';
+    const audioJs = await get(`${HTTP}/js/audio-engine.js`);
+    checks.audioEngineArquivo = audioJs.status === 200 && audioJs.body.includes('window.audioEngine');
+    const indexHtml = await get(`${HTTP}/`);
+    checks.audioEngineOrdem = indexHtml.body.indexOf('js/core.js') < indexHtml.body.indexOf('js/audio-engine.js');
     checks.corsBloqueado = !(await get(`${HTTP}/api/health`, { Origin: 'https://evil.example' })).headers['access-control-allow-origin'];
     checks.corsLiberado = (await get(`${HTTP}/api/health`, { Origin: 'https://permitido.example' })).headers['access-control-allow-origin'] === 'https://permitido.example';
     const manifest = await get(`${HTTP}/manifest.webmanifest`);
