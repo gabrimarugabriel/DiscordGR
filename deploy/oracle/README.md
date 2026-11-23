@@ -14,11 +14,29 @@ Este é o caminho recomendado para rodar o servidor 24/7 **sem pagar**. O app co
 
 > Em 2026 a Oracle reduziu a cota ARM de 4/24 para **2 OCPU / 12 GB**. Ainda é muito para este app. Contas antigas podem continuar com 4/24. Normalmente pede cartão só para verificação (sem cobrança dentro da cota).
 
+## 0. Criar a conta (faça antes da VM)
+
+1. Abra `https://www.oracle.com/cloud/free/` e clique em **Start for free**.
+2. Informe país, e-mail e aceite os termos. Abra o link de verificação do e-mail.
+3. Preencha nome, senha e **Cloud Account Name** (o nome da sua tenancy — anote, é com ele que você entra depois).
+   - Senha: 8 a 40 caracteres, com maiúscula, minúscula, número e símbolo; sem espaços, sem seu nome/e-mail e sem `` ` ~ < > \ ``.
+4. Escolha a **Home Region com calma: não dá para trocar depois**. É onde a VM Always Free pode ser criada.
+   - No Brasil: `sa-saopaulo-1` (São Paulo) dá a menor latência.
+   - Se priorizar capacidade ARM livre, `us-phoenix-1`, `us-ashburn-1` ou `eu-frankfurt-1` costumam ter mais chances.
+5. Endereço: digite **exatamente** como aparece no extrato do cartão. Para o Brasil, o campo de tax ID pede o CPF no formato `xxxxxxxxx-xx`.
+6. Celular: confirme por SMS com DDD + código do país (`+55...`).
+7. **Add payment verification method → Credit Card**: cartão de crédito/débito real (não aceita virtual nem pré-pago). Nome do titular e endereço precisam bater com o banco.
+   - A Oracle faz uma autorização temporária (ex.: ~US$ 15) que some sozinha em até 3 a 5 dias. **Não é cobrança**; o cartão só é debitado se você fizer upgrade da conta.
+8. Marque o acordo e clique em **Start my free trial**. Espere o e-mail “Get Started” (pode levar alguns minutos) e entre em `https://cloud.oracle.com` com o Cloud Account Name, o e-mail e a senha.
+
+> Dica: use um e-mail novo, digite tudo manualmente (sem autopreenchimento) e tenha o cartão e o celular por perto. Um e-mail = uma conta.
+
+> Os US$ 300 de crédito duram 30 dias, mas a conta e os recursos Always Free **continuam depois disso** sem interrupção. Só não crie recursos pagos.
+
 ## 1. Criar a VM
 
-1. Crie conta em `https://www.oracle.com/cloud/free/`.
-2. Console → **Compute → Instances → Create Instance**.
-3. Configuração:
+1. Console → **Compute → Instances → Create Instance**.
+2. Configuração:
    - **Name:** `discordgr`
    - **Image:** Ubuntu 24.04 **ARM** (a imagem diz `aarch64`)
    - **Shape:** `VM.Standard.A1.Flex`
@@ -26,14 +44,14 @@ Este é o caminho recomendado para rodar o servidor 24/7 **sem pagar**. O app co
    - **Memory:** `12 GB` (ou `6 GB` se usar 1 OCPU)
    - **Boot volume:** `50 GB` (você tem 200 GB free no total)
    - **SSH keys:** gere uma chave e baixe o `.ppk`/`.pem`
-4. Clique em Create.
+3. Clique em Create.
 
 ### Deu “Out of capacity”?
 
 É comum no free tier. Tente:
 
 - outra **Availability Domain**;
-- outro **region** (Phoenix, Ashburn e Frankfurt costumam ter mais chance);
+- outra **Availability Domain** primeiro; some contas free também permitem adicionar outra região, mas a **home region nunca muda**;
 - 1 OCPU / 6 GB em vez de 2/12;
 - repetir em outro horário (a capacidade libera aos poucos).
 
