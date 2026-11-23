@@ -1,0 +1,60 @@
+{
+  "name": "discordgr",
+  "version": "1.0.0",
+  "description": "Zênite GR - conversas, calls, loja e GR",
+  "main": "electron-main.js",
+  "scripts": {
+    "server": "node server.js",
+    "dev": "node --watch server.js",
+    "start": "electron .",
+    "build": "electron-builder --win",
+    "banco": "node scripts/banco.js",
+    "test": "node tests/planos.js && node tests/persistencia.js && node tests/integracao.js && node tests/durabilidade.js",
+    "test:persistencia": "node tests/persistencia.js",
+    "test:integracao": "node tests/integracao.js",
+    "test:durabilidade": "node tests/durabilidade.js",
+    "test:planos": "node tests/planos.js"
+  },
+  "dependencies": {
+    "compression": "^1.8.2",
+    "express": "^4.19.2",
+    "selfsigned": "^5.5.0",
+    "socket.io": "^4.7.5",
+    "socket.io-client": "^4.7.5"
+  },
+  "devDependencies": {
+    "electron": "^45.3.4",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.discordgr.app",
+    "productName": "Zênite GR",
+    "win": {
+      "target": "nsis",
+      "artifactName": "Zênite GR Beta Setup ${version}.${ext}"
+    },
+    "files": [
+      "electron-main.js",
+      "preload.js",
+      "package.json",
+      "shell/**/*",
+      "!**/node_modules/**/*"
+    ],
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "npmRebuild": false
+  },
+  "discordgr": {
+    "serverUrl": "https://discordgr.onrender.com",
+    "shellVersion": "3.2.0"
+  },
+  "optionalDependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "@tensorflow/tfjs": "^4.22.0",
+    "better-sqlite3": "^12.4.1",
+    "nsfwjs": "^4.3.0",
+    "sharp": "^0.35.5"
+  }
+}

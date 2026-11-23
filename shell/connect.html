@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+  <title>Zênite GR · Beta</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; }
+    body { height: 100vh; display: grid; place-items: center; background: #15171c; color: #eceef3; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; }
+    .card { width: min(440px, 90vw); display: flex; flex-direction: column; gap: 14px; }
+    .mark { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; font-weight: 700; color: #fff; background: linear-gradient(118deg, #8b7cf6, #e486c9 52%, #ffb38a); }
+    h1 { font-size: 1.6rem; letter-spacing: -.02em; }
+    p { color: #a9b0be; line-height: 1.5; }
+    label { display: flex; flex-direction: column; gap: 6px; font-size: .85rem; color: #a9b0be; font-weight: 600; }
+    input { background: #22262e; border: 1px solid rgba(255,255,255,.08); border-radius: 8px; padding: 11px 12px; color: #eceef3; font: inherit; outline: none; }
+    input:focus { border-color: #8b7cf6; }
+    .row { display: flex; gap: 8px; }
+    button { flex: 1; padding: 11px; border-radius: 8px; border: 0; font: inherit; font-weight: 600; cursor: pointer; background: #2b3039; color: #eceef3; }
+    button.primary { background: #8b7cf6; color: #fff; }
+    small { color: #727a8a; }
+    small.warn { color: #ffb38a; }
+    button:disabled { opacity: .5; cursor: default; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="mark">GR</div>
+    <h1>Não foi possível conectar</h1>
+    <small>Zênite GR · Beta release 1.0.0</small>
+    <p>O servidor do Zênite GR não respondeu. Confira se ele está ligado ou troque o endereço abaixo.</p>
+    <label>Endereço do servidor<input id="url" spellcheck="false" placeholder="http://192.168.0.10:3000" /></label>
+    <div class="row">
+      <button id="retry">Tentar de novo</button>
+      <button id="save" class="primary">Usar este endereço</button>
+    </div>
+    <small id="status">Tentando de novo a cada 5 segundos…</small>
+  </div>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const current = params.get('url') || 'http://localhost:3000';
+    const input = document.getElementById('url');
+    const status = document.getElementById('status');
+    const retryBtn = document.getElementById('retry');
+    input.value = current;
+
+    let tentativas = 0, timer = null, ocupado = false;
+    const espera = () => Math.min(30000, 3000 * Math.pow(1.5, Math.min(tentativas, 6)));
+    function agendar() {
+      clearTimeout(timer);
+      timer = setTimeout(tentar, espera());
+    }
+    async function tentar() {
+      if (ocupado) return;
+      ocupado = true;
+      retryBtn.disabled = true;
+      try {
+        if (!navigator.onLine) {
+          status.className = 'warn';
+          status.textContent = 'Sem conexão com a internet. Tentando de novo automaticamente…';
+          agendar();
+          return;
+        }
+        const ok = await window.electronAPI.retryConnect();
+        if (ok) {
+          status.className = '';
+          status.textContent = 'Conectado. Abrindo o app…';
+          clearTimeout(timer);
+          return;
+        }
+        tentativas++;
+        status.className = 'warn';
+        status.textContent = `Servidor ainda não respondeu (tentativa ${tentativas}). Próxima em ${Math.round(espera() / 1000)} s.`;
+        agendar();
+      } catch (e) {
+        status.className = 'warn';
+        status.textContent = 'Falha ao tentar: ' + (e && e.message ? e.message : 'erro desconhecido');
+        agendar();
+      } finally {
+        ocupado = false;
+        retryBtn.disabled = false;
+      }
+    }
+    retryBtn.onclick = () => { tentativas = 0; clearTimeout(timer); tentar(); };
+    document.getElementById('save').onclick = () => {
+      if (input.value.trim() === current) return retryBtn.onclick();
+      status.className = '';
+      status.textContent = 'Reiniciando com o novo endereço…';
+      window.electronAPI.setServerUrl(input.value.trim());
+    };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('save').click(); });
+    window.addEventListener('online', () => { tentativas = 0; clearTimeout(timer); tentar(); });
+    tentar();
+  </script>
+</body>
+</html>

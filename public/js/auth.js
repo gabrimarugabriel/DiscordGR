@@ -1,0 +1,271 @@
+// Tela de entrada: login por ID, criação de conta, recuperação e troca de senha vencida.
+const authState = { regMode: 'fixed', recMode: 'fixed', expMode: 'temp', ticket: null, remember: true };
+
+function showAuthForm(name) {
+  ['login', 'register', 'recover', 'expired'].forEach(n => $(`#form-${n}`).classList.toggle('hidden', n !== name));
+  if (name !== 'login') $('#login-totp-field')?.classList.add('hidden');
+  $('#auth-credentials').classList.add('hidden');
+  const f = $(`#form-${name} input`);
+  if (f) setTimeout(() => f.focus(), 20);
+}
+
+function showAuth() {
+  $('#auth').classList.remove('hidden');
+  $('#app').classList.add('hidden');
+  showAuthForm('login');
+  const idInput = $('#login-id');
+  if (idInput && !idInput.value) idInput.value = lastUsedId();
+  if (idInput?.value) setTimeout(() => $('#login-password')?.focus(), 30);
+}
+
+function saveToken(token, remember = true) {
+  S.token = token;
+  safeRemove('dgr_token');
+  sessionStorage.removeItem('dgr_token');
+  (remember ? localStorage : sessionStorage).setItem('dgr_token', token);
+  window.electronAPI?.saveSession?.({ token: remember ? token : '' });
+}
+
+// lembra o último ID usado para já vir preenchido na tela de entrada
+function rememberLastId(id) {
+  if (!id) return;
+  try { safeSet('dgr_last_id', String(id)); } catch {}
+  window.electronAPI?.saveSession?.({ lastId: String(id) });
+}
+function lastUsedId() {
+  try { return safeGet('dgr_last_id') || window.electronAPI?.savedSession?.lastId || ''; } catch { return ''; }
+}
+
+function clearToken() {
+  S.token = '';
+  safeRemove('dgr_token');
+  sessionStorage.removeItem('dgr_token');
+  window.electronAPI?.saveSession?.({ token: '' });
+}
+
+// garante conexão com o endereço digitado antes de mandar o formulário
+function ensureConnected() {
+  const url = SERVED_BY_SERVER ? location.origin : ($('#server-url').value.trim() || DEFAULT_URL).replace(/\/+$/, '');
+  return new Promise((resolve) => {
+    if (S.socket && S.socket.connected && S.serverUrl === url) return resolve(true);
+    const sock = connect(url);
+    const t = setTimeout(() => { toast(`Não foi possível conectar em ${url}.`, 'error'); resolve(false); }, 6000);
+    sock.once('connect', () => { clearTimeout(t); resolve(true); });
+  });
+}
+
+function bindSegmented(id, key, onChange) {
+  $$(`#${id} .seg`).forEach(b => b.onclick = () => {
+    $$(`#${id} .seg`).forEach(x => x.classList.toggle('active', x === b));
+    authState[key] = b.dataset.mode;
+    onChange?.(b.dataset.mode);
+  });
+}
+
+function passwordScore(pw) {
+  let s = 0;
+  if (pw.length >= 8) s++;
+  if (pw.length >= 12) s++;
+  if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) s++;
+  if (/[0-9]/.test(pw)) s++;
+  if (/[^A-Za-z0-9]/.test(pw)) s++;
+  return Math.min(4, s);
+}
+
+function setBusy(form, busy) {
+  const b = form.querySelector('button[type=submit]');
+  if (b) { b.disabled = busy; b.classList.toggle('loading', busy); }
+}
+
+// Exibe ID, senha temporária e códigos de recuperação (uma única vez)
+function showCredentials({ id, tempPassword, passwordExpiresAt, recoveryCodes, title, intro, onContinue }) {
+  ['login', 'register', 'recover', 'expired'].forEach(n => $(`#form-${n}`).classList.add('hidden'));
+  const box = $('#auth-credentials');
+  box.classList.remove('hidden');
+  const fileText = [
+    'Zênite GR — guarde este arquivo em um lugar seguro',
+    `Servidor: ${S.serverUrl}`,
+    `ID da conta: #${id}`,
+    tempPassword ? `Senha temporária: ${tempPassword} (vence em ${new Date(passwordExpiresAt).toLocaleDateString('pt-BR')})` : '',
+    recoveryCodes?.length ? '\nCódigos de recuperação (cada um funciona uma vez):\n' + recoveryCodes.join('\n') : ''
+  ].filter(Boolean).join('\n');
+  box.innerHTML = `
+    <h1>${esc(title || 'Sua conta está pronta')}</h1>
+    <p class="muted">${esc(intro || 'Guarde estas informações. Elas não serão mostradas de novo.')}</p>
+    <div class="id-card">
+      <span class="id-label">Seu ID</span>
+      <span class="id-number">#${esc(id)}</span>
+      <button class="btn sm" type="button" id="cred-copy-id">${icon('copy', 15)} Copiar</button>
+    </div>
+    ${tempPassword ? `<div class="secret-row"><div><span class="muted small">Senha temporária · vence ${esc(fmtRelative(passwordExpiresAt))}</span><code class="secret">${esc(tempPassword)}</code></div><button class="btn sm" type="button" id="cred-copy-pw">${icon('copy', 15)}</button></div>` : ''}
+    ${recoveryCodes?.length ? `<div class="codes"><span class="muted small">Códigos de recuperação — usados no "Esqueci a senha"</span><div class="code-grid">${recoveryCodes.map(c => `<code>${esc(c)}</code>`).join('')}</div></div>` : ''}
+    <div class="row gap">
+      <button class="btn" type="button" id="cred-download">${icon('download', 16)} Baixar .txt</button>
+    </div>
+    <label class="check"><input type="checkbox" id="cred-ok" /> Guardei meu ID${tempPassword ? ', a senha' : ''}${recoveryCodes?.length ? ' e os códigos' : ''}</label>
+    <button class="btn primary wide" type="button" id="cred-continue" disabled>Continuar</button>`;
+  $('#cred-copy-id').onclick = () => copyText(`#${id}`, 'ID copiado.');
+  if (tempPassword) $('#cred-copy-pw').onclick = () => copyText(tempPassword, 'Senha copiada.');
+  $('#cred-download').onclick = () => download(`zenite-conta-${id}.txt`, fileText);
+  $('#cred-ok').onchange = (e) => { $('#cred-continue').disabled = !e.target.checked; };
+  $('#cred-continue').onclick = onContinue;
+}
+
+// tela de banimento (o servidor recusa o login enquanto o ban durar)
+function showBanScreen(ban) {
+  $('#ban-screen')?.remove();
+  const el = document.createElement('div');
+  el.id = 'ban-screen';
+  el.className = 'ban-screen';
+  el.innerHTML = `<div class="ban-card">${icon('gavel', 34)}<h1>Acesso bloqueado</h1><p>${esc(ban.message || 'Você foi banido do Zênite GR.')}</p>
+    <p class="muted small">${ban.auto ? 'Este banimento foi aplicado pela moderação automática. Se foi um engano, fale com a equipe do Zênite GR (IDs 1, 2 ou 3) para revisar.' : 'Se acha que foi um engano, fale com a equipe do Zênite GR.'}</p>
+    <button class="btn" id="ban-leave">Voltar para a tela de entrada</button></div>`;
+  document.body.appendChild(el);
+  $('#ban-leave').onclick = () => { clearToken(); location.reload(); };
+}
+
+let resumeInFlight = false, resumeRetry = null, resumeBackoff = 1000;
+
+// Só erros que claramente matam a sessão devem deslogar. Rate limit, timeout e erro
+// interno são transitórios: deslogar por causa deles era o pior bug de reconexão.
+function isSessionError(msg) {
+  return /sessão|sessao|expirou|encerrad|revogad|conta|banid|token|conexão já está|conexao ja esta/i.test(String(msg || ''));
+}
+
+async function resumeSession() {
+  if (!S.token) return showAuth();
+  if (resumeInFlight) return;
+  resumeInFlight = true;
+  let res;
+  try {
+    res = await rpc('auth:resume', { token: S.token }, { silent: true });
+  } catch (e) {
+    res = { ok: false, error: String(e && e.message || e) };
+  } finally {
+    resumeInFlight = false;
+  }
+  if (res.banned) return showBanScreen(res.banned);
+  if (!res.ok) {
+    const msg = String(res.error || 'sem resposta');
+    if (isSessionError(msg)) {
+      clearTimeout(resumeRetry);
+      clearToken(); showAuth(); toast(msg, 'error');
+      return;
+    }
+    showConnBanner(`Confirmando a sessão… (${msg}). Tentando de novo.`);
+    clearTimeout(resumeRetry);
+    resumeRetry = setTimeout(() => {
+      if (S.token && !S.authTerminated && S.socket?.connected) resumeSession();
+    }, resumeBackoff);
+    resumeBackoff = Math.min(5000, Math.round(resumeBackoff * 1.7));
+    return;
+  }
+  clearTimeout(resumeRetry);
+  resumeBackoff = 1000;
+  bootApp(res);
+  flushOutbox();
+}
+
+function initAuth() {
+  $('#server-url').value = S.serverUrl;
+  // No navegador o endereço é o da própria página. No app dá para trocar de servidor.
+  if (SERVED_BY_SERVER && !window.electronAPI) $('.server-url').classList.add('hidden');
+  if (window.electronAPI?.setServerUrl) {
+    $('#server-url').addEventListener('change', async (e) => {
+      const v = e.target.value.trim();
+      if (v && v !== window.electronAPI.serverUrl && await confirmDialog('Trocar de servidor', `O app vai reiniciar conectado em ${v}.`, { ok: 'Trocar' })) window.electronAPI.setServerUrl(v);
+    });
+  }
+  $$('[data-auth-go]').forEach(b => b.onclick = () => showAuthForm(b.dataset.authGo));
+  $$('[data-toggle-pw]').forEach(b => b.onclick = () => {
+    const inp = $('#' + b.dataset.togglePw);
+    inp.type = inp.type === 'password' ? 'text' : 'password';
+    b.innerHTML = icon(inp.type === 'password' ? 'eye' : 'eye-off', 18);
+  });
+
+  bindSegmented('reg-mode', 'regMode', (m) => {
+    $('#reg-pw-field').classList.toggle('hidden', m === 'temp');
+    $('#reg-temp-note').classList.toggle('hidden', m !== 'temp');
+  });
+  bindSegmented('rec-mode', 'recMode', (m) => $('#rec-pw-field').classList.toggle('hidden', m === 'temp'));
+  bindSegmented('exp-mode', 'expMode', (m) => $('#exp-pw-field').classList.toggle('hidden', m === 'temp'));
+
+  $('#reg-password').oninput = (e) => {
+    const sc = passwordScore(e.target.value);
+    const m = $('#reg-meter');
+    m.style.width = `${(sc / 4) * 100}%`;
+    m.dataset.score = sc;
+    $('#reg-hint').textContent = ['Mínimo de 8 caracteres, com letras e números.', 'Fraca', 'Razoável', 'Boa', 'Forte'][sc];
+  };
+
+  // Entrar
+  $('#form-login').onsubmit = async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    setBusy(form, true);
+    if (!(await ensureConnected())) return setBusy(form, false);
+    authState.remember = $('#login-remember').checked;
+    const field2fa = $('#login-totp-field');
+    const code2fa = field2fa.classList.contains('hidden') ? '' : $('#login-totp').value.trim();
+    const res = await rpc('auth:login', { id: $('#login-id').value, password: $('#login-password').value, totp: code2fa }, { silent: true });
+    setBusy(form, false);
+    if (res.banned) return showBanScreen(res.banned);
+    if (res.needsTotp) {
+      field2fa.classList.remove('hidden');
+      $('#login-totp').value = '';
+      toast(res.error, 'error');
+      $('#login-totp').focus();
+      return;
+    }
+    if (!res.ok) return toast(res.error || 'Não foi possível entrar.', 'error');
+    if (res.passwordExpired) { authState.ticket = res.ticket; return showAuthForm('expired'); }
+    saveToken(res.token, authState.remember);
+    $('#login-password').value = '';
+    resumeSession();
+  };
+
+  // Criar conta
+  $('#form-register').onsubmit = async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    setBusy(form, true);
+    if (!(await ensureConnected())) return setBusy(form, false);
+    const res = await rpc('auth:register', { displayName: $('#reg-name').value, passwordMode: authState.regMode, password: $('#reg-password').value });
+    setBusy(form, false);
+    if (!res.ok) return;
+    $('#reg-password').value = '';
+    showCredentials({
+      ...res,
+      intro: res.isCreator ? 'Você é o #1: o criador do Zênite GR, dono do servidor principal e com GR vitalício. Guarde estas informações.' : undefined,
+      onContinue: () => { saveToken(res.token, true); resumeSession(); }
+    });
+  };
+
+  // Recuperar
+  $('#form-recover').onsubmit = async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    setBusy(form, true);
+    if (!(await ensureConnected())) return setBusy(form, false);
+    const res = await rpc('auth:recover', { id: $('#rec-id').value, code: $('#rec-code').value, mode: authState.recMode, newPassword: $('#rec-password').value });
+    setBusy(form, false);
+    if (!res.ok) return;
+    $('#rec-password').value = '';
+    const go = () => { saveToken(res.token, true); resumeSession(); };
+    if (res.tempPassword) showCredentials({ ...res, title: 'Senha trocada', intro: `Você ainda tem ${res.codesLeft} código(s) de recuperação. Todas as outras sessões foram desconectadas.`, onContinue: go });
+    else { toast(`Senha trocada. Restam ${res.codesLeft} código(s) de recuperação.`); go(); }
+  };
+
+  // Senha temporária vencida
+  $('#form-expired').onsubmit = async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    setBusy(form, true);
+    const res = await rpc('auth:change-expired', { ticket: authState.ticket, mode: authState.expMode, newPassword: $('#exp-password').value });
+    setBusy(form, false);
+    if (!res.ok) { if (/expirou/.test(res.error || '')) showAuthForm('login'); return; }
+    const go = () => { saveToken(res.token, authState.remember); resumeSession(); };
+    if (res.tempPassword) showCredentials({ ...res, title: 'Nova senha temporária', intro: 'Guarde a nova senha. Ela vale por 7 dias.', onContinue: go });
+    else go();
+  };
+}
