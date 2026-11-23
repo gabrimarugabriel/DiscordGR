@@ -23,7 +23,9 @@ Este é o caminho recomendado para rodar o servidor 24/7 **sem pagar**. O app co
 4. Escolha a **Home Region com calma: não dá para trocar depois**. É onde a VM Always Free pode ser criada.
    - No Brasil: `sa-saopaulo-1` (São Paulo) dá a menor latência.
    - Se priorizar capacidade ARM livre, `us-phoenix-1`, `us-ashburn-1` ou `eu-frankfurt-1` costumam ter mais chances.
-5. Endereço: digite **exatamente** como aparece no extrato do cartão. Para o Brasil, o campo de tax ID pede o CPF no formato `xxxxxxxxx-xx`.
+5. Endereço: digite **exatamente** como aparece no extrato do cartão.
+   - A documentação da Oracle ainda diz que o Brasil deve usar **CPF** (`xxxxxxxxx-xx`).
+   - Porém, em **nov/2026** o formulário tem aparecido só com **Customer type = Corporate**, exigindo **CNPJ** (`00.000.000/0001-00`) e recusando CPF. Se aparecer o campo **Customer type**, tente selecionar **Individual**; se só existir Corporate e você não tem CNPJ, não invente um — recarregue em outra aba/navegador, tente de novo em outro dia ou use o **Chat** da Oracle para pedir a conta free como pessoa física. MEI com CNPJ válido pode seguir normalmente com os dados da empresa.
 6. Celular: confirme por SMS com DDD + código do país (`+55...`).
 7. **Add payment verification method → Credit Card**: cartão de crédito/débito real (não aceita virtual nem pré-pago). Nome do titular e endereço precisam bater com o banco.
    - A Oracle faz uma autorização temporária (ex.: ~US$ 15) que some sozinha em até 3 a 5 dias. **Não é cobrança**; o cartão só é debitado se você fizer upgrade da conta.
