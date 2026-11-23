@@ -215,6 +215,30 @@ function createPersistence(ctx) {
   }
   conn.exec('CREATE INDEX IF NOT EXISTS mensagens_canal ON mensagens (canal, pos)');
 
+  // índice de texto completo: a busca deixa de depender do que já foi carregado no navegador.
+  // Triggers mantêm o índice sincronizado com a gravação incremental; se o SQLite não
+  // tiver FTS5, searchMessages() cai para um LIKE feito pelo próprio SQLite.
+  let ftsReady = false;
+  try {
+    const hadFts = !!conn.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'mensagens_fts'").get();
+    conn.exec("CREATE VIRTUAL TABLE IF NOT EXISTS mensagens_fts USING fts5(canal, texto, content = 'mensagens', content_rowid = 'rowid', tokenize = 'unicode61 remove_diacritics 2')");
+    conn.exec(`CREATE TRIGGER IF NOT EXISTS mensagens_ai AFTER INSERT ON mensagens BEGIN
+      INSERT INTO mensagens_fts(rowid, canal, texto) VALUES (new.rowid, new.canal, new.texto);
+    END`);
+    conn.exec(`CREATE TRIGGER IF NOT EXISTS mensagens_ad AFTER DELETE ON mensagens BEGIN
+      INSERT INTO mensagens_fts(mensagens_fts, rowid, canal, texto) VALUES ('delete', old.rowid, old.canal, old.texto);
+    END`);
+    conn.exec(`CREATE TRIGGER IF NOT EXISTS mensagens_au AFTER UPDATE ON mensagens BEGIN
+      INSERT INTO mensagens_fts(mensagens_fts, rowid, canal, texto) VALUES ('delete', old.rowid, old.canal, old.texto);
+      INSERT INTO mensagens_fts(rowid, canal, texto) VALUES (new.rowid, new.canal, new.texto);
+    END`);
+    if (!hadFts) conn.exec("INSERT INTO mensagens_fts(mensagens_fts) VALUES ('rebuild')");
+    ftsReady = true;
+  } catch (e) {
+    console.error('[banco] FTS5 indisponível; a busca usará LIKE:', e.message);
+    ftsReady = false;
+  }
+
   const stmts = {};
   for (const t of tables) {
     const cols = ['chave', 'pos', ...Object.keys(t.cols), 'dados'];
@@ -394,6 +418,29 @@ function createPersistence(ctx) {
     return ops.length;
   }
 
+  // ---------- busca no histórico inteiro ----------
+  function searchMessages(channelId, query, limit = 40) {
+    const q = String(query || '').trim();
+    if (q.length < 2) return [];
+    const lim = Math.max(1, Math.min(100, Number(limit) || 40));
+    const parseRows = (rows) => rows.map(r => { try { return JSON.parse(r.dados); } catch { return null; } }).filter(Boolean);
+    if (ftsReady) {
+      try {
+        const match = q.split(/\s+/).filter(Boolean).slice(0, 8)
+          .map(t => `"${t.replace(/"/g, '""')}"*`).join(' AND ');
+        const rows = conn.prepare(`SELECT m.dados AS dados FROM mensagens_fts f
+          JOIN mensagens m ON m.rowid = f.rowid
+          WHERE mensagens_fts MATCH ? AND f.canal = ?
+          ORDER BY m.rowid DESC LIMIT ${lim}`).all(match, String(channelId));
+        return parseRows(rows);
+      } catch (e) { /* termo com sintaxe estranha: tenta LIKE abaixo */ }
+    }
+    const like = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
+    const rows = conn.prepare(`SELECT dados FROM mensagens WHERE canal = ? AND texto LIKE ? ESCAPE '\\'
+      ORDER BY rowid DESC LIMIT ${lim}`).all(String(channelId), like);
+    return parseRows(rows);
+  }
+
   // ---------- edições feitas por fora (DB Browser etc.) ----------
   let dataVersion = conn.prepare('PRAGMA data_version').get().data_version;
   function pollExternal() {
@@ -461,7 +508,7 @@ function createPersistence(ctx) {
   return {
     driver, path: DB_PATH, dataDir: DATA_DIR, backupDir: BACKUP_DIR,
     keepBackups: KEEP_BACKUPS, backupMirror: BACKUP_MIRROR,
-    isEmpty, load, save, pollExternal, backup, listBackups, counts, close, integrity, checkpoint, markMessage,
+    isEmpty, load, save, pollExternal, searchMessages, backup, listBackups, counts, close, integrity, checkpoint, markMessage,
     get lastError() { return lastError; }
   };
 }
@@ -556,7 +603,7 @@ function createJsonFallback() {
   return {
     driver: 'json', path: JSON_FALLBACK, dataDir: DATA_DIR, backupDir: BACKUP_DIR,
     keepBackups: KEEP_BACKUPS, backupMirror: BACKUP_MIRROR,
-    load, save, backup, pollExternal: () => [], listBackups, counts: () => null,
+    load, save, backup, pollExternal: () => [], searchMessages: () => [], listBackups, counts: () => null,
     integrity: () => true, checkpoint: () => true, markMessage() {}, close() {}
   };
 }

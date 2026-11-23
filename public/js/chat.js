@@ -198,9 +198,27 @@ async function loadOlder() {
   renderMessages({ keepAnchor: true });
 }
 
-function scrollToMessage(id) {
-  const el = $(`#messages [data-mid="${CSS.escape(id)}"]`);
-  if (!el) return toast('Essa mensagem é mais antiga. Role para cima para carregá-la.', 'error');
+async function scrollToMessage(id) {
+  const channelId = S.activeChannelId;
+  let el = $(`#messages [data-mid="${CSS.escape(id)}"]`);
+  if (!el) {
+    // A busca agora alcança mensagens antigas: traz uma janela ao redor dela e mistura
+    // no cache do canal, mantendo a ordem por data/ID.
+    const res = await rpc('message:context', { channelId, id }, { silent: true });
+    if (res.ok) {
+      const cache = S.channelCache.get(channelId);
+      if (cache) {
+        const byId = new Map(cache.list.map(m => [m.id, m]));
+        for (const m of res.messages) byId.set(m.id, m);
+        cache.list = [...byId.values()].sort((a, b) =>
+          (a.createdAt || 0) - (b.createdAt || 0) || String(a.id).localeCompare(String(b.id)));
+        cache.hasMore = !!cache.hasMore || !!res.hasBefore;
+      }
+      renderMessages();
+      el = $(`#messages [data-mid="${CSS.escape(id)}"]`);
+    }
+  }
+  if (!el) return toast('Não foi possível abrir essa mensagem.', 'error');
   el.scrollIntoView({ behavior: 'smooth', block: 'center' });
   el.classList.add('flash');
   setTimeout(() => el.classList.remove('flash'), 1800);

@@ -53,14 +53,16 @@ Testes executados:
 | Ordem de leitura por `rowid` | Poda de canal deixou de reescrever a posição de todo o histórico |
 | `compression` (gzip) em JS/CSS/HTML | Respostas >1 KB saem comprimidas (teste verifica `Content-Encoding: gzip`) |
 | SHA-256 do instalador em `/api/version` e `/download.sha256` | Quem atualiza consegue conferir o arquivo baixado |
+| Busca com FTS5 no SQLite + salto para mensagens antigas | Encontra mensagens fora da janela carregada; aceita busca sem acento (`acao` acha `ação`) |
 
-Edição, reação, fixação, tópico, apagamento, poda e remoção de canal são validados reabrindo o banco do disco.
+Edição, reação, fixação, tópico, apagamento, poda e remoção de canal são validados reabrindo o banco do disco; o índice de busca é atualizado junto (teste verifica que mensagem podada sai do índice).
 
 ## Fase 3 — contas e segurança (feita)
 
 - **2FA TOTP (RFC 6238)** de ponta a ponta: ativar pelo app autenticador, 8 códigos de recuperação de uso único, desativar só com senha + código, login passa a exigir o 2º fator. O segredo **nunca** é enviado ao cliente (teste verifica).
 - Alerta no próprio app quando há acesso de novo IP/dispositivo.
 - CORS restrito: origem da própria página, `localhost` e o app Electron continuam funcionando; origens estranhas não recebem `Access-Control-Allow-Origin` e nem conectam no Socket.IO (`allowRequest`).
+- CSP `connect-src` apertado: só a própria origem, `localhost`/`127.0.0.1` e o host da requisição — deixou de liberar qualquer `http:`/`https:`/`ws:`.
 - Instalador com hash SHA-256 publicado e exibido na barra de atualização.
 
 ## Fase 4 — rede e voz (feita)
@@ -109,7 +111,7 @@ DISCORDGR_TURN_PASS="senha"
 | 7 | ~~`cors()` liberado para qualquer origem~~ | **Resolvido** | Lista de origens + `allowRequest` |
 | 8 | ~~Sem 2FA~~ | **Resolvido** | TOTP + códigos de recuperação |
 | 9 | Instalador sem integridade | **Parcial:** SHA-256 publicado e mostrado | Verificar automaticamente no instalador |
-| 10 | Busca só no cliente | Não acha mensagens fora da janela carregada | Índice de busca no servidor (SQLite FTS) |
+| 10 | ~~Busca só no cliente~~ | **Resolvido:** FTS5 no banco + `message:context` para saltar para mensagens antigas | — |
 
 ## Roadmap
 
@@ -117,7 +119,7 @@ DISCORDGR_TURN_PASS="senha"
 - [x] Persistência incremental (dirty tracking) no `database.js`.
 - [x] Compressão gzip para JS/CSS/HTML.
 - [x] Hash do instalador publicado.
-- [ ] Busca no servidor com FTS5 e paginação real.
+- [x] Busca no servidor com FTS5 (paginação/limite de 40 resultados).
 - [ ] Debounce de presença e broadcasts.
 
 ### Fase 3 — Contas e segurança

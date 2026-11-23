@@ -137,6 +137,7 @@ app.use((req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=()');
+  const cspHost = String(req.headers.host || '').replace(/[^A-Za-z0-9.:[\]-]/g, '');
   res.setHeader('Content-Security-Policy', [
     "default-src 'self'",
     "script-src 'self'",
@@ -144,7 +145,7 @@ app.use((req, res, next) => {
     "img-src 'self' data: blob: https:",
     "media-src 'self' data: blob:",
     "font-src 'self'",
-    "connect-src 'self' http: https: ws: wss:",
+    `connect-src 'self' http://localhost:* https://localhost:* http://127.0.0.1:* https://127.0.0.1:* ws://localhost:* wss://localhost:* ws://127.0.0.1:* wss://127.0.0.1:*${cspHost ? ` ws://${cspHost} wss://${cspHost}` : ''}`,
     "frame-src https://www.youtube.com https://www.youtube-nocookie.com",
     "worker-src 'self' blob:",
     "object-src 'none'",
@@ -1623,10 +1624,29 @@ io.on('connection', (socket) => {
   on('message:search', (data, me) => {
     const ctx = resolveChannel(data.channelId);
     if (!canRead(me.id, ctx)) return fail('Você não tem acesso a este canal.');
-    const q = str(data.query, 80).trim().toLowerCase();
+    const q = str(data.query, 80).trim();
     if (q.length < 2) return ok({ results: [] });
-    return ok({ results: (db.messages[ctx.id] || []).filter(m => (m.content || '').toLowerCase().includes(q)).slice(-40).reverse() });
+    // o índice do SQLite alcança mensagens que o navegador nunca carregou;
+    // a varredura da memória continua como rede de segurança (ex.: modo JSON)
+    const indexed = persist.searchMessages?.(ctx.id, q, 40) || [];
+    const lower = q.toLowerCase();
+    const results = indexed.length
+      ? indexed
+      : (db.messages[ctx.id] || []).filter(m => (m.content || '').toLowerCase().includes(lower)).slice(-40).reverse();
+    return ok({ results });
   }, { limit: 10 });
+
+  // abre uma janela ao redor de uma mensagem encontrada na busca (pode estar fora do histórico carregado)
+  on('message:context', (data, me) => {
+    const ctx = resolveChannel(data.channelId);
+    if (!canRead(me.id, ctx)) return fail('Você não tem acesso a este canal.');
+    const list = db.messages[ctx.id] || [];
+    const idx = list.findIndex(m => m.id === str(data.id, 40));
+    if (idx < 0) return fail('Mensagem não encontrada.');
+    const start = Math.max(0, idx - 20);
+    const end = Math.min(list.length, idx + 21);
+    return ok({ messages: list.slice(start, end), hasBefore: start > 0, hasAfter: end < list.length });
+  }, { limit: 20 });
 
   // ---------------- MENSAGENS ----------------
   on('message:send', (data, me) => {

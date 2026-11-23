@@ -74,7 +74,9 @@ const emit = (s, event, data = {}) => new Promise(resolve => s.emit(event, data,
     const health = await get(`${HTTP}/api/health`);
     const hj = JSON.parse(health.body);
     checks.health = health.status === 200 && hj.https === true && hj.turn === true;
-    checks.csp = !!health.headers['content-security-policy'];
+    const csp = String(health.headers['content-security-policy'] || '');
+    checks.csp = csp.includes("default-src 'self'");
+    checks.cspConnectRestrito = csp.includes(`ws://127.0.0.1:${PORT}`) && !csp.includes("connect-src 'self' http: https:");
     checks.https = (await get(`${HTTPS_URL}/api/health`)).status === 200;
     checks.compressao = (await get(`${HTTP}/js/core.js`, { 'Accept-Encoding': 'gzip' })).headers['content-encoding'] === 'gzip';
     checks.corsBloqueado = !(await get(`${HTTP}/api/health`, { Origin: 'https://evil.example' })).headers['access-control-allow-origin'];
@@ -95,6 +97,14 @@ const emit = (s, event, data = {}) => new Promise(resolve => s.emit(event, data,
     const reg = await emit(s, 'auth:register', { displayName: 'Teste2FA', passwordMode: 'fixed', password: 'SenhaForte123' });
     checks.registro = !!reg.ok;
     await emit(s, 'auth:resume', { token: reg.token });
+
+    const sent = await emit(s, 'message:send', { channelId: 'ch-geral', content: 'busca integrada 123' });
+    await sleep(500); // deixa o índice FTS receber a gravação agendada
+    const search = await emit(s, 'message:search', { channelId: 'ch-geral', query: 'busca integrada' });
+    checks.buscaNoServidor = search.results?.some(m => m.id === sent.id);
+    const context = await emit(s, 'message:context', { channelId: 'ch-geral', id: sent.id });
+    checks.contextoMensagem = context.messages?.some(m => m.id === sent.id);
+
     const start = await emit(s, 'security:totp-start');
     checks.totpStart = !!start.ok && /^[A-Z2-7]{32}$/.test(start.secret || '');
     const enable = await emit(s, 'security:totp-enable', { code: totp(start.secret) });

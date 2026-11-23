@@ -23,6 +23,8 @@ const messages = Array.from({ length: TOTAL }, (_, i) => ({
   id: 'm' + String(i).padStart(6, '0'), channelId: 'geral', authorId: '1', content: 'Mensagem ' + i,
   attachments: [], reactions: {}, thread: [], createdAt: 1700000000000 + i
 }));
+messages[1].content = 'Mensagem 1 AGULHA_UNICA';
+messages[2].content = 'Ação acentuada';
 const db = {
   meta: { nextUserId: 2, createdAt: Date.now() }, users: { '1': user }, sessions: {},
   messages: { geral: messages }, uploads: {}, servers: [], groups: [], reports: [],
@@ -32,6 +34,12 @@ const db = {
 let p = database.createPersistence(ctx);
 if (!p) throw new Error('SQLite indisponível neste Node.js');
 p.save(db);
+
+const checks = {
+  buscaHistorico: p.searchMessages('geral', 'AGULHA_UNICA', 20).some(m => m.id === 'm000001'),
+  buscaSemAcento: p.searchMessages('geral', 'acao', 20).some(m => m.id === 'm000002'),
+  buscaEditada: false
+};
 
 function measure(fn, n = 8) {
   const t0 = process.hrtime.bigint();
@@ -56,20 +64,20 @@ for (const m of db.messages.geral) {
 }
 db.messages.geral.splice(db.messages.geral.findIndex(m => m.id === ids.apagada), 1);
 p.save(db);
+checks.buscaEditada = p.searchMessages('geral', 'EDITADA', 10).some(m => m.id === ids.editada);
 p.close();
 
-let checks = {};
 p = database.createPersistence(ctx);
 {
   const list = p.load().db.messages.geral;
   const byId = new Map(list.map(m => [m.id, m]));
-  checks = {
+  Object.assign(checks, {
     edicao: byId.get(ids.editada)?.content === 'EDITADA',
     reacao: byId.get(ids.reacao)?.reactions?.['🔥']?.[0] === '1',
     fixacao: byId.get(ids.fixada)?.pinned === true,
     topico: byId.get(ids.topico)?.thread?.[0]?.content === 'resposta',
     exclusao: !byId.has(ids.apagada)
-  };
+  });
 }
 db.messages.temp = [{ id: 'x1', authorId: '1', content: 'temporária', createdAt: 1 }];
 p.save(db);
@@ -85,6 +93,7 @@ p = database.createPersistence(ctx);
   Object.assign(checks, {
     poda: list.length === 5000 && list.some(m => m.id === ids.editada),
     canalRemovido: !loaded.messages.temp,
+    indiceAposPoda: !p.searchMessages('geral', 'AGULHA_UNICA', 20).some(m => m.id === 'm000001'),
     ordem: list.every((m, i) => i === 0 || m.id >= list[i - 1].id || m.id.startsWith('nova'))
   });
 }
