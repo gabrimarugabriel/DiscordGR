@@ -406,7 +406,10 @@ function bindSocketEvents(sock) {
     if (S.me.status !== 'dnd') audioEngine.playTone('mention');
     desktopNotify('Pedido de amizade', `${p.displayName} #${fromId} quer ser seu amigo.`);
   });
-  sock.on('app:notify', ({ text }) => toast(text));
+  sock.on('app:notify', ({ text }) => {
+    toast(text);
+    desktopNotify('DiscordGR', text);
+  });
   sock.on('app:version', ({ version, force }) => { if (force || version !== S.loadedVersion) updateAvailable(force); });
   sock.on('app:announcement', (a) => { S.announcement = a; renderAnnouncement(); });
   sock.on('app:notice', showNotice);

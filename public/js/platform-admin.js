@@ -14,6 +14,8 @@ const A = {
   itemDraft: null
 };
 
+let healthTimer = null; // monitor do banco no painel Plataforma
+
 const ADMIN_TABS = [
   ['users', 'Usuários', 'user-search'],
   ['bans', 'Banimentos', 'gavel'],
@@ -34,7 +36,7 @@ function renderAdmin() {
     <nav class="adm-tabs">${ADMIN_TABS.map(([k, l, ic]) => `<button class="adm-tab ${A.tab === k ? 'active' : ''}" data-atab="${k}">${icon(ic, 16)}<span>${l}</span></button>`).join('')}</nav>
     <div class="adm-body" id="adm-body"></div>
   </div>`;
-  view.querySelectorAll('[data-atab]').forEach(b => b.onclick = () => { A.tab = b.dataset.atab; renderAdmin(); });
+  view.querySelectorAll('[data-atab]').forEach(b => b.onclick = () => { clearInterval(healthTimer); healthTimer = null; A.tab = b.dataset.atab; renderAdmin(); });
   const body = $('#adm-body');
   ({ users: admUsers, bans: admBans, shop: admShop, team: admTeam, platform: admPlatform, log: admLog })[A.tab](body);
   hydrateIcons(view);
@@ -436,6 +438,27 @@ function drawItemPreview(d) {
 }
 
 // ======================= PLATAFORMA =======================
+// O banco pode começar a falhar no meio da sessão (disco cheio, permissão, SQLite travado).
+// Enquanto o painel estiver aberto, mostramos o estado real em vez da foto do login.
+function watchDatabaseHealth() {
+  clearInterval(healthTimer);
+  healthTimer = setInterval(async () => {
+    const pill = $('#db-health-pill');
+    if (A.tab !== 'platform' || !S.ready || !pill) { clearInterval(healthTimer); healthTimer = null; return; }
+    try {
+      const r = await fetch(`${S.serverUrl}/api/health`, { cache: 'no-store' });
+      if (!r.ok) throw new Error('health fora');
+      const h = await r.json();
+      const ok = h.saving !== false;
+      pill.className = 'pill ' + (ok ? 'ok' : 'red');
+      pill.textContent = ok ? 'gravando normal' : 'falha ao gravar';
+      const last = $('#db-health-last');
+      if (last) last.textContent = `verificado às ${new Date().toLocaleTimeString('pt-BR')}`;
+      if (!ok) toast('O banco não está gravando. Baixe um backup e avise a equipe.', 'error');
+    } catch {}
+  }, 30000);
+}
+
 async function admPlatform(body) {
   body.innerHTML = `<div class="msg-loading">${icon('loader-circle', 22, 'spin')}</div>`;
   const res = await rpc('admin:overview');
@@ -472,7 +495,7 @@ async function admPlatform(body) {
         <div class="row end"><button class="btn" id="fu-go">${icon('refresh-cw', 15)} Atualizar todo mundo agora</button></div>
       </article>
       <article class="adm-card">
-        <header>${icon('hard-drive', 17)}<h3>Banco de dados</h3>${res.database.saving ? '<span class="pill ok">gravando normal</span>' : '<span class="pill red">falha ao gravar</span>'}</header>
+        <header>${icon('hard-drive', 17)}<h3>Banco de dados</h3><span id="db-health-pill" class="pill ${res.database.saving ? 'ok' : 'red'}">${res.database.saving ? 'gravando normal' : 'falha ao gravar'}</span></header>
         <div class="kv compact">
           <span>Tipo</span><b>${res.database.driver === 'json' ? 'Arquivo JSON (modo reserva)' : 'SQLite (' + esc(res.database.driver) + ')'}</b>
           <span>Arquivo</span><code class="path">${esc(res.database.path)}</code>
@@ -480,7 +503,12 @@ async function admPlatform(body) {
           <span>Backups</span><b>${res.database.backups} ${res.database.lastBackup ? `· último: ${esc(res.database.lastBackup)}` : ''}</b>
         </div>
         ${res.database.driver === 'json' ? '<p class="muted small err-text">O Node.js do servidor é antigo e não tem SQLite. Instale o Node 22 ou mais novo (ou rode "npm install") e reinicie o servidor.</p>' : `<p class="muted small">Backup automático ao ligar o servidor e a cada ${res.database.backupHours || 2} horas (guarda os ${res.database.keepBackups || 48} mais recentes). Cada backup passa por checagem de integridade antes de ser aceito.${res.database.backupMirror ? ` Espelho em <code>${esc(res.database.backupMirror)}</code>.` : ''}</p>`}
-        <div class="row end"><button class="btn" id="db-backup" ${S.me.isFixedAdmin ? '' : 'disabled'}>${icon('download', 15)} Fazer backup agora</button></div>
+        ${res.database.ephemeral ? '<p class="muted small err-text"><strong>Atenção:</strong> esta hospedagem usa disco volátil. Se o servidor reiniciar, o banco e os anexos podem voltar ao zero. Use “Baixar backup” e guarde o arquivo fora daqui.</p>' : ''}
+        <div class="row end gap">
+          <button class="btn" id="db-backup" ${S.me.isFixedAdmin ? '' : 'disabled'}>${icon('download', 15)} Fazer backup agora</button>
+          <button class="btn primary" id="db-download" ${S.me.isFixedAdmin ? '' : 'disabled'}>${icon('download', 15)} Baixar backup</button>
+        </div>
+        <small id="db-health-last" class="muted">health verificado ao abrir o painel</small>
       </article>
       <article class="adm-card">
         <header>${icon('shield-alert', 17)}<h3>Imagens bloqueadas recentemente</h3></header>
@@ -503,8 +531,29 @@ async function admPlatform(body) {
   $('#na-send').onclick = () => { const t = $('#na-text').value.trim(); if (!t) return toast('Escreva o aviso.', 'error'); rpc('admin:notice', { id: 'all', text: t }).then(r => { if (r.ok) $('#na-text').value = ''; }); };
   $('#fu-go').onclick = async () => { if (await confirmDialog('Atualizar todo mundo', 'Quem está online recarrega o app agora (quem está em call recarrega ao sair).', { ok: 'Atualizar' })) rpc('admin:force-update'); };
   $('#db-backup').onclick = async () => { const r = await rpc('admin:backup'); if (r.ok) renderAdmin(); };
+  $('#db-download').onclick = async () => {
+    const b = $('#db-download');
+    b.disabled = true;
+    try {
+      const r = await fetch(`${S.serverUrl}/api/admin/backup`, { headers: { Authorization: `Bearer ${S.token}` }, cache: 'no-store' });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Não foi possível baixar o backup.');
+      const blob = await r.blob();
+      const cd = r.headers.get('content-disposition') || '';
+      const name = decodeURIComponent((cd.match(/filename\*=UTF-8''([^;]+)/i) || [])[1] || (cd.match(/filename="?([^";]+)"?/i) || [])[1] || `discordgr-backup-${Date.now()}.db`);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      toast('Backup baixado. Guarde o arquivo em um lugar seguro.', 'ok');
+    } catch (e) { toast(e.message || 'Falha ao baixar o backup.', 'error'); }
+    finally { b.disabled = false; }
+  };
   body.querySelectorAll('[data-evid]').forEach(b => b.onclick = () => b.classList.toggle('show'));
   body.querySelectorAll('[data-insp]').forEach(b => b.onclick = () => admInspect(b.dataset.insp));
+  watchDatabaseHealth();
 }
 
 // ======================= EQUIPE ADM =======================

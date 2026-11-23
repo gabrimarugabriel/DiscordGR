@@ -369,6 +369,14 @@ function drawRadar() {
 }
 
 // ---------------- aparência ----------------
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  const b = $('#ap-install');
+  if (b) b.classList.remove('hidden');
+});
+
 function settingsAppearance(box) {
   const theme = safeGet('dgr_theme') || 'dark';
   const density = safeGet('dgr_density') || 'cozy';
@@ -378,10 +386,23 @@ function settingsAppearance(box) {
       <div class="theme-pick">${[['dark', 'Grafite'], ['midnight', 'Meia-noite'], ['light', 'Claro']].map(([k, l]) => `<button class="theme-opt ${theme === k ? 'active' : ''}" data-theme-opt="${k}"><span class="tp tp-${k}"><i></i><i></i><i></i></span>${l}</button>`).join('')}</div></section>
     <section class="set-sec"><h3>Densidade das mensagens</h3>
       <div class="segmented" id="ap-density">${[['cozy', 'Confortável', 'Avatares e espaço'], ['compact', 'Compacta', 'Mais mensagens na tela']].map(([k, l, d]) => `<button class="seg ${density === k ? 'active' : ''}" data-v="${k}"><strong>${l}</strong><small>${d}</small></button>`).join('')}</div></section>
-    <section class="set-sec"><h3>Tamanho do texto <b id="ap-scale-lbl">${Math.round(scale * 100)}%</b></h3><input type="range" id="ap-scale" min="0.85" max="1.25" step="0.05" value="${scale}" /></section>`;
+    <section class="set-sec"><h3>Tamanho do texto <b id="ap-scale-lbl">${Math.round(scale * 100)}%</b></h3><input type="range" id="ap-scale" min="0.85" max="1.25" step="0.05" value="${scale}" /></section>
+    <section class="set-sec"><h3>Instalar o DiscordGR</h3>
+      <p class="muted small">No celular, use o menu do navegador → “Adicionar à tela inicial” ou “Instalar aplicativo”. Assim ele abre em tela cheia, com ícone próprio.</p>
+      <button class="btn sm hidden" id="ap-install">${icon('download', 15)} Instalar agora</button>
+    </section>`;
   $$('[data-theme-opt]').forEach(b => b.onclick = () => { safeSet('dgr_theme', b.dataset.themeOpt); applyAppearance(); showSettingsTab('appearance'); });
   $$('#ap-density .seg').forEach(b => b.onclick = () => { safeSet('dgr_density', b.dataset.v); applyAppearance(); showSettingsTab('appearance'); });
   $('#ap-scale').oninput = (e) => { safeSet('dgr_font_scale', e.target.value); $('#ap-scale-lbl').textContent = Math.round(e.target.value * 100) + '%'; applyAppearance(); };
+  const ib = $('#ap-install');
+  if (installPrompt) ib.classList.remove('hidden');
+  ib.onclick = async () => {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    await installPrompt.userChoice.catch(() => {});
+    installPrompt = null;
+    ib.classList.add('hidden');
+  };
 }
 
 // ---------------- notificações ----------------

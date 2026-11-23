@@ -89,7 +89,7 @@ function postUpload(token, key) {
     const health = await get(`${HTTP}/api/health`);
     const hj = JSON.parse(health.body);
     checks.health = health.status === 200 && hj.https === true && hj.turn === true;
-    checks.healthDetalhado = hj.saving === true && Number.isFinite(hj.ws) && typeof hj.db === 'string';
+    checks.healthDetalhado = hj.saving === true && Number.isFinite(hj.ws) && typeof hj.db === 'string' && typeof hj.ephemeral === 'boolean';
     const csp = String(health.headers['content-security-policy'] || '');
     checks.csp = csp.includes("default-src 'self'");
     checks.cspConnectRestrito = csp.includes(`ws://127.0.0.1:${PORT}`) && !csp.includes("connect-src 'self' http: https:");
@@ -151,6 +151,10 @@ function postUpload(token, key) {
     const up2 = await postUpload(rec.token, 'upload-idempotente-1');
     const uj1 = JSON.parse(up1.body || '{}'), uj2 = JSON.parse(up2.body || '{}');
     checks.idempotenciaUpload = up1.status === 200 && up2.status === 200 && uj2.id === uj1.id && uj2.duplicate === true;
+
+    const bk = await get(`${HTTP}/api/admin/backup`, { Authorization: `Bearer ${rec.token}` });
+    const bkNegado = await get(`${HTTP}/api/admin/backup`, { Authorization: 'Bearer token-errado' });
+    checks.backupBaixavel = bk.status === 200 && /attachment/i.test(String(bk.headers['content-disposition'] || '')) && (bk.body || '').length > 100 && bkNegado.status === 403;
 
     const falhas = Object.entries(checks).filter(([, v]) => !v).map(([k]) => k);
     if (falhas.length) throw new Error('falharam: ' + falhas.join(', '));

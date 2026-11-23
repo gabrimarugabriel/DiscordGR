@@ -115,6 +115,22 @@ DISCORDGR_TURN_PASS="senha"
 
 Teste: `npm test` passou com **42 verificações** (persistência 12, integração 22, durabilidade 8), incluindo SIGKILL, banco corrompido, restauração do espelho, 2FA, CORS, CSP, HTTPS, FTS5, idempotência de mensagem e de upload. `npm audit --omit=dev --audit-level=moderate`: **0 vulnerabilidades**.
 
+## Fase 6 — dados e diagnóstico (feita)
+
+| Mudança | Efeito |
+|---|---|
+| `GET /api/admin/backup` (só ADMs fixos, com Bearer) | Baixa um backup verificado do banco pelo navegador — essencial em Render/Fly/Railway, onde o disco é volátil e some no restart |
+| Botão **Baixar backup** no painel Plataforma | Substitui a dependência de acesso ao servidor para preservar contas e mensagens antes de qualquer deploy |
+| Detecção de hospedagem volátil (`RENDER`, `FLY_APP_NAME`, `RAILWAY`) | Aviso explícito no painel: “baixe um backup e guarde fora daqui” |
+| Health com `ephemeral` | Campo novo, sem quebrar os antigos, para o cliente saber que o disco não é persistente |
+| Monitor de saúde no painel ADM | A cada 30 s o painel consulta `/api/health` e troca “gravando normal” → “falha ao gravar” na hora, com aviso |
+| Notificações do sistema para avisos da equipe | `app:notify` também aparece como notificação quando a janela está em segundo plano |
+| Manifesto PWA + ícone + botão “Instalar agora” | App instalável com ícone próprio e tela cheia no celular/desktop; sem service worker, então nunca serve código velho |
+
+Teste: `npm test` passou com **43 verificações** (persistência 12, integração 23, durabilidade 8), incluindo o download de backup autenticado e a recusa para token inválido.
+
+> Atenção para o deploy no Render: como o sistema de arquivos é volátil, **baixe um backup antes de trocar os arquivos**. Se não houver como exportar da versão antiga, considere o kit `deploy/oracle` (VM sempre ligada, disco persistente) antes de migrar dados reais.
+
 ## O que o app já faz bem (não mexer)
 
 - Senhas com `scrypt` + salt e comparação `timingSafeEqual` (`server/store.js`).
@@ -162,7 +178,7 @@ Teste: `npm test` passou com **42 verificações** (persistência 12, integraç�
 ### Fase 5 — Produto
 - [x] Layout mobile (rail compacto + gaveta de canais + modais responsivos).
 - [x] Acessibilidade básica (foco, aria-live, aria-label, contraste do tema claro).
-- [ ] PWA instalável.
+- [x] PWA instalável (manifesto + ícone; sem service worker para não servir código antigo).
 - [ ] Notificações push.
 - [ ] i18n.
 - [ ] Recursos que o Discord não tem: identidade por ID, moderação offline, temas por comunidade.

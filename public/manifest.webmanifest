@@ -1,0 +1,15 @@
+{
+  "name": "DiscordGR",
+  "short_name": "DiscordGR",
+  "description": "Conversas, calls, comunidades e loja — sua identidade é o seu número.",
+  "lang": "pt-BR",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#15171c",
+  "theme_color": "#8b7cf6",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

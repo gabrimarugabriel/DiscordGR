@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="DiscordGR">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8b7cf6"/>
+      <stop offset=".52" stop-color="#e486c9"/>
+      <stop offset="1" stop-color="#ffb38a"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#15171c"/>
+  <rect x="32" y="32" width="448" height="448" rx="96" fill="url(#g)"/>
+  <text x="256" y="316" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="190" font-weight="700" fill="#fff">GR</text>
+</svg>

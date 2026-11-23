@@ -140,6 +140,8 @@ const STATUSES = ['online', 'idle', 'dnd', 'invisible'];
 const PAGE = 50;
 // backup automático do banco: de quanto em quanto tempo (padrão: 2 h)
 const BACKUP_HOURS = Math.max(1, Number(process.env.DISCORDGR_BACKUP_HORAS) || 2);
+// Hospedagens que jogam o disco fora no restart: o app avisa o ADM a baixar um backup.
+const EPHEMERAL_HOST = !!(process.env.RENDER || process.env.FLY_APP_NAME || process.env.RAILWAY);
 // HTTPS opcional na LAN: DISCORDGR_HTTPS=1 gera um certificado autoassinado
 const HTTPS_PORT = Number(process.env.DISCORDGR_HTTPS_PORTA) || 3443;
 const HTTPS_ENABLED = process.env.DISCORDGR_HTTPS === '1' || !!(process.env.DISCORDGR_TLS_CERT && process.env.DISCORDGR_TLS_KEY);
@@ -321,6 +323,26 @@ app.get('/uploads/:id', (req, res) => {
   res.sendFile(file);
 });
 
+// Baixar o banco pelo painel ADM. Em hospedagens com disco volátil (Render e
+// afins) os backups do servidor desaparecem no restart: este endpoint deixa a
+// pessoa guardar uma cópia verificada fora do servidor, sem shell e sem token na URL.
+app.get('/api/admin/backup', (req, res) => {
+  const u = userFromBearer(req);
+  if (!u || !isFixedAdmin(u.id)) return res.status(403).json({ error: 'Só os ADMs fixos podem baixar backups.' });
+  try {
+    writeNow();
+    const name = persist.backup('download');
+    if (!name) return res.status(500).json({ error: 'O modo JSON não conseguiu gerar um backup.' });
+    const file = path.join(persist.backupDir, name);
+    if (!fs.existsSync(file)) return res.status(500).json({ error: 'O backup não foi encontrado no disco.' });
+    adminLog(u.id, 'Baixou um backup do banco de dados');
+    res.setHeader('Cache-Control', 'no-store');
+    res.download(file, name, (err) => { if (err && !res.headersSent) res.status(500).json({ error: 'Falha ao enviar o backup.' }); });
+  } catch (e) {
+    if (!res.headersSent) res.status(500).json({ error: 'Não foi possível gerar o backup: ' + e.message });
+  }
+});
+
 // prova guardada pela moderação automática (só ADMs)
 app.get('/api/admin/evidence/:id', (req, res) => {
   const u = sessionUser(req.query.t);
@@ -427,7 +449,8 @@ app.get('/api/health', (req, res) => res.json({
   // "servidor fora" de "disco/DB com problema".
   saving: !saveFailing,
   ws: io.engine.clientsCount,
-  db: persist.driver || 'json'
+  db: persist.driver || 'json',
+  ephemeral: EPHEMERAL_HOST
 }));
 
 app.use((err, req, res, next) => {
@@ -2740,7 +2763,7 @@ function dbInfo() {
   const backups = persist.listBackups();
   let counts = null;
   try { counts = persist.counts(); } catch {}
-  return { driver: persist.driver, path: persist.path, dataDir: persist.dataDir, backupDir: persist.backupDir, backups: backups.length, lastBackup: backups[0] || null, counts, saving: !saveFailing, keepBackups: persist.keepBackups, backupMirror: persist.backupMirror, backupHours: BACKUP_HOURS };
+  return { driver: persist.driver, path: persist.path, dataDir: persist.dataDir, backupDir: persist.backupDir, backups: backups.length, lastBackup: backups[0] || null, counts, saving: !saveFailing, keepBackups: persist.keepBackups, backupMirror: persist.backupMirror, backupHours: BACKUP_HOURS, ephemeral: EPHEMERAL_HOST };
 }
 
 // aplica no servidor o que foi mudado direto no arquivo (colunas da tabela "usuarios")
