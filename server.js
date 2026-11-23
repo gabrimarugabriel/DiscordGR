@@ -107,6 +107,29 @@ const PAGE = 50;
 // ====================== HTTP ======================
 const app = express();
 app.disable('x-powered-by');
+// Cabeçalhos de segurança para todas as respostas (HTML, API e anexos).
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=()');
+  res.setHeader('Content-Security-Policy', [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "media-src 'self' data: blob:",
+    "font-src 'self'",
+    "connect-src 'self' http: https: ws: wss:",
+    "frame-src https://www.youtube.com https://www.youtube-nocookie.com",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'"
+  ].join('; '));
+  next();
+});
 app.use(cors());
 app.use(express.json({ limit: '200kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
@@ -130,6 +153,11 @@ function fileLimitMB(u) {
   return isPlatformAdmin(u.id) || grTier(u) !== 'none' ? catalog.FILE_LIMIT_GR_MB : catalog.FILE_LIMIT_MB;
 }
 const fmtLimit = (mb) => (mb >= 1024 ? `${mb / 1024} GB` : `${mb} MB`);
+// espaço livre no disco dos anexos — evita encher o servidor e derrubar tudo
+function freeDiskBytes() {
+  try { const s = fs.statfsSync(store.UPLOAD_DIR); return Number(s.bavail) * Number(s.bsize); } catch { return null; }
+}
+const GB = 1024 * 1024 * 1024;
 
 // Upload de anexos: grava direto no disco (suporta arquivos de vários GB sem encher a memória)
 const uploadWindow = new Map(); // uid -> {start, bytes}
@@ -148,6 +176,11 @@ app.post('/api/upload', (req, res) => {
     res.status(413).set('Connection', 'close').json({ error: `O limite é ${fmtLimit(limitMB)} por arquivo${limitMB < catalog.FILE_LIMIT_GR_MB ? ' (com GR são 5 GB)' : ''}.` });
   };
   if (declared > limit) { req.resume(); return tooBig(); }
+  // não aceita o envio se o disco não tem folga para o arquivo (2 GB de margem)
+  const free = freeDiskBytes();
+  if (free !== null && free < 2 * GB + Math.min(declared || 0, limit)) {
+    return res.status(507).json({ error: 'O servidor está sem espaço em disco para receber este arquivo. Avise um ADM.' });
+  }
   // anti-abuso: até 4x o limite por hora
   const t = Date.now();
   const w = uploadWindow.get(u.id) || { start: t, bytes: 0 };
@@ -248,7 +281,13 @@ app.get('/download', (req, res) => {
   res.download(path.join(__dirname, 'dist', name), name);
 });
 
-app.get('/api/health', (req, res) => res.json({ ok: true, name: 'DiscordGR' }));
+app.get('/api/health', (req, res) => res.json({
+  ok: true,
+  name: 'DiscordGR',
+  version: APP_VERSION,
+  uptime: Math.round(process.uptime()),
+  online: presence.size
+}));
 
 app.use((err, req, res, next) => {
   console.error('[http]', err);
@@ -282,6 +321,7 @@ const voiceRooms = new Map();     // channelId -> Map(socketId -> {uid, muted, d
 const cooldowns = new Map();
 const loginAttempts = new Map();  // chave -> {fails, until}
 const expiredTickets = new Map(); // ticket -> {uid, exp}
+const globalRates = new Map();    // "u:id|evento" -> {start, count} — sobrevive a reconexões
 
 // ====================== HELPERS ======================
 const now = () => Date.now();
@@ -294,6 +334,15 @@ function cooldown(key, ms) {
   if (now() - last < ms) return false;
   cooldowns.set(key, now());
   return true;
+}
+// limite global por conta/IP: o mapa por socket era zerado ao reconectar
+function globalRateOk(key, limitPer10s) {
+  const t = now();
+  const r = globalRates.get(key) || { start: t, count: 0 };
+  if (t - r.start > 10000) { r.start = t; r.count = 0; }
+  r.count++;
+  globalRates.set(key, r);
+  return r.count <= limitPer10s;
 }
 const fmtNumBR = (n) => Number(n || 0).toLocaleString('pt-BR');
 const msgId = () => `${now()}${crypto.randomBytes(3).toString('hex')}`;
@@ -840,6 +889,9 @@ io.on('connection', (socket) => {
         const data = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
         const me = socket.data.uid ? db.users[socket.data.uid] : null;
         if (auth && !me) return reply({ ok: false, error: 'Conta não encontrada.' });
+        // ritmo global: reconectar não zera mais o limite (por conta logada ou por IP)
+        const rateKey = auth ? `u:${me.id}:${event}` : `ip:${ip}:${event}`;
+        if (!globalRateOk(rateKey, Math.max(limit * 3, 30))) return reply({ ok: false, error: 'Calma! Você está fazendo isso rápido demais.' });
         const res = await handler(data, me);
         reply(res === undefined ? { ok: true } : res);
       } catch (err) {
@@ -2425,6 +2477,17 @@ if (importedFrom) {
 try { persist.backup('inicio'); } catch (e) { console.error('[banco] backup falhou:', e.message); }
 setInterval(scheduleSave, 15000);                                            // garante que nada fica sem gravar
 setInterval(() => { try { persist.backup('auto'); } catch (e) { console.error('[banco] backup falhou:', e.message); } }, 6 * 3600000);
+// limpeza periódica: sessões vencidas, tickets, tentativas antigas e contadores de ritmo
+setInterval(() => {
+  const t = now();
+  let changed = false;
+  for (const [k, s] of Object.entries(db.sessions)) if (!s || s.expiresAt < t) { delete db.sessions[k]; changed = true; }
+  for (const [k, v] of expiredTickets) if (!v || v.exp < t) expiredTickets.delete(k);
+  for (const [k, v] of loginAttempts) if (!v || (v.until || 0) < t - 3600000) loginAttempts.delete(k);
+  for (const [k, v] of globalRates) if (!v || t - v.start > 60000) globalRates.delete(k);
+  for (const [k, v] of cooldowns) if (t - v > 3600000) cooldowns.delete(k);
+  if (changed) scheduleSave();
+}, 10 * 60000);
 setInterval(() => {
   try { for (const c of persist.pollExternal()) applyExternalUserEdit(c.uid, c.cols); } catch (e) { console.error('[banco] leitura externa:', e.message); }
 }, 2500);
