@@ -7,6 +7,14 @@
   (`DiscordGR` no app de códigos). Trocar esses valores desconfiguraria contas, sessões e códigos.
 - O endereço do servidor salvo no app instalado também continua no mesmo lugar.
 
+## Versão Beta 1.0.0
+- O instalador sai como **Zênite GR Beta Setup 1.0.0.exe** e o app mostra o selo **Beta**.
+- O app instalado já vem apontando para `https://discordgr.onrender.com`. Se precisar trocar,
+  use a tela de conexão do próprio app ou o campo `discordgr.serverUrl` do `package.json`.
+- O número **3.2.0** continua existindo internamente como "versão da casca". Ele é o que o servidor
+  usa para saber se o app precisa de atualização — se o instalador também fosse 1.0.0, todo mundo
+  veria "versão nova disponível" para sempre. Nada muda para quem já usa o app.
+
 ## Banco de dados (as contas não somem mais)
 - As contas, cristais, GR, mensagens, servidores, sessões e banimentos agora ficam num **banco de dados SQLite**,
   numa pasta fixa do PC que roda o servidor, **fora da pasta do projeto**:

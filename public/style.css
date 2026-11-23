@@ -1462,6 +1462,7 @@ select:focus, textarea:focus { border-color: var(--accent); box-shadow: var(--ri
 .gr-pix-btn:hover { background: linear-gradient(135deg, rgba(177, 140, 255, .18), rgba(224, 198, 255, .08)) !important; }
 .gr-card-btn { opacity: .72; }
 .maint-tag { display: inline-flex; align-items: center; margin-left: auto; padding: 2px 7px; border-radius: 999px; font-size: .62rem; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
+.beta-tag { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px; font-size: .6rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #1a1024; background: linear-gradient(135deg, var(--neon-2), var(--neon)); box-shadow: 0 0 14px var(--neon-glow); }
 
 .card-notice { text-align: center; padding: 10px 4px 4px; }
 .card-notice-ico { width: 64px; height: 64px; margin: 0 auto 12px; display: grid; place-items: center; border-radius: 20px; color: var(--neon-2); background: linear-gradient(135deg, rgba(177, 140, 255, .22), rgba(224, 198, 255, .08)); border: 1px solid var(--neon-soft); box-shadow: 0 0 24px var(--neon-glow); }

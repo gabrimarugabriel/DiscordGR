@@ -1,6 +1,6 @@
 {
   "name": "discordgr",
-  "version": "3.2.0",
+  "version": "1.0.0",
   "description": "Zênite GR - conversas, calls, loja e GR",
   "main": "electron-main.js",
   "scripts": {
@@ -30,7 +30,8 @@
     "appId": "com.discordgr.app",
     "productName": "Zênite GR",
     "win": {
-      "target": "nsis"
+      "target": "nsis",
+      "artifactName": "Zênite GR Beta Setup ${version}.${ext}"
     },
     "files": [
       "electron-main.js",
@@ -46,7 +47,8 @@
     "npmRebuild": false
   },
   "discordgr": {
-    "serverUrl": "http://localhost:3000"
+    "serverUrl": "https://discordgr.onrender.com",
+    "shellVersion": "3.2.0"
   },
   "optionalDependencies": {
     "@huggingface/transformers": "^4.3.2",

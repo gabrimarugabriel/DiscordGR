@@ -409,7 +409,7 @@ function latestInstaller() {
     return fs.readdirSync(dir).filter(n => /setup.*\.exe$/i.test(n)).map(n => ({ n, t: fs.statSync(path.join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t)[0]?.n || null;
   } catch { return null; }
 }
-app.get('/api/version', (req, res) => res.json({ version: APP_VERSION, minShell: MIN_SHELL_VERSION, installer: latestInstaller() ? '/download' : null, installerHash: installerHash() }));
+app.get('/api/version', (req, res) => res.json({ version: APP_VERSION, release: 'beta', minShell: MIN_SHELL_VERSION, installer: latestInstaller() ? '/download' : null, installerHash: installerHash() }));
 app.get('/download.sha256', (req, res) => {
   const hash = installerHash();
   if (!hash) return res.status(404).send('Nenhum instalador gerado ainda.');

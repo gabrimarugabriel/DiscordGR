@@ -24,7 +24,7 @@ function openSettings(tab = 'profile') {
         ${SETTINGS_TABS.map(([k, l, ic]) => `<button class="settings-tab" data-stab="${k}">${icon(ic, 17)}<span>${l}</span></button>`).join('')}
         <div class="menu-sep"></div>
         <button class="settings-tab danger" id="st-logout">${icon('log-out', 17)}<span>Sair da conta</span></button>
-        <p class="muted small settings-ver">Zênite GR 3.2.0</p>
+        <p class="muted small settings-ver">Zênite GR 1.0.0 — Beta release</p>
       </nav>
       <section class="settings-content" id="settings-content"></section>
       <button class="ghost-icon settings-close" data-close title="Fechar (Esc)">${icon('x', 22)}</button>

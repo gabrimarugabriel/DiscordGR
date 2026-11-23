@@ -8,7 +8,10 @@ const os = require('os');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
-const SHELL_VERSION = require('./package.json').version;
+// O instalador é 1.0.0 Beta, mas a "casca" continua reportando 3.2.0: o servidor usa esse
+// número para decidir se o app precisa ser atualizado (mínimo 3.1.0).
+const PKG = require('./package.json');
+const SHELL_VERSION = (PKG.discordgr || {}).shellVersion || PKG.version;
 const DEFAULT_URL = (require('./package.json').discordgr || {}).serverUrl || 'http://localhost:3000';
 
 // ---------- configuração (endereço do servidor) ----------
