@@ -89,6 +89,32 @@ DISCORDGR_TURN_USER="usuario"
 DISCORDGR_TURN_PASS="senha"
 ```
 
+## Fase 5 — visual e resiliência (feita)
+
+| Mudança | Efeito |
+|---|---|
+| Polimento visual: gradientes atmosféricos, profundidade, glow nos botões primários, mensagens/toasts/modais com mais contraste | Visual mais moderno sem trocar nenhum ID/classe usado pelo JS |
+| Layout responsivo real (< 600 px) | Rail compacto, sidebar em gaveta com botão ☰, composer e modais cabem no celular; antes a área de chat ficava com ~106 px |
+| `100dvh` com fallback `100vh` | Corrige altura em navegadores mobile com barra de endereço |
+| Contraste do tema claro reajustado | `--accent`, links e ícones GR deixaram de ser claros demais |
+| `@keyframes flash` duplicado renomeado | O salto para mensagem antiga voltou a usar o brilho iris, não o raio |
+| `:focus-visible`, `:focus-within` e ações por teclado | Ações que antes só apareciam no hover passaram a ser alcançáveis por Tab |
+| `role="log"` + `aria-live` nas mensagens e `aria-label` nos botões de ícone | Leitores de tela passaram a anunciar mensagens e a identificar controles |
+| Modal com foco preso, foco restaurado e `try/finally` no botão de ação | Esc/Tab funcionam direito; uma ação que rejeita não deixa o botão travado |
+| `boot-guard.js` + `<noscript>` | Qualquer erro global mostra diagnóstico e botão de recarregar em vez de tela morta; contador evita loop de reload |
+| `safeGet/safeSet/safeJson` em todo o cliente | Chave corrompida ou localStorage bloqueado não derrubam mais o boot |
+| Draft persistido no `input` (`dgr_drafts`) | Reconexão/F5 não apagam mais o que a pessoa estava digitando |
+| Fila de envio (`dgr_outbox`) com `clientNonce` | Queda no meio do envio guarda a mensagem; retry usa o mesmo nonce e não duplica |
+| Banner de conexão com número de tentativa e **Tentar agora** | `io server disconnect` deixou de prometer reconexão automática falsa |
+| `resumeSession` com guarda e backoff | Rate limit/erro interno/timeout **não deslogam mais** o usuário; só erros explícitos de sessão limpam o token |
+| Idempotência no servidor (`clientNonce` e `Idempotency-Key`) | Reenvio de mensagem e de upload devolve o mesmo ID (testes cobrem os dois) |
+| Retry de upload com o mesmo `File` e watchdog de 90 s | Anexo falhado mantém o card e o botão ↻; não é mais descartado |
+| Voz: reentrada após queda e renovação de TURN | A pergunta “Voltar para a call?” aparece depois do `auth:resume`; credenciais temporárias são renovadas a cada conexão |
+| `/api/health` com `saving`, `ws` e `db` | Mantém os campos antigos e permite distinguir servidor fora de disco/DB com problema |
+| Atualização automática mais cuidadosa | Não recarrega com RPC em voo, fila de envio, draft, call ou socket fora |
+
+Teste: `npm test` passou com **42 verificações** (persistência 12, integração 22, durabilidade 8), incluindo SIGKILL, banco corrompido, restauração do espelho, 2FA, CORS, CSP, HTTPS, FTS5, idempotência de mensagem e de upload. `npm audit --omit=dev --audit-level=moderate`: **0 vulnerabilidades**.
+
 ## O que o app já faz bem (não mexer)
 
 - Senhas com `scrypt` + salt e comparação `timingSafeEqual` (`server/store.js`).
@@ -134,10 +160,12 @@ DISCORDGR_TURN_PASS="senha"
 - [ ] Métricas de qualidade (RTT, perda, jitter) na call.
 
 ### Fase 5 — Produto
-- PWA instalável + layout mobile.
-- Notificações push.
-- Acessibilidade e i18n.
-- Recursos que o Discord não tem: identidade por ID, moderação offline, temas por comunidade.
+- [x] Layout mobile (rail compacto + gaveta de canais + modais responsivos).
+- [x] Acessibilidade básica (foco, aria-live, aria-label, contraste do tema claro).
+- [ ] PWA instalável.
+- [ ] Notificações push.
+- [ ] i18n.
+- [ ] Recursos que o Discord não tem: identidade por ID, moderação offline, temas por comunidade.
 
 ### Fase 6 — Engenharia
 - [ ] Modularizar `server.js`.

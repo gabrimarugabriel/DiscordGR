@@ -5,7 +5,7 @@ class DiscordGRAudioEngine {
     this.ctx = null;
     this.masterGain = null;
     this.eqFilters = [];
-    this.masterVolume = Number(localStorage.getItem('dgr_master_vol') || 1);
+    this.masterVolume = Number(safeGet('dgr_master_vol') || 1);
     this.deafened = false;
     this.spatialMode = 'stereo';
     this.peerNodes = new Map();   // socketId -> nó de voz
@@ -35,11 +35,11 @@ class DiscordGRAudioEngine {
       for (let i = 0; i < this.eqFilters.length - 1; i++) this.eqFilters[i].connect(this.eqFilters[i + 1]);
       this.eqFilters[this.eqFilters.length - 1].connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
-      if (localStorage.getItem('dgr_eq_on') === '1') {
-        const bands = JSON.parse(localStorage.getItem('dgr_eq') || '[0,0,0,0,0]');
+      if (safeGet('dgr_eq_on') === '1') {
+        const bands = safeArray('dgr_eq', [0, 0, 0, 0, 0]);
         this.eqFilters.forEach((f, i) => { f.gain.value = bands[i] || 0; });
       }
-      const speaker = localStorage.getItem('dgr_speaker');
+      const speaker = safeGet('dgr_speaker');
       if (speaker && typeof this.ctx.setSinkId === 'function') this.ctx.setSinkId(speaker).catch(() => {});
     }
     if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
@@ -53,7 +53,7 @@ class DiscordGRAudioEngine {
   applyMaster() {
     if (this.masterGain) this.masterGain.gain.value = this.deafened ? 0 : this.masterVolume;
   }
-  setMasterVolume(v) { this.masterVolume = v; localStorage.setItem('dgr_master_vol', v); this.applyMaster(); }
+  setMasterVolume(v) { this.masterVolume = v; safeSet('dgr_master_vol', v); this.applyMaster(); }
   setDeafened(d) { this.deafened = d; this.applyMaster(); }
 
   setEqualizer(enabled, bands) {
@@ -78,7 +78,7 @@ class DiscordGRAudioEngine {
     this.detachPeer(socketId);
     const source = this.ctx.createMediaStreamSource(stream);
     const gain = this.ctx.createGain();
-    gain.gain.value = Number(localStorage.getItem(`dgr_vol_${uid}`) ?? 1);
+    gain.gain.value = Number(safeGet(`dgr_vol_${uid}`) || 1);
     const analyser = this.ctx.createAnalyser();
     analyser.fftSize = 512;
     const panner = this.ctx.createPanner();
@@ -103,7 +103,7 @@ class DiscordGRAudioEngine {
     this.detachStreamAudio(socketId);
     const source = this.ctx.createMediaStreamSource(stream);
     const gain = this.ctx.createGain();
-    gain.gain.value = Number(localStorage.getItem('dgr_stream_vol') ?? 0.8);
+    gain.gain.value = Number(safeGet('dgr_stream_vol') || 0.8);
     source.connect(gain);
     gain.connect(this.masterGain);
     this.streamNodes.set(socketId, { source, gain, keep: this.keepAlive(stream), volume: gain.gain.value, muted: false });
@@ -111,13 +111,13 @@ class DiscordGRAudioEngine {
   setStreamVolume(socketId, v) {
     const n = this.streamNodes.get(socketId);
     if (n) { n.volume = v; if (!n.muted) n.gain.gain.value = v; }
-    localStorage.setItem('dgr_stream_vol', v);
+    safeSet('dgr_stream_vol', v);
   }
   setStreamMuted(socketId, muted) {
     const n = this.streamNodes.get(socketId);
     if (!n) return;
     n.muted = muted;
-    n.gain.gain.value = muted ? 0 : (n.volume ?? Number(localStorage.getItem('dgr_stream_vol') ?? 0.8));
+    n.gain.gain.value = muted ? 0 : (n.volume ?? Number(safeGet('dgr_stream_vol') || 0.8));
   }
   // som personalizado (itens criados no painel ADM)
   playUrl(url) {
@@ -149,14 +149,14 @@ class DiscordGRAudioEngine {
   }
 
   setPeerVolume(uid, v) {
-    localStorage.setItem(`dgr_vol_${uid}`, v);
+    safeSet(`dgr_vol_${uid}`, v);
     for (const n of this.peerNodes.values()) if (n.uid === uid && !n.muted) n.gain.gain.value = v;
   }
   setPeerMuted(uid, muted) {
     for (const n of this.peerNodes.values()) {
       if (n.uid !== uid) continue;
       n.muted = muted;
-      n.gain.gain.value = muted ? 0 : Number(localStorage.getItem(`dgr_vol_${uid}`) ?? 1);
+      n.gain.gain.value = muted ? 0 : Number(safeGet(`dgr_vol_${uid}`) || 1);
     }
   }
 

@@ -58,6 +58,23 @@ const { db, migrated, persist, importedFrom, pendingCols } = bootDatabase();
 let saveTimer = null, saveFailing = false, retryTimer = null;
 let lastFullScan = 0;
 const FULL_SCAN_EVERY = 2 * 60000;
+
+// Idempotência de envio: se o acknowledgment se perder, o cliente reenvia com o
+// MESMO clientNonce e recebe a mensagem original em vez de criar uma duplicata.
+const sendNonces = new Map();
+const SEND_NONCE_TTL = 5 * 60000;
+function replaySend(uid, nonce) {
+  if (!nonce) return null;
+  const key = `${uid}|${nonce}`;
+  const hit = sendNonces.get(key);
+  if (!hit) return null;
+  if (now() - hit.at > SEND_NONCE_TTL) { sendNonces.delete(key); return null; }
+  return hit;
+}
+function rememberSend(uid, nonce, id) {
+  if (!nonce) return;
+  sendNonces.set(`${uid}|${nonce}`, { id, at: now() });
+}
 function writeNow() {
   clearTimeout(saveTimer);
   saveTimer = null;
@@ -213,11 +230,25 @@ const GB = 1024 * 1024 * 1024;
 
 // Upload de anexos: grava direto no disco (suporta arquivos de vários GB sem encher a memória)
 const uploadWindow = new Map(); // uid -> {start, bytes}
+const uploadKeys = new Map();   // uid|Idempotency-Key -> {id, at}
+const UPLOAD_KEY_TTL = 10 * 60000;
 app.post('/api/upload', (req, res) => {
   const u = userFromBearer(req);
   if (!u) return res.status(401).json({ error: 'Sessão inválida. Entre novamente.' });
   const ban = activeBan({ uid: u.id, ip: normIp(req.socket.remoteAddress) });
   if (ban) return res.status(403).json({ error: banMessage(ban), banned: true });
+  // retry depois de uma resposta perdida devolve o MESMO anexo, sem criar órfão no disco
+  const idem = String(req.headers['idempotency-key'] || '').slice(0, 120);
+  if (idem) {
+    const key = `${u.id}|${idem}`;
+    const hit = uploadKeys.get(key);
+    if (hit && Date.now() - hit.at < UPLOAD_KEY_TTL && db.uploads[hit.id]) {
+      const meta = db.uploads[hit.id];
+      req.resume();
+      return res.json({ id: hit.id, name: meta.name, type: meta.mime, size: meta.size, duplicate: true });
+    }
+    if (hit) uploadKeys.delete(key);
+  }
   const limitMB = fileLimitMB(u);
   const limit = limitMB * 1024 * 1024;
   const declared = Number(req.headers['content-length'] || 0);
@@ -267,6 +298,7 @@ app.post('/api/upload', (req, res) => {
       if (verdict) return res.status(403).json(verdict);
     }
     db.uploads[id] = { ownerId: u.id, mime, name, size: bytes, createdAt: Date.now() };
+    if (idem) uploadKeys.set(`${u.id}|${idem}`, { id, at: Date.now() });
     scheduleSave();
     res.json({ id, name, type: mime, size: bytes });
   });
@@ -390,7 +422,12 @@ app.get('/api/health', (req, res) => res.json({
   uptime: Math.round(process.uptime()),
   online: presence.size,
   https: httpsListenerEnabled,
-  turn: TURN_URLS.length > 0
+  turn: TURN_URLS.length > 0,
+  // campos novos (os antigos continuam iguais): ajudam o app a diferenciar
+  // "servidor fora" de "disco/DB com problema".
+  saving: !saveFailing,
+  ws: io.engine.clientsCount,
+  db: persist.driver || 'json'
 }));
 
 app.use((err, req, res, next) => {
@@ -1650,6 +1687,9 @@ io.on('connection', (socket) => {
 
   // ---------------- MENSAGENS ----------------
   on('message:send', (data, me) => {
+    const nonce = str(data.clientNonce, 80);
+    const replay = replaySend(me.id, nonce);
+    if (replay) return ok({ id: replay.id, duplicate: true });
     const ctx = resolveChannel(data.channelId);
     const err = writeError(me.id, ctx);
     if (err) return fail(err);
@@ -1682,6 +1722,7 @@ io.on('connection', (socket) => {
     };
     if (!db.messages[ctx.id]) db.messages[ctx.id] = [];
     db.messages[ctx.id].push(msg);
+    rememberSend(me.id, nonce, msg.id);
     trimChannel(ctx.id);
 
     if (cooldown(`earn:${me.id}`, 15000)) { me.xp += 5; addPoints(me, 3, 'message'); }
@@ -2749,6 +2790,8 @@ setInterval(() => {
   for (const [k, v] of loginAttempts) if (!v || (v.until || 0) < t - 3600000) loginAttempts.delete(k);
   for (const [k, v] of globalRates) if (!v || t - v.start > 60000) globalRates.delete(k);
   for (const [k, v] of cooldowns) if (t - v > 3600000) cooldowns.delete(k);
+  for (const [k, v] of sendNonces) if (t - v.at > SEND_NONCE_TTL) sendNonces.delete(k);
+  for (const [k, v] of uploadKeys) if (t - v.at > UPLOAD_KEY_TTL) uploadKeys.delete(k);
   if (changed) scheduleSave();
 }, 10 * 60000);
 setInterval(() => {
@@ -2766,6 +2809,9 @@ function shutdown() {
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) { try { process.on(sig, shutdown); } catch {} }
 process.on('exit', () => { if (!closing) { try { persist.save(db); } catch {} } });
 process.on('uncaughtException', (err) => console.error('[erro não tratado]', err));
+// Promise rejeitada sem catch não derruba o Node moderno, mas pode engolir falha de gravação.
+// Registrar aqui deixa o problema visível no journalctl em vez de sumir silently.
+process.on('unhandledRejection', (err) => console.error('[promessa rejeitada]', err && err.stack ? err.stack : err));
 
 // ====================== HTTPS OPCIONAL (voz no navegador fora de localhost) ======================
 // O navegador só libera microfone/câmera em contexto seguro. Em localhost o HTTP já serve;

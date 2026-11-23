@@ -20,7 +20,7 @@ function showAuth() {
 
 function saveToken(token, remember = true) {
   S.token = token;
-  localStorage.removeItem('dgr_token');
+  safeRemove('dgr_token');
   sessionStorage.removeItem('dgr_token');
   (remember ? localStorage : sessionStorage).setItem('dgr_token', token);
   window.electronAPI?.saveSession?.({ token: remember ? token : '' });
@@ -29,16 +29,16 @@ function saveToken(token, remember = true) {
 // lembra o último ID usado para já vir preenchido na tela de entrada
 function rememberLastId(id) {
   if (!id) return;
-  try { localStorage.setItem('dgr_last_id', String(id)); } catch {}
+  try { safeSet('dgr_last_id', String(id)); } catch {}
   window.electronAPI?.saveSession?.({ lastId: String(id) });
 }
 function lastUsedId() {
-  try { return localStorage.getItem('dgr_last_id') || window.electronAPI?.savedSession?.lastId || ''; } catch { return ''; }
+  try { return safeGet('dgr_last_id') || window.electronAPI?.savedSession?.lastId || ''; } catch { return ''; }
 }
 
 function clearToken() {
   S.token = '';
-  localStorage.removeItem('dgr_token');
+  safeRemove('dgr_token');
   sessionStorage.removeItem('dgr_token');
   window.electronAPI?.saveSession?.({ token: '' });
 }
@@ -124,15 +124,46 @@ function showBanScreen(ban) {
   $('#ban-leave').onclick = () => { clearToken(); location.reload(); };
 }
 
+let resumeInFlight = false, resumeRetry = null, resumeBackoff = 1000;
+
+// Só erros que claramente matam a sessão devem deslogar. Rate limit, timeout e erro
+// interno são transitórios: deslogar por causa deles era o pior bug de reconexão.
+function isSessionError(msg) {
+  return /sessão|sessao|expirou|encerrad|revogad|conta|banid|token|conexão já está|conexao ja esta/i.test(String(msg || ''));
+}
+
 async function resumeSession() {
   if (!S.token) return showAuth();
-  const res = await rpc('auth:resume', { token: S.token }, { silent: true });
+  if (resumeInFlight) return;
+  resumeInFlight = true;
+  let res;
+  try {
+    res = await rpc('auth:resume', { token: S.token }, { silent: true });
+  } catch (e) {
+    res = { ok: false, error: String(e && e.message || e) };
+  } finally {
+    resumeInFlight = false;
+  }
   if (res.banned) return showBanScreen(res.banned);
   if (!res.ok) {
-    if (res.error !== 'timeout') { clearToken(); showAuth(); if (res.error) toast(res.error, 'error'); }
+    const msg = String(res.error || 'sem resposta');
+    if (isSessionError(msg)) {
+      clearTimeout(resumeRetry);
+      clearToken(); showAuth(); toast(msg, 'error');
+      return;
+    }
+    showConnBanner(`Confirmando a sessão… (${msg}). Tentando de novo.`);
+    clearTimeout(resumeRetry);
+    resumeRetry = setTimeout(() => {
+      if (S.token && !S.authTerminated && S.socket?.connected) resumeSession();
+    }, resumeBackoff);
+    resumeBackoff = Math.min(5000, Math.round(resumeBackoff * 1.7));
     return;
   }
+  clearTimeout(resumeRetry);
+  resumeBackoff = 1000;
   bootApp(res);
+  flushOutbox();
 }
 
 function initAuth() {

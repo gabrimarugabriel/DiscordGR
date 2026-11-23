@@ -1,13 +1,33 @@
 // Núcleo do cliente: estado, conexão, utilitários de interface.
 // A interface é servida pelo próprio servidor; o endereço dele é o da página.
+
+// ---------- armazenamento à prova de chave corrompida / modo privado ----------
+// Um JSON inválido no localStorage chegava a derrubar o boot inteiro (tela morta).
+function safeGet(key, fallback = '') { try { const v = localStorage.getItem(key); return v === null ? fallback : v; } catch { return fallback; } }
+function safeSet(key, value) { try { localStorage.setItem(key, String(value)); } catch {} }
+function safeRemove(key) { try { localStorage.removeItem(key); } catch {} }
+function safeJson(key, fallback) {
+  try {
+    const raw = safeGet(key, null);
+    if (raw === null) return fallback;
+    const value = JSON.parse(raw);
+    return value === null ? fallback : value;
+  } catch { safeRemove(key); return fallback; }
+}
+function safeJsonSet(key, value) { try { safeSet(key, JSON.stringify(value)); } catch {} }
+function safeArray(key, fallback = []) {
+  const v = safeJson(key, fallback);
+  return Array.isArray(v) ? v : fallback;
+}
+
 const SERVED_BY_SERVER = location.protocol.startsWith('http');
-const DEFAULT_URL = SERVED_BY_SERVER ? location.origin : (localStorage.getItem('dgr_url') || 'http://localhost:3000');
+const DEFAULT_URL = SERVED_BY_SERVER ? location.origin : (safeGet('dgr_url') || 'http://localhost:3000');
 
 // "serial" do aparelho (no app vem do Windows; no navegador é um ID guardado)
 function deviceId() {
   if (window.electronAPI?.deviceId) return window.electronAPI.deviceId;
-  let id = localStorage.getItem('dgr_device');
-  if (!id) { id = 'web-' + Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join(''); localStorage.setItem('dgr_device', id); }
+  let id = safeGet('dgr_device');
+  if (!id) { id = 'web-' + Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join(''); safeSet('dgr_device', id); }
   return id;
 }
 const fmtLimit = (mb) => (mb >= 1024 ? `${(mb / 1024).toLocaleString('pt-BR')} GB` : `${mb} MB`);
@@ -15,7 +35,10 @@ const fmtLimit = (mb) => (mb >= 1024 ? `${(mb / 1024).toLocaleString('pt-BR')} G
 const S = {
   socket: null,
   serverUrl: DEFAULT_URL,
-  token: localStorage.getItem('dgr_token') || sessionStorage.getItem('dgr_token') || window.electronAPI?.savedSession?.token || '',
+  token: safeGet('dgr_token') || (() => { try { return sessionStorage.getItem('dgr_token') || ''; } catch { return ''; } })() || window.electronAPI?.savedSession?.token || '',
+  pendingRpc: 0,
+  authTerminated: false,
+  reconnectAttempt: 0,
   me: null,
   profiles: {},
   servers: [],
@@ -30,7 +53,7 @@ const S = {
   homeTab: 'online',
   activeServerId: null,
   activeChannelId: null,
-  lastChannelByServer: JSON.parse(localStorage.getItem('dgr_last_channels') || '{}'),
+  lastChannelByServer: safeJson('dgr_last_channels', {}),
   channelCache: new Map(),   // channelId -> {list, hasMore}
   unread: new Map(),         // channelId -> {count, mention, serverId}
   voiceStates: {},           // channelId -> [{socketId, uid, muted, deafened, streaming}]
@@ -47,9 +70,26 @@ const esc = escapeHtml;
 function connect(url) {
   if (S.socket) { S.socket.removeAllListeners(); S.socket.disconnect(); }
   S.serverUrl = url.replace(/\/+$/, '');
-  localStorage.setItem('dgr_url', S.serverUrl);
-  S.socket = io(S.serverUrl, { transports: ['websocket', 'polling'], reconnectionDelayMax: 4000, auth: { device: deviceId(), shell: window.electronAPI?.shellVersion || null } });
+  safeSet('dgr_url', S.serverUrl);
+  S.authTerminated = false;
+  S.socket = io(S.serverUrl, {
+    transports: ['websocket', 'polling'],
+    reconnection: true,
+    reconnectionAttempts: Infinity,
+    reconnectionDelay: 1000,
+    reconnectionDelayMax: 4000,
+    randomizationFactor: 0.5,
+    timeout: 10000,
+    auth: { device: deviceId(), shell: window.electronAPI?.shellVersion || null }
+  });
   bindSocketEvents(S.socket);
+  // eventos do gerenciador alimentam o banner de conexão com número da tentativa
+  const mgr = S.socket.io;
+  if (mgr) {
+    mgr.on('reconnect_attempt', (n) => { S.reconnectAttempt = n; showConnBanner(`Reconectando… tentativa ${n}`); });
+    mgr.on('reconnect', () => { S.reconnectAttempt = 0; hideConnBanner(); });
+    mgr.on('reconnect_failed', () => showConnBanner('Não consegui reconectar. Tente novamente.', true));
+  }
   return S.socket;
 }
 
@@ -57,20 +97,30 @@ function rpc(event, data = {}, { silent = false, timeout = 12000 } = {}) {
   return new Promise((resolve) => {
     if (!S.socket) return resolve({ ok: false, error: 'Sem conexão.' });
     let done = false;
-    const timer = setTimeout(() => {
+    S.pendingRpc++;
+    const finish = (res) => {
       if (done) return;
       done = true;
-      if (!silent) toast('O servidor não respondeu. Verifique a conexão.', 'error');
-      resolve({ ok: false, error: 'timeout' });
+      S.pendingRpc = Math.max(0, S.pendingRpc - 1);
+      clearTimeout(timer);
+      resolve(res);
+    };
+    const timer = setTimeout(() => {
+      if (done) return;
+      if (!silent) toast(`O servidor não respondeu (${event}). Verifique a conexão.`, 'error');
+      finish({ ok: false, error: 'timeout', event });
     }, timeout);
     S.socket.emit(event, data, (res) => {
       if (done) return;
-      done = true;
-      clearTimeout(timer);
+      if (res instanceof Error || res?.error instanceof Error) {
+        const msg = res?.message || res.error.message;
+        if (!silent) toast(msg, 'error');
+        return finish({ ok: false, error: msg, event });
+      }
       res = res || { ok: false, error: 'Resposta vazia.' };
       if (!res.ok && !silent && res.error) toast(res.error, 'error');
       if (res.ok && res.text && !silent) toast(res.text);
-      resolve(res);
+      finish(res);
     });
   });
 }
@@ -184,6 +234,7 @@ function toast(text, kind = 'info') {
 // ---------- modais ----------
 const modalStack = [];
 function openModal({ title = '', body = '', size = '', actions = [], onMount, onClose, dismissable = true, cls = '' }) {
+  const previousFocus = document.activeElement;
   const wrap = document.createElement('div');
   wrap.className = 'modal-backdrop';
   wrap.innerHTML = `<div class="modal ${size} ${cls}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
@@ -198,6 +249,7 @@ function openModal({ title = '', body = '', size = '', actions = [], onMount, on
     setTimeout(() => wrap.remove(), 140);
     const i = modalStack.indexOf(api);
     if (i >= 0) modalStack.splice(i, 1);
+    try { previousFocus?.focus?.(); } catch {}
     onClose?.();
   };
   const api = { el: wrap.firstElementChild, close, dismissable };
@@ -209,13 +261,26 @@ function openModal({ title = '', body = '', size = '', actions = [], onMount, on
       const a = actions[Number(b.dataset.modalAction)];
       if (!a.fn) return close();
       b.disabled = true;
-      const res = await a.fn(api);
-      b.disabled = false;
+      let res;
+      try { res = await a.fn(api); }
+      catch (e) { console.error('[modal]', e); toast('Essa ação falhou. Nada foi apagado.', 'error'); }
+      finally { b.disabled = false; }
       if (res !== false) close();
     };
   });
+  wrap.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && dismissable) { e.preventDefault(); return close(); }
+    if (e.key !== 'Tab') return;
+    const focusables = $$('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])', api.el)
+      .filter(el => el.getClientRects().length);
+    if (!focusables.length) return;
+    const first = focusables[0], last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
   hydrateIcons(wrap);
   onMount?.(api);
+  setTimeout(() => { const f = $('input:not([type=hidden]), textarea, [data-modal-action], [data-close]', api.el); f?.focus?.(); }, 20);
   const first = wrap.querySelector('input:not([type=hidden]):not([type=checkbox]), textarea, select');
   if (first) setTimeout(() => first.focus(), 30);
   return api;
@@ -311,7 +376,7 @@ const EMOJI_SETS = {
   'Símbolos': '✅ ❌ ⚠️ ❓ ❗ 💤 🆗 🆒 🆕 🔴 🟠 🟡 🟢 🔵 🟣 ⚫ ⚪ ➕ ➖ ➗ ✖️ 💲 ♻️ 🔒 🔓 🔔 🔕'
 };
 function openEmojiPicker(anchorRect, onPick) {
-  const recents = JSON.parse(localStorage.getItem('dgr_recent_emojis') || '["👍","😂","❤️","🔥","👀","🎉"]');
+  const recents = safeJson('dgr_recent_emojis', ['👍', '😂', '❤️', '🔥', '👀', '🎉']);
   const section = (title, list) => `<div class="emoji-sec"><div class="emoji-title">${esc(title)}</div><div class="emoji-grid">${list.map(e => `<button class="emoji" data-emoji="${esc(e)}">${e}</button>`).join('')}</div></div>`;
   const html = `<input class="emoji-search" placeholder="Buscar categoria…" /><div class="emoji-scroll">${section('Recentes', recents)}${Object.entries(EMOJI_SETS).map(([t, l]) => section(t, l.split(' '))).join('')}</div>`;
   const el = openPopover(anchorRect, html, { cls: 'emoji-pop', side: 'top' });
@@ -321,7 +386,7 @@ function openEmojiPicker(anchorRect, onPick) {
   };
   el.querySelectorAll('[data-emoji]').forEach(b => b.onclick = () => {
     const em = b.dataset.emoji;
-    localStorage.setItem('dgr_recent_emojis', JSON.stringify([em, ...recents.filter(x => x !== em)].slice(0, 16)));
+    safeJsonSet('dgr_recent_emojis', [em, ...recents.filter(x => x !== em)].slice(0, 16));
     onPick(em);
     closePop();
   });

@@ -1,8 +1,15 @@
 // Chat: abrir canais, renderizar mensagens, compositor, anexos, enquetes e painéis.
+function storedObject(key) {
+  const v = safeJson(key, {});
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
 const chat = {
   replyTo: null,
   uploads: [],          // {key, name, size, type, progress, id, isSpoiler, preview, xhr, error}
-  drafts: {},
+  drafts: storedObject('dgr_drafts'),
+  outbox: storedObject('dgr_outbox'),
+  sending: new Set(),   // nonces em voo (evita reenvio concorrente)
   loadingOlder: false,
   newMarkerId: null,
   threadMsgId: null,
@@ -12,6 +19,63 @@ const chat = {
 };
 
 function currentList() { return S.channelCache.get(S.activeChannelId)?.list || []; }
+
+// ---------- rascunho e fila de envio (sobrevivem a F5, queda e update) ----------
+function saveDrafts() { safeJsonSet('dgr_drafts', chat.drafts); }
+function saveDraft(channelId, text) {
+  if (!channelId) return;
+  chat.drafts[channelId] = text;
+  saveDrafts();
+}
+function saveOutbox() { safeJsonSet('dgr_outbox', chat.outbox); }
+
+function newNonce() {
+  try { if (crypto.randomUUID) return crypto.randomUUID(); } catch {}
+  return `dgr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function renderOutboxBar() {
+  const el = $('#outbox-bar');
+  if (!el) return;
+  const items = Object.values(chat.outbox);
+  if (!items.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  const failed = items.filter(i => i.status === 'failed').length;
+  el.classList.remove('hidden');
+  el.innerHTML = `${icon(failed ? 'triangle-alert' : 'loader-circle', 14, failed ? '' : 'spin')}
+    <span>${items.length} ${items.length === 1 ? 'mensagem na fila' : 'mensagens na fila'}${failed ? ` · ${failed} falharam` : ''}</span>
+    <button type="button" data-outbox-retry>Reenviar agora</button>
+    <button type="button" data-outbox-clear class="ghost">Limpar</button>`;
+  el.querySelector('[data-outbox-retry]').onclick = () => flushOutbox();
+  el.querySelector('[data-outbox-clear]').onclick = () => {
+    chat.outbox = {}; saveOutbox(); renderOutboxBar(); toast('Fila de envio limpa.');
+  };
+}
+
+// Chamada depois de um auth:resume bem-sucedido. Nunca envia com sessão morta.
+async function flushOutbox() {
+  if (!S.ready || !S.token || !S.socket?.connected) { renderOutboxBar(); return; }
+  for (const item of Object.values(chat.outbox)) {
+    if (!item?.nonce || chat.sending.has(item.nonce)) continue;
+    chat.sending.add(item.nonce);
+    item.status = 'sending'; saveOutbox(); renderOutboxBar();
+    const payload = {
+      channelId: item.channelId, content: item.content, attachments: item.attachments || [],
+      replyToId: item.replyToId || null, clientNonce: item.nonce
+    };
+    let res;
+    try { res = await rpc('message:send', payload, { silent: true, timeout: 20000 }); }
+    catch (e) { res = { ok: false, error: String(e?.message || e) }; }
+    chat.sending.delete(item.nonce);
+    if (res.ok) {
+      delete chat.outbox[item.nonce]; saveOutbox(); renderOutboxBar();
+      continue;
+    }
+    item.status = 'failed'; item.error = res.error || 'Falha no envio';
+    saveOutbox(); renderOutboxBar();
+    toast(`Mensagem guardada na fila: ${item.error}`, 'error');
+    if (/rápido demais/i.test(item.error)) break; // respeita o limite do servidor
+  }
+}
 
 function channelContextInfo(channelId = S.activeChannelId) {
   if (!channelId) return null;
@@ -25,18 +89,18 @@ async function openChannel(channelId, { force = false } = {}) {
   const info = channelContextInfo(channelId);
   if (!info) return toast('Canal não encontrado.', 'error');
   const changed = S.activeChannelId !== channelId;
-  if (changed && S.activeChannelId) chat.drafts[S.activeChannelId] = $('#composer-input').value;
+  if (changed && S.activeChannelId) saveDraft(S.activeChannelId, $('#composer-input').value);
   S.activeChannelId = channelId;
   if (info.kind === 'server') {
     S.view = 'server';
     S.activeServerId = info.srv.id;
     S.lastChannelByServer[info.srv.id] = channelId;
     saveLastView();
-    if (changed && S.panel !== 'members') S.panel = localStorage.getItem('dgr_members_panel') === '0' ? null : 'members';
+    if (changed && S.panel !== 'members') S.panel = safeGet('dgr_members_panel') === '0' ? null : 'members';
   } else {
     S.view = 'home';
     S.activeServerId = null;
-    if (changed) S.panel = info.kind === 'dm' ? (localStorage.getItem('dgr_dm_profile') === '0' ? null : 'profile') : null;
+    if (changed) S.panel = info.kind === 'dm' ? (safeGet('dgr_dm_profile') === '0' ? null : 'profile') : null;
   }
   const unread = S.unread.get(channelId);
   S.unread.delete(channelId);
@@ -51,6 +115,7 @@ async function openChannel(channelId, { force = false } = {}) {
     $('#messages').innerHTML = '<div class="msg-loading">' + icon('loader-circle', 22, 'spin') + '</div>';
   }
   renderAll();
+  renderOutboxBar();
   if (!changed && !force && S.channelCache.has(channelId)) return;
   const res = await rpc('channel:open', { channelId });
   if (S.activeChannelId !== channelId) return;
@@ -129,7 +194,7 @@ function messageHtml(msg, prev, info) {
       ${reactions ? `<div class="reactions">${reactions}<button class="react add" data-mact="react-pick" title="Reagir">${icon('smile-plus', 15)}</button></div>` : ''}${thread}
     </div>
     <div class="msg-tools">
-      ${JSON.parse(localStorage.getItem('dgr_recent_emojis') || '["👍","😂","❤️"]').slice(0, 3).map(em => `<button data-mact="react" data-emoji="${esc(em)}">${esc(em)}</button>`).join('')}
+      ${safeArray('dgr_recent_emojis', ['👍', '😂', '❤️']).slice(0, 3).map(em => `<button data-mact="react" data-emoji="${esc(em)}">${esc(em)}</button>`).join('')}
       <button data-mact="react-pick" title="Reagir">${icon('smile-plus', 17)}</button>
       <button data-mact="reply" title="Responder">${icon('reply', 17)}</button>
       ${msg.authorId === S.me.id && !msg.isBot ? `<button data-mact="edit" title="Editar">${icon('pencil', 16)}</button>` : ''}
@@ -363,7 +428,7 @@ async function sendComposer() {
   if (!S.activeChannelId) return;
   const inp = $('#composer-input');
   let text = inp.value.trim();
-  if (chat.uploads.some(u => !u.id && !u.error)) return toast('Aguarde os anexos terminarem de enviar.', 'error');
+  if (chat.uploads.some(u => !u.id)) return toast('Conclua, reenvie ou remova os anexos antes de enviar.', 'error');
   const atts = chat.uploads.filter(u => u.id).map(u => ({ id: u.id, isSpoiler: u.isSpoiler }));
   if (text.startsWith('/')) {
     const [cmd, ...rest] = text.split(' ');
@@ -378,20 +443,37 @@ async function sendComposer() {
   const limit = S.me.limits.messageLength;
   if (text.length > limit) return toast(`Sua mensagem tem ${text.length} caracteres; o limite é ${limit}.`, 'error');
   const channelId = S.activeChannelId;
-  const payload = { channelId, content: text, attachments: atts, replyToId: chat.replyTo?.id };
+  const nonce = newNonce();
+  const payload = { channelId, content: text, attachments: atts, replyToId: chat.replyTo?.id, clientNonce: nonce };
+  const item = { nonce, channelId, content: text, attachments: atts, replyToId: payload.replyToId, status: 'sending', createdAt: Date.now() };
+  chat.outbox[nonce] = item; chat.sending.add(nonce);
+  saveOutbox(); renderOutboxBar();
   inp.value = '';
   autoGrow();
-  chat.drafts[channelId] = '';
+  saveDraft(channelId, '');
   const prevReply = chat.replyTo, prevUploads = chat.uploads;
   chat.replyTo = null; chat.uploads = [];
   renderReplyBar(); renderAttachBar();
   rpc('typing', { channelId, on: false }, { silent: true });
-  const res = await rpc('message:send', payload);
-  if (!res.ok && S.activeChannelId === channelId) {
+  let res;
+  try { res = await rpc('message:send', payload, { silent: true }); }
+  catch (e) { res = { ok: false, error: String(e?.message || e) }; }
+  chat.sending.delete(nonce);
+  if (res.ok) {
+    delete chat.outbox[nonce]; saveOutbox(); renderOutboxBar();
+    return;
+  }
+  // Falha nunca apaga o texto: volta para o compositor e fica na fila com o MESMO nonce.
+  item.status = 'failed'; item.error = res.error || 'Falha no envio';
+  saveOutbox(); renderOutboxBar();
+  if (S.activeChannelId === channelId) {
     inp.value = text; autoGrow();
     chat.replyTo = prevReply; chat.uploads = prevUploads;
     renderReplyBar(); renderAttachBar();
+  } else {
+    saveDraft(channelId, text);
   }
+  toast(`Mensagem guardada na fila: ${item.error}`, 'error');
 }
 
 let typingSentAt = 0;
@@ -400,6 +482,7 @@ function initComposer() {
   $('#composer').onsubmit = (e) => { e.preventDefault(); sendComposer(); };
   inp.addEventListener('input', () => {
     autoGrow();
+    if (S.activeChannelId) saveDraft(S.activeChannelId, inp.value);
     if (S.activeChannelId && inp.value && Date.now() - typingSentAt > 3000) {
       typingSentAt = Date.now();
       rpc('typing', { channelId: S.activeChannelId, on: true }, { silent: true });
@@ -512,26 +595,59 @@ function addFiles(files) {
 }
 
 function startUpload(file, extra = {}) {
-  const up = { key: Math.random().toString(36).slice(2), name: file.name || 'arquivo', size: file.size, type: file.type || 'application/octet-stream', progress: 0, id: null, isSpoiler: false, preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : '', ...extra };
+  const up = {
+    key: Math.random().toString(36).slice(2), file,
+    name: file.name || 'arquivo', size: file.size, type: file.type || 'application/octet-stream',
+    progress: 0, id: null, isSpoiler: false, error: null, cancelled: false,
+    preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : '',
+    lastProgress: Date.now(), watchdog: null, ...extra
+  };
   chat.uploads.push(up);
   renderAttachBar();
   return new Promise((resolve) => {
     const xhr = new XMLHttpRequest();
     up.xhr = xhr;
+    const stopWatchdog = () => { clearInterval(up.watchdog); up.watchdog = null; };
+    up.watchdog = setInterval(() => {
+      if (!up.xhr || Date.now() - up.lastProgress < 90000) return;
+      up.error = 'O envio travou. Tente novamente.';
+      up.cancelled = true;
+      up.xhr.abort();
+      stopWatchdog();
+    }, 5000);
     xhr.open('POST', `${S.serverUrl}/api/upload?name=${encodeURIComponent(up.name)}&type=${encodeURIComponent(up.type)}`);
     xhr.setRequestHeader('Authorization', `Bearer ${S.token}`);
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) { up.progress = e.loaded / e.total; updateUploadProgress(up); } };
-    xhr.onload = () => {
-      let data = {};
-      try { data = JSON.parse(xhr.responseText); } catch {}
-      if (xhr.status === 200 && data.id) { up.id = data.id; up.progress = 1; }
-      else { up.error = data.error || 'Falha no envio.'; toast(`${up.name}: ${up.error}`, 'error'); chat.uploads = chat.uploads.filter(u => u !== up); }
+    xhr.setRequestHeader('Idempotency-Key', up.key);
+    xhr.upload.onprogress = (e) => {
+      up.lastProgress = Date.now();
+      if (e.lengthComputable) { up.progress = e.loaded / e.total; updateUploadProgress(up); }
+    };
+    const failed = (msg) => {
+      stopWatchdog();
+      up.error = msg;
+      toast(`${up.name}: ${msg} Use o botão ↻ para tentar de novo.`, 'error');
       renderAttachBar();
       resolve(up);
     };
-    xhr.onerror = () => { up.error = 'Falha na conexão.'; toast(`${up.name}: falha no envio.`, 'error'); chat.uploads = chat.uploads.filter(u => u !== up); renderAttachBar(); resolve(up); };
+    xhr.onload = () => {
+      stopWatchdog();
+      let data = {};
+      try { data = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status === 200 && data.id) { up.id = data.id; up.progress = 1; up.error = null; }
+      else failed(data.error || 'Falha no envio.');
+      renderAttachBar();
+      resolve(up);
+    };
+    xhr.onerror = () => failed('Falha na conexão.');
+    xhr.onabort = () => { if (!up.cancelled) failed('Envio cancelado.'); };
     xhr.send(file);
   });
+}
+
+function retryUpload(up) {
+  if (!up?.file) return toast('Escolha o arquivo novamente.', 'error');
+  chat.uploads = chat.uploads.filter(u => u !== up);
+  return startUpload(up.file, { key: up.key, name: up.name, type: up.type, isSpoiler: up.isSpoiler, preview: up.preview });
 }
 
 function updateUploadProgress(up) {
@@ -546,12 +662,14 @@ function renderAttachBar() {
       ${u.preview ? `<img src="${esc(u.preview)}" alt="" />` : `<div class="up-ico">${icon(u.type.startsWith('audio/') ? 'audio-lines' : u.type.startsWith('video/') ? 'film' : 'file', 26)}</div>`}
       <span class="up-name">${esc(u.name)}</span><small>${fmtSize(u.size)}</small>
       ${u.id ? '' : '<div class="up-progress"><i style="width:' + Math.round(u.progress * 100) + '%"></i></div>'}
+      ${u.error ? `<small class="up-error">${esc(u.error)}</small><button class="btn xs" data-up-retry title="Tentar de novo">↻ Tentar de novo</button>` : ''}
       <div class="up-actions"><button class="ghost-icon xs" data-up-spoiler title="Marcar como spoiler">${icon(u.isSpoiler ? 'eye-off' : 'eye', 15)}</button><button class="ghost-icon xs" data-up-remove title="Remover">${icon('trash-2', 15)}</button></div>
     </div>`).join('');
   $$('.up-card', bar).forEach(card => {
     const up = chat.uploads.find(u => u.key === card.dataset.up);
     card.querySelector('[data-up-spoiler]').onclick = () => { up.isSpoiler = !up.isSpoiler; renderAttachBar(); };
-    card.querySelector('[data-up-remove]').onclick = () => { up.xhr?.abort(); chat.uploads = chat.uploads.filter(u => u !== up); renderAttachBar(); };
+    card.querySelector('[data-up-remove]').onclick = () => { up.cancelled = true; clearInterval(up.watchdog); up.xhr?.abort(); chat.uploads = chat.uploads.filter(u => u !== up); renderAttachBar(); };
+    card.querySelector('[data-up-retry]')?.addEventListener('click', () => retryUpload(up));
   });
 }
 
@@ -639,8 +757,8 @@ function onMessagesClick(e) {
 }
 
 function reactTo(msg, emoji) {
-  const recents = JSON.parse(localStorage.getItem('dgr_recent_emojis') || '[]');
-  localStorage.setItem('dgr_recent_emojis', JSON.stringify([emoji, ...recents.filter(x => x !== emoji)].slice(0, 16)));
+  const recents = safeArray('dgr_recent_emojis', []);
+  safeJsonSet('dgr_recent_emojis', [emoji, ...recents.filter(x => x !== emoji)].slice(0, 16));
   rpc('message:react', { channelId: S.activeChannelId, messageId: msg.id, emoji });
 }
 

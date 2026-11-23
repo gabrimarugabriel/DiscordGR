@@ -265,8 +265,8 @@ function stopMicTest() {
 }
 
 async function settingsVoice(box) {
-  const eqOn = localStorage.getItem('dgr_eq_on') === '1';
-  const bands = JSON.parse(localStorage.getItem('dgr_eq') || '[0,0,0,0,0]');
+  const eqOn = safeGet('dgr_eq_on') === '1';
+  const bands = safeArray('dgr_eq', [0, 0, 0, 0, 0]);
   box.innerHTML = `<h2>Voz e vídeo</h2>
     <div class="grid-2">
       <label class="field"><span>Microfone</span><select id="v-mic"><option>Carregando…</option></select></label>
@@ -294,18 +294,18 @@ async function settingsVoice(box) {
     sel.innerHTML = list.map((d, i) => `<option value="${esc(d.deviceId)}" ${d.deviceId === saved ? 'selected' : ''}>${esc(d.label || `${fallback} ${i + 1}`)}</option>`).join('') || `<option value="">Padrão do sistema</option>`;
   };
   if (!$('#v-mic')) return;
-  fill($('#v-mic'), 'audioinput', localStorage.getItem('dgr_mic'), 'Microfone');
-  fill($('#v-spk'), 'audiooutput', localStorage.getItem('dgr_speaker'), 'Saída');
+  fill($('#v-mic'), 'audioinput', safeGet('dgr_mic'), 'Microfone');
+  fill($('#v-spk'), 'audiooutput', safeGet('dgr_speaker'), 'Saída');
   $('#v-mic').onchange = (e) => { switchMic(e.target.value); toast('Microfone trocado.'); };
-  $('#v-spk').onchange = (e) => { localStorage.setItem('dgr_speaker', e.target.value); audioEngine.setOutputDevice(e.target.value); toast('Saída de áudio trocada.'); };
+  $('#v-spk').onchange = (e) => { safeSet('dgr_speaker', e.target.value); audioEngine.setOutputDevice(e.target.value); toast('Saída de áudio trocada.'); };
   $('#v-ns').onchange = (e) => { setNoiseSuppression(e.target.checked); renderVoicePanel(); };
-  $('#v-ptt').onchange = (e) => { voice.ptt = e.target.checked; localStorage.setItem('dgr_ptt', voice.ptt ? '1' : '0'); applyMicEnabled(); };
+  $('#v-ptt').onchange = (e) => { voice.ptt = e.target.checked; safeSet('dgr_ptt', voice.ptt ? '1' : '0'); applyMicEnabled(); };
   $('#v-master').oninput = (e) => { $('#v-master-lbl').textContent = e.target.value + '%'; audioEngine.setMasterVolume(e.target.value / 100); };
   const syncEq = () => {
     const vals = $$('.eq-band').map(i => Number(i.value));
     const on = $('#v-eq').checked;
-    localStorage.setItem('dgr_eq', JSON.stringify(vals));
-    localStorage.setItem('dgr_eq_on', on ? '1' : '0');
+    safeJsonSet('dgr_eq', vals);
+    safeSet('dgr_eq_on', on ? '1' : '0');
     audioEngine.setEqualizer(on, vals);
   };
   $('#v-eq').onchange = syncEq;
@@ -370,18 +370,18 @@ function drawRadar() {
 
 // ---------------- aparência ----------------
 function settingsAppearance(box) {
-  const theme = localStorage.getItem('dgr_theme') || 'dark';
-  const density = localStorage.getItem('dgr_density') || 'cozy';
-  const scale = localStorage.getItem('dgr_font_scale') || '1';
+  const theme = safeGet('dgr_theme') || 'dark';
+  const density = safeGet('dgr_density') || 'cozy';
+  const scale = safeGet('dgr_font_scale') || '1';
   box.innerHTML = `<h2>Aparência</h2>
     <section class="set-sec"><h3>Tema</h3>
       <div class="theme-pick">${[['dark', 'Grafite'], ['midnight', 'Meia-noite'], ['light', 'Claro']].map(([k, l]) => `<button class="theme-opt ${theme === k ? 'active' : ''}" data-theme-opt="${k}"><span class="tp tp-${k}"><i></i><i></i><i></i></span>${l}</button>`).join('')}</div></section>
     <section class="set-sec"><h3>Densidade das mensagens</h3>
       <div class="segmented" id="ap-density">${[['cozy', 'Confortável', 'Avatares e espaço'], ['compact', 'Compacta', 'Mais mensagens na tela']].map(([k, l, d]) => `<button class="seg ${density === k ? 'active' : ''}" data-v="${k}"><strong>${l}</strong><small>${d}</small></button>`).join('')}</div></section>
     <section class="set-sec"><h3>Tamanho do texto <b id="ap-scale-lbl">${Math.round(scale * 100)}%</b></h3><input type="range" id="ap-scale" min="0.85" max="1.25" step="0.05" value="${scale}" /></section>`;
-  $$('[data-theme-opt]').forEach(b => b.onclick = () => { localStorage.setItem('dgr_theme', b.dataset.themeOpt); applyAppearance(); showSettingsTab('appearance'); });
-  $$('#ap-density .seg').forEach(b => b.onclick = () => { localStorage.setItem('dgr_density', b.dataset.v); applyAppearance(); showSettingsTab('appearance'); });
-  $('#ap-scale').oninput = (e) => { localStorage.setItem('dgr_font_scale', e.target.value); $('#ap-scale-lbl').textContent = Math.round(e.target.value * 100) + '%'; applyAppearance(); };
+  $$('[data-theme-opt]').forEach(b => b.onclick = () => { safeSet('dgr_theme', b.dataset.themeOpt); applyAppearance(); showSettingsTab('appearance'); });
+  $$('#ap-density .seg').forEach(b => b.onclick = () => { safeSet('dgr_density', b.dataset.v); applyAppearance(); showSettingsTab('appearance'); });
+  $('#ap-scale').oninput = (e) => { safeSet('dgr_font_scale', e.target.value); $('#ap-scale-lbl').textContent = Math.round(e.target.value * 100) + '%'; applyAppearance(); };
 }
 
 // ---------------- notificações ----------------
@@ -414,7 +414,7 @@ function settingsKeys(box) {
     const handler = (e) => {
       e.preventDefault();
       voice.keys[b.dataset.key] = e.code;
-      localStorage.setItem('dgr_keys', JSON.stringify(voice.keys));
+      safeJsonSet('dgr_keys', voice.keys);
       window.removeEventListener('keydown', handler, true);
       showSettingsTab('keys');
     };

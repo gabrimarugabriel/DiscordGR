@@ -30,7 +30,7 @@ function bootApp(data) {
   hideConnBanner();
   applyAppearance();
   if (firstBoot) {
-    const last = JSON.parse(localStorage.getItem('dgr_last_view') || 'null');
+    const last = safeJson('dgr_last_view', null);
     if (last?.serverId && S.servers.find(s => s.id === last.serverId)) openServer(last.serverId);
     else goHome();
     maybeWelcome();
@@ -40,15 +40,17 @@ function bootApp(data) {
     if (S.activeServerId && !activeServer()) goHome();
     else if (S.activeChannelId) openChannel(S.activeChannelId, { force: true });
     renderAll();
+    offerVoiceRejoin();
   }
+  if (Object.keys(chat.outbox).length) setTimeout(flushOutbox, 400);
   if (S.me.password.mode === 'temp' && S.me.password.expiresAt - Date.now() < 2 * 86400000) {
     toast(`Sua senha temporária vence ${fmtRelative(S.me.password.expiresAt)}. Troque em Configurações › Conta e segurança.`, 'error');
   }
 }
 
 function maybeWelcome() {
-  if (localStorage.getItem(`dgr_welcomed_${S.me.id}`)) return;
-  localStorage.setItem(`dgr_welcomed_${S.me.id}`, '1');
+  if (safeGet(`dgr_welcomed_${S.me.id}`)) return;
+  safeSet(`dgr_welcomed_${S.me.id}`, '1');
   openModal({
     title: `Boas-vindas, ${S.me.displayName}`,
     body: `<div class="welcome">
@@ -65,8 +67,8 @@ function maybeWelcome() {
 
 // ---------------- navegação ----------------
 function saveLastView() {
-  localStorage.setItem('dgr_last_view', JSON.stringify({ serverId: S.activeServerId }));
-  localStorage.setItem('dgr_last_channels', JSON.stringify(S.lastChannelByServer));
+  safeJsonSet('dgr_last_view', { serverId: S.activeServerId });
+  safeJsonSet('dgr_last_channels', S.lastChannelByServer);
 }
 
 function showView(name) {
@@ -89,7 +91,7 @@ function openServer(serverId) {
   if (!srv) return goHome();
   S.view = 'server';
   S.activeServerId = serverId;
-  if (S.panel !== 'members') S.panel = localStorage.getItem('dgr_members_panel') === '0' ? null : 'members';
+  if (S.panel !== 'members') S.panel = safeGet('dgr_members_panel') === '0' ? null : 'members';
   saveLastView();
   const remembered = srv.channels.find(c => c.id === S.lastChannelByServer[serverId] && c.type !== 'voice');
   const first = remembered || srv.channels.find(c => c.type !== 'voice');
@@ -226,37 +228,39 @@ function renderServerSidebar() {
 // ---------------- barra superior ----------------
 function renderTopbar() {
   const bar = $('#topbar');
-  const btn = (act, ic, title, active = false) => `<button class="ghost-icon ${active ? 'on' : ''}" data-act="${act}" title="${title}">${icon(ic, 19)}</button>`;
-  if (S.view === 'shop') { bar.innerHTML = `<div class="tb-title">${icon('shopping-bag', 20)}<h1>Loja</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`; return; }
-  if (S.view === 'admin') { bar.innerHTML = `<div class="tb-title">${icon('diamond', 20)}<h1>Painel ADM</h1><span class="tb-topic">Só a equipe ADM do DiscordGR vê esta área</span></div>`; return; }
-  if (S.view === 'gr') { bar.innerHTML = `<div class="tb-title">${icon('gem', 20)}<h1>GR</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`; return; }
+  const btn = (act, ic, title, active = false) => `<button class="ghost-icon ${active ? 'on' : ''}" data-act="${act}" title="${title}" aria-label="${title}">${icon(ic, 19)}</button>`;
+  const mobileBtn = '<button id="btn-mobile-menu" data-act="mobile-menu" aria-label="Abrir canais" title="Canais">☰</button>';
+  const withMenu = (html) => mobileBtn + html;
+  if (S.view === 'shop') { bar.innerHTML = withMenu(`<div class="tb-title">${icon('shopping-bag', 20)}<h1>Loja</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`); return; }
+  if (S.view === 'admin') { bar.innerHTML = withMenu(`<div class="tb-title">${icon('diamond', 20)}<h1>Painel ADM</h1><span class="tb-topic">Só a equipe ADM do DiscordGR vê esta área</span></div>`); return; }
+  if (S.view === 'gr') { bar.innerHTML = withMenu(`<div class="tb-title">${icon('gem', 20)}<h1>GR</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`); return; }
   const cid = S.activeChannelId;
   if (!cid) {
     if (S.view === 'home') {
       const tabs = [['online', 'Online'], ['all', 'Todos'], ['pending', 'Pendentes'], ['blocked', 'Bloqueados']];
       const pending = (S.me.incoming || []).length;
-      bar.innerHTML = `<div class="tb-title">${icon('users', 20)}<h1>Amigos</h1></div>
+      bar.innerHTML = withMenu(`<div class="tb-title">${icon('users', 20)}<h1>Amigos</h1></div>
         <nav class="tabs">${tabs.map(([k, l]) => `<button class="tab ${S.homeTab === k ? 'active' : ''}" data-home-tab="${k}">${l}${k === 'pending' && pending ? ` <span class="pill-badge">${pending}</span>` : ''}</button>`).join('')}
-        <button class="btn primary sm" data-act="add-friend">${icon('user-plus', 15)} Adicionar amigo</button></nav>`;
-    } else bar.innerHTML = '';
+        <button class="btn primary sm" data-act="add-friend">${icon('user-plus', 15)} Adicionar amigo</button></nav>`);
+    } else bar.innerHTML = mobileBtn;
     return;
   }
   if (cid.startsWith('dm:')) {
     const other = dmOther(cid);
-    bar.innerHTML = `<div class="tb-title">${avatarHtml(other, 26, { status: true })}<h1 data-user="${esc(other)}">${esc(prof(other).displayName)}</h1><span class="tb-id">#${esc(other)}</span></div>
-      <div class="tb-actions">${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('dm-profile', 'circle-user-round', 'Perfil', S.panel === 'profile')}</div>`;
+    bar.innerHTML = withMenu(`<div class="tb-title">${avatarHtml(other, 26, { status: true })}<h1 data-user="${esc(other)}">${esc(prof(other).displayName)}</h1><span class="tb-id">#${esc(other)}</span></div>
+      <div class="tb-actions">${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('dm-profile', 'circle-user-round', 'Perfil', S.panel === 'profile')}</div>`);
     return;
   }
   if (cid.startsWith('gdm-')) {
     const g = S.groups.find(x => x.id === cid);
-    bar.innerHTML = `<div class="tb-title">${icon('users', 20)}<h1>${esc(g?.name || 'Grupo')}</h1></div>
-      <div class="tb-actions">${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('group-menu', 'ellipsis', 'Opções do grupo')}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`;
+    bar.innerHTML = withMenu(`<div class="tb-title">${icon('users', 20)}<h1>${esc(g?.name || 'Grupo')}</h1></div>
+      <div class="tb-actions">${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('group-menu', 'ellipsis', 'Opções do grupo')}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`);
     return;
   }
   const found = findChannel(cid);
-  if (!found) { bar.innerHTML = ''; return; }
-  bar.innerHTML = `<div class="tb-title">${icon(channelIcon(found.ch), 20)}<h1>${esc(found.ch.name)}</h1>${found.ch.topic ? `<span class="tb-topic">${esc(found.ch.topic)}</span>` : ''}${found.ch.slowmode ? `<span class="tb-chip" title="Modo lento">${icon('timer', 13)} ${found.ch.slowmode}s</span>` : ''}</div>
-    <div class="tb-actions">${btn('invite', 'user-plus', 'Convidar pessoas')}${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`;
+  if (!found) { bar.innerHTML = mobileBtn; return; }
+  bar.innerHTML = withMenu(`<div class="tb-title">${icon(channelIcon(found.ch), 20)}<h1>${esc(found.ch.name)}</h1>${found.ch.topic ? `<span class="tb-topic">${esc(found.ch.topic)}</span>` : ''}${found.ch.slowmode ? `<span class="tb-chip" title="Modo lento">${icon('timer', 13)} ${found.ch.slowmode}s</span>` : ''}</div>
+    <div class="tb-actions">${btn('invite', 'user-plus', 'Convidar pessoas')}${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`);
 }
 
 // ---------------- barra do usuário ----------------
@@ -302,16 +306,23 @@ function renderSidePanel() {
 
 function togglePanel(name) {
   S.panel = S.panel === name ? null : name;
-  if (name === 'members' && S.view === 'server') localStorage.setItem('dgr_members_panel', S.panel ? '1' : '0');
+  if (name === 'members' && S.view === 'server') safeSet('dgr_members_panel', S.panel ? '1' : '0');
   renderTopbar();
   renderSidePanel();
 }
 
 // ---------------- conexão ----------------
-function showConnBanner(text) {
+function showConnBanner(text, canRetry = true) {
   let b = $('#conn-banner');
   if (!b) { b = document.createElement('div'); b.id = 'conn-banner'; b.className = 'conn-banner'; document.body.appendChild(b); }
-  b.innerHTML = `${icon('loader-circle', 15, 'spin')}<span>${esc(text)}</span>`;
+  b.setAttribute('role', 'status');
+  b.setAttribute('aria-live', 'polite');
+  b.innerHTML = `${icon('loader-circle', 15, 'spin')}<span>${esc(text)}</span>` +
+    (canRetry && !S.authTerminated ? '<button type="button" data-conn-retry>Tentar agora</button>' : '');
+  b.querySelector('[data-conn-retry]')?.addEventListener('click', () => {
+    showConnBanner('Tentando conectar…', false);
+    if (!S.socket) connect(S.serverUrl); else S.socket.connect();
+  });
 }
 function hideConnBanner() { $('#conn-banner')?.remove(); }
 
@@ -323,14 +334,28 @@ function queueRender(fn = renderAll) {
 }
 
 function bindSocketEvents(sock) {
-  sock.on('connect', () => { if (S.token) resumeSession(); else if (!S.ready) showAuth(); });
-  sock.on('disconnect', (reason) => {
-    if (!S.ready) return;
-    voiceHardReset();
-    if (reason !== 'io client disconnect') showConnBanner('Conexão perdida. Reconectando…');
+  sock.on('connect', () => {
+    refreshIceServers(); // renova credenciais TURN em sessões longas
+    if (S.token) resumeSession(); else if (!S.ready) showAuth();
   });
-  sock.on('connect_error', () => { if (S.ready) showConnBanner('Sem conexão com o servidor. Tentando de novo…'); });
-  sock.on('auth:revoked', () => { clearToken(); toast('Esta sessão foi encerrada.', 'error'); setTimeout(() => location.reload(), 800); });
+  sock.on('disconnect', (reason) => {
+    if (!S.ready || S.authTerminated) return;
+    voiceHardReset();
+    if (reason === 'io client disconnect') return;
+    if (reason === 'io server disconnect') {
+      // O Socket.IO NÃO reconecta sozinho quando o servidor chama disconnect(true).
+      showConnBanner('O servidor encerrou a conexão. Voltando…');
+      setTimeout(() => { if (!S.authTerminated && !S.socket?.connected) S.socket?.connect(); }, 600);
+    } else {
+      showConnBanner('Conexão perdida. Reconectando…');
+    }
+  });
+  sock.on('connect_error', (err) => {
+    showConnBanner(S.ready ? 'Sem conexão com o servidor. Tentando de novo…' : 'Conectando ao servidor…');
+    const b = $('#conn-banner');
+    if (b && err?.message) b.title = err.message;
+  });
+  sock.on('auth:revoked', () => { S.authTerminated = true; clearToken(); toast('Esta sessão foi encerrada.', 'error'); setTimeout(() => location.reload(), 800); });
 
   sock.on('me:update', (me) => {
     const prev = S.me;
@@ -385,7 +410,7 @@ function bindSocketEvents(sock) {
   sock.on('app:version', ({ version, force }) => { if (force || version !== S.loadedVersion) updateAvailable(force); });
   sock.on('app:announcement', (a) => { S.announcement = a; renderAnnouncement(); });
   sock.on('app:notice', showNotice);
-  sock.on('auth:banned', (ban) => { voiceHardReset(); showBanScreen(ban); });
+  sock.on('auth:banned', (ban) => { S.authTerminated = true; voiceHardReset(); showBanScreen(ban); });
   sock.on('admin:flag', ({ text }) => { if (S.me?.isPlatformAdmin) toast(text, 'error'); });
   sock.on('shop:catalog', (shop) => {
     S.shop = shop;
@@ -418,12 +443,15 @@ const ACTIONS = {
   'add-friend': () => addFriendDialog(),
   'new-group': () => createGroupDialog(),
   'group-menu': (el) => groupMenu(el),
-  'quick-switch': () => quickSwitcher()
+  'quick-switch': () => quickSwitcher(),
+  'mobile-menu': () => document.querySelector('.app')?.classList.toggle('sidebar-open')
 };
 
 function bindGlobalClicks() {
   document.addEventListener('click', (e) => {
     const t = e.target;
+    const app = document.querySelector('.app');
+    if (app?.classList.contains('sidebar-open') && !t.closest('.sidebar') && !t.closest('#btn-mobile-menu')) app.classList.remove('sidebar-open');
     const act = t.closest('[data-act]');
     if (act && ACTIONS[act.dataset.act]) { e.preventDefault(); return ACTIONS[act.dataset.act](act, e); }
     const srvBtn = t.closest('[data-server]');
@@ -507,16 +535,22 @@ function setupIdle() {
 }
 
 function applyAppearance() {
-  const theme = localStorage.getItem('dgr_theme') || 'dark';
+  const theme = safeGet('dgr_theme') || 'dark';
   document.documentElement.dataset.theme = theme;
-  document.documentElement.dataset.density = localStorage.getItem('dgr_density') || 'cozy';
-  document.documentElement.style.setProperty('--font-scale', localStorage.getItem('dgr_font_scale') || '1');
+  document.documentElement.dataset.density = safeGet('dgr_density') || 'cozy';
+  document.documentElement.style.setProperty('--font-scale', safeGet('dgr_font_scale') || '1');
 }
 
 // ---------------- início ----------------
 document.addEventListener('DOMContentLoaded', () => {
   hydrateIcons();
   applyAppearance();
+  try {
+    if (sessionStorage.getItem('dgr_after_update') === '1') {
+      sessionStorage.removeItem('dgr_after_update');
+      setTimeout(() => toast('DiscordGR atualizado. Sua conta e suas conversas continuaram aqui.'), 900);
+    }
+  } catch {}
   initAuth();
   bindGlobalClicks();
   initComposer();
@@ -532,7 +566,8 @@ document.addEventListener('DOMContentLoaded', () => {
 // ---------------- sistema de atualização ----------------
 let updateTimer = null, updateSnoozeUntil = 0;
 function canAutoReload() {
-  return !voice.channelId && !$('#composer-input').value.trim() && !modalStack.length && !chat.uploads.length && !chat.recorder;
+  return S.socket?.connected && !S.pendingRpc && !Object.keys(chat.outbox).length &&
+    !voice.channelId && !$('#composer-input').value.trim() && !modalStack.length && !chat.uploads.length && !chat.recorder;
 }
 function doReload() {
   try { sessionStorage.setItem('dgr_after_update', '1'); } catch {}
@@ -540,7 +575,7 @@ function doReload() {
 }
 function updateAvailable(force = false) {
   S.updatePending = true;
-  if (force && !voice.channelId) return doReload();
+  if (force && !voice.channelId && S.socket?.connected && !S.pendingRpc && !Object.keys(chat.outbox).length) return doReload();
   renderUpdateBar();
 }
 function renderUpdateBar() {
@@ -587,13 +622,13 @@ function checkShellVersion(minShell) {
 function renderAnnouncement() {
   $('#announce-bar')?.remove();
   const a = S.announcement;
-  if (!a || localStorage.getItem('dgr_announce_seen') === a.id) return;
+  if (!a || safeGet('dgr_announce_seen') === a.id) return;
   const bar = document.createElement('div');
   bar.id = 'announce-bar';
   bar.className = 'announce-bar';
   bar.innerHTML = `${icon('megaphone', 16)}<span>${esc(a.text)}</span><button class="ghost-icon xs" id="announce-close" title="Fechar">${icon('x', 14)}</button>`;
   $('.main').prepend(bar);
-  $('#announce-close').onclick = () => { localStorage.setItem('dgr_announce_seen', a.id); bar.remove(); };
+  $('#announce-close').onclick = () => { safeSet('dgr_announce_seen', a.id); bar.remove(); };
 }
 function showNotice(n) {
   openModal({

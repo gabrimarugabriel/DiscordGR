@@ -46,6 +46,21 @@ function connect(url, opts = {}) {
   });
 }
 const emit = (s, event, data = {}) => new Promise(resolve => s.emit(event, data, resolve));
+function postUpload(token, key) {
+  return new Promise((resolve, reject) => {
+    const body = 'hello';
+    const req = http.request({
+      host: '127.0.0.1', port: PORT, path: '/api/upload?name=idempotente.txt&type=text/plain', method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Idempotency-Key': key, 'Content-Length': Buffer.byteLength(body) }
+    }, (res) => {
+      let data = '';
+      res.on('data', c => data += c);
+      res.on('end', () => resolve({ status: res.statusCode, body: data }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
 
 (async () => {
   const child = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
@@ -74,6 +89,7 @@ const emit = (s, event, data = {}) => new Promise(resolve => s.emit(event, data,
     const health = await get(`${HTTP}/api/health`);
     const hj = JSON.parse(health.body);
     checks.health = health.status === 200 && hj.https === true && hj.turn === true;
+    checks.healthDetalhado = hj.saving === true && Number.isFinite(hj.ws) && typeof hj.db === 'string';
     const csp = String(health.headers['content-security-policy'] || '');
     checks.csp = csp.includes("default-src 'self'");
     checks.cspConnectRestrito = csp.includes(`ws://127.0.0.1:${PORT}`) && !csp.includes("connect-src 'self' http: https:");
@@ -98,7 +114,10 @@ const emit = (s, event, data = {}) => new Promise(resolve => s.emit(event, data,
     checks.registro = !!reg.ok;
     await emit(s, 'auth:resume', { token: reg.token });
 
-    const sent = await emit(s, 'message:send', { channelId: 'ch-geral', content: 'busca integrada 123' });
+    const nonce = 'teste-idempotente-1';
+    const sent = await emit(s, 'message:send', { channelId: 'ch-geral', content: 'busca integrada 123', clientNonce: nonce });
+    const repeated = await emit(s, 'message:send', { channelId: 'ch-geral', content: 'busca integrada 123', clientNonce: nonce });
+    checks.idempotenciaEnvio = !!sent.ok && repeated.ok === true && repeated.id === sent.id && repeated.duplicate === true;
     await sleep(500); // deixa o índice FTS receber a gravação agendada
     const search = await emit(s, 'message:search', { channelId: 'ch-geral', query: 'busca integrada' });
     checks.buscaNoServidor = search.results?.some(m => m.id === sent.id);
@@ -127,6 +146,11 @@ const emit = (s, event, data = {}) => new Promise(resolve => s.emit(event, data,
     const voice = await get(`${HTTP}/api/voice?t=${encodeURIComponent(rec.token)}`);
     const vj = JSON.parse(voice.body || '{}');
     checks.turnTemporario = vj.iceServers?.some(x => String(x.username || '').includes(`:${reg.id}`) && !!x.credential);
+
+    const up1 = await postUpload(rec.token, 'upload-idempotente-1');
+    const up2 = await postUpload(rec.token, 'upload-idempotente-1');
+    const uj1 = JSON.parse(up1.body || '{}'), uj2 = JSON.parse(up2.body || '{}');
+    checks.idempotenciaUpload = up1.status === 200 && up2.status === 200 && uj2.id === uj1.id && uj2.duplicate === true;
 
     const falhas = Object.entries(checks).filter(([, v]) => !v).map(([k]) => k);
     if (falhas.length) throw new Error('falharam: ' + falhas.join(', '));

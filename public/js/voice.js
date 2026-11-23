@@ -1,19 +1,20 @@
 // Voz, WebRTC (negociação "perfect negotiation") e transmissão de tela.
 const voice = {
   channelId: null,
+  lastChannelId: null,  // salvo quando a conexão cai, para oferecer reentrada
   serverId: null,
   localStream: null,
   screenStream: null,
   peers: new Map(),        // socketId -> {pc, uid, polite, makingOffer, ignoreOffer}
   streamMeta: new Map(),   // socketId -> streamId da transmissão de tela da pessoa
-  muted: localStorage.getItem('dgr_muted') === '1',
+  muted: safeGet('dgr_muted') === '1',
   deafened: false,
   mutedBeforeDeafen: false,
   localMutes: new Set(),
-  noiseSuppression: localStorage.getItem('dgr_ns') !== '0',
-  ptt: localStorage.getItem('dgr_ptt') === '1',
+  noiseSuppression: safeGet('dgr_ns') !== '0',
+  ptt: safeGet('dgr_ptt') === '1',
   pttHeld: false,
-  keys: JSON.parse(localStorage.getItem('dgr_keys') || '{"ptt":"KeyV","mute":"KeyM","deafen":"KeyN"}'),
+  keys: safeJson('dgr_keys', { ptt: 'KeyV', mute: 'KeyM', deafen: 'KeyN' }),
   canStream: false,
   watching: null
 };
@@ -41,7 +42,7 @@ const QUALITIES = [
 ];
 
 function micConstraints() {
-  const id = localStorage.getItem('dgr_mic');
+  const id = safeGet('dgr_mic');
   return { audio: { deviceId: id ? { ideal: id } : undefined, echoCancellation: true, noiseSuppression: voice.noiseSuppression, autoGainControl: true } };
 }
 
@@ -62,6 +63,7 @@ async function joinVoice(channelId) {
   const res = await rpc('voice:join', { channelId, muted: voice.muted, deafened: voice.deafened });
   if (!res.ok) { stopLocalMic(); return; }
   voice.channelId = res.channelId;
+  voice.lastChannelId = res.channelId;
   voice.serverId = res.serverId;
   voice.canStream = res.canStream;
   applyMicEnabled();
@@ -88,6 +90,7 @@ function leaveVoice({ silent = false } = {}) {
   for (const id of Array.from(voice.peers.keys())) closePeer(id);
   rpc('voice:leave', {}, { silent: true });
   voice.channelId = null;
+  voice.lastChannelId = null;
   voice.serverId = null;
   voice.streamMeta.clear();
   if (!silent) { stopLocalMic(); audioEngine.playTone('leave'); }
@@ -100,6 +103,7 @@ function leaveVoice({ silent = false } = {}) {
 // conexão caiu: limpa tudo sem avisar o servidor
 function voiceHardReset() {
   if (!voice.channelId) return;
+  voice.lastChannelId = voice.channelId;
   stopScreenShare({ notify: false });
   for (const id of Array.from(voice.peers.keys())) closePeer(id);
   voice.channelId = null;
@@ -108,6 +112,24 @@ function voiceHardReset() {
   stopLocalMic();
   renderVoicePanel();
   renderStage();
+}
+
+// Depois de uma queda, pergunta antes de pedir microfone/câmera de novo.
+function offerVoiceRejoin() {
+  const id = voice.lastChannelId;
+  if (!id || voice.channelId || !findChannel(id)) return;
+  voice.lastChannelId = null;
+  const f = findChannel(id);
+  openModal({
+    title: 'Voltar para a call?',
+    size: 'sm',
+    body: `<p class="muted">A conexão de voz caiu junto com o servidor. Sua conta e suas mensagens estão intactas.</p>
+      <div class="note">${icon('volume-2', 18)}<span>Voltar para <strong>${esc(f.ch.name)}</strong> em ${esc(f.srv.name)}?</span></div>`,
+    actions: [
+      { label: 'Agora não' },
+      { label: 'Voltar para a call', kind: 'primary', fn: () => joinVoice(id) }
+    ]
+  });
 }
 
 function uidOfSocket(socketId) {
@@ -220,7 +242,7 @@ function leaveVoiceLocalOnly() {
 function toggleMute() {
   if (voice.deafened) { toggleDeafen(); return; }
   voice.muted = !voice.muted;
-  localStorage.setItem('dgr_muted', voice.muted ? '1' : '0');
+  safeSet('dgr_muted', voice.muted ? '1' : '0');
   applyMicEnabled();
   audioEngine.playTone('mute');
   if (voice.channelId) rpc('voice:update', { muted: voice.muted }, { silent: true });
@@ -247,13 +269,13 @@ function toggleLocalMute(uid) {
 
 async function setNoiseSuppression(on) {
   voice.noiseSuppression = on;
-  localStorage.setItem('dgr_ns', on ? '1' : '0');
+  safeSet('dgr_ns', on ? '1' : '0');
   const t = voice.localStream?.getAudioTracks()[0];
   if (t) await t.applyConstraints({ noiseSuppression: on, echoCancellation: true, autoGainControl: true }).catch(() => {});
 }
 
 async function switchMic(deviceId) {
-  localStorage.setItem('dgr_mic', deviceId || '');
+  safeSet('dgr_mic', deviceId || '');
   if (!voice.localStream) return;
   try {
     const ns = await navigator.mediaDevices.getUserMedia(micConstraints());
@@ -357,9 +379,9 @@ async function screenShareDialog() {
   if (!voice.channelId) return toast('Entre em uma sala de voz para transmitir.', 'error');
   if (!voice.canStream) return toast('Você não tem permissão para transmitir nesta sala.', 'error');
   const qs = allowedQualities();
-  const saved = localStorage.getItem('dgr_stream_q');
+  const saved = safeGet('dgr_stream_q');
   const def = qs.filter(q => !q.locked).find(q => q.id === saved) || qs.filter(q => !q.locked).pop();
-  const shareAudio = localStorage.getItem('dgr_stream_audio') === '1';
+  const shareAudio = safeGet('dgr_stream_audio') === '1';
   let sources = [];
   if (window.electronAPI?.getScreenSources) {
     try { sources = await window.electronAPI.getScreenSources(); } catch { sources = []; }
@@ -384,8 +406,8 @@ async function screenShareDialog() {
       label: 'Transmitir', kind: 'primary', fn: (m) => {
         const q = QUALITIES.find(x => x.id === m.el.querySelector('#ss-q').value);
         const audio = m.el.querySelector('#ss-audio').checked;
-        localStorage.setItem('dgr_stream_q', q.id);
-        localStorage.setItem('dgr_stream_audio', audio ? '1' : '0');
+        safeSet('dgr_stream_q', q.id);
+        safeSet('dgr_stream_audio', audio ? '1' : '0');
         startScreenShare({ sourceId: chosen, quality: q, audio });
       }
     }]
@@ -477,7 +499,7 @@ function renderVideoTile(id, uid, stream, isLocal = false) {
     tile.id = `tile-${id}`;
     tile.dataset.uid = uid || '';
     tile.dataset.sid = id;
-    const vol = Math.round(Number(localStorage.getItem('dgr_stream_vol') ?? 0.8) * 100);
+    const vol = Math.round(Number(safeGet('dgr_stream_vol') || 0.8) * 100);
     tile.innerHTML = `<video autoplay playsinline muted></video>
       <div class="tile-top"><span class="live">AO VIVO</span><span class="tile-name">${esc(isLocal ? 'Sua tela' : prof(uid).displayName)}</span></div>
       <div class="tile-controls">

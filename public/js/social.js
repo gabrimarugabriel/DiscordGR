@@ -98,7 +98,7 @@ function userContextMenu(uid, x, y, inVoice = false) {
   const items = [];
   let header = '';
   if (inVoice && !isMe) {
-    const vol = Math.round(Number(localStorage.getItem(`dgr_vol_${uid}`) ?? 1) * 100);
+    const vol = Math.round(Number(safeGet(`dgr_vol_${uid}`) || 1) * 100);
     header = `<div class="menu-html"><div class="menu-slider"><span>Volume de ${esc(p.displayName)}</span><b id="vol-val">${vol}%</b></div><input type="range" id="vol-range" min="0" max="200" value="${vol}" /></div><div class="menu-sep"></div>`;
   }
   items.push({ label: 'Ver perfil', icon: 'user', fn: () => openProfilePopover(uid, { left: x, right: x, top: y, bottom: y }) });
