@@ -1,4 +1,4 @@
-// DiscordGR — servidor (Express + Socket.IO)
+// Zênite GR — servidor (Express + Socket.IO)
 const express = require('express');
 const http = require('http');
 const https = require('https');
@@ -18,7 +18,7 @@ const database = require('./server/database');
 
 // ====================== BANCO DE DADOS ======================
 // As contas ficam num banco SQLite numa pasta fixa do PC (fora da pasta do projeto),
-// então atualizar/substituir os arquivos do DiscordGR não apaga ninguém.
+// então atualizar/substituir os arquivos do Zênite GR não apaga ninguém.
 const persistCtx = {
   isAdmin: (uid) => { try { return isPlatformAdmin(uid); } catch { return false; } },
   isBanned: (uid) => { try { return !!activeBan({ uid }); } catch { return false; } }
@@ -110,7 +110,7 @@ function scheduleSave() {
 
 if (migrated) {
   const lines = [
-    'DiscordGR — migração para contas por ID',
+    'Zênite GR — migração para contas por ID',
     'Cada conta antiga recebeu um ID. Entre usando o ID e a senha de antes.',
     'Contas que não tinham senha receberam uma senha temporária (válida por 3 dias).',
     ''
@@ -450,7 +450,7 @@ app.get('/api/voice', (req, res) => {
 
 app.get('/api/health', (req, res) => res.json({
   ok: true,
-  name: 'DiscordGR',
+  name: 'Zênite GR',
   version: APP_VERSION,
   uptime: Math.round(process.uptime()),
   online: presence.size,
@@ -640,7 +640,7 @@ function publicProfile(u) {
   };
 }
 
-const systemProfile = () => ({ id: SYSTEM_ID, displayName: 'Sistema', avatar: '', banner: '', about: 'Mensagens automáticas do DiscordGR.', status: 'online', customStatus: '', equipped: {}, gr: 'none', isCreator: false, level: 0, isSystem: true });
+const systemProfile = () => ({ id: SYSTEM_ID, displayName: 'Sistema', avatar: '', banner: '', about: 'Mensagens automáticas do Zênite GR.', status: 'online', customStatus: '', equipped: {}, gr: 'none', isCreator: false, level: 0, isSystem: true });
 
 function allProfiles() {
   const map = { [SYSTEM_ID]: systemProfile() };
@@ -691,7 +691,7 @@ function applyAdminChange(uid, byName = null) {
   }
   pushMe(uid);
   pushProfile(uid);
-  const notice = { text: admin ? 'Você agora é ADM do DiscordGR. A aba "ADM" (com o losango) apareceu na barra lateral.' : 'Você não é mais ADM do DiscordGR.', from: byName || 'Equipe', createdAt: now() };
+  const notice = { text: admin ? 'Você agora é ADM do Zênite GR. A aba "ADM" (com o losango) apareceu na barra lateral.' : 'Você não é mais ADM do Zênite GR.', from: byName || 'Equipe', createdAt: now() };
   if (isOnline(uid)) emitToUser(uid, 'app:notice', notice);
   else if (db.users[uid]) db.users[uid].notices.push(notice);
 }
@@ -714,8 +714,8 @@ function activeBan({ uid, ip, device }) {
 function banMessage(b) {
   const why = b.reason ? ` Motivo: ${b.reason}` : '';
   return b.expiresAt
-    ? `Você está banido do DiscordGR até ${new Date(b.expiresAt).toLocaleString('pt-BR')}.${why}`
-    : `Você foi banido permanentemente do DiscordGR.${why}`;
+    ? `Você está banido do Zênite GR até ${new Date(b.expiresAt).toLocaleString('pt-BR')}.${why}`
+    : `Você foi banido permanentemente do Zênite GR.${why}`;
 }
 const banPublic = (b) => ({ message: banMessage(b), expiresAt: b.expiresAt, reason: b.reason, auto: !!b.auto });
 
@@ -939,7 +939,7 @@ function canRead(uid, ctx) {
 function writeError(uid, ctx) {
   if (!canRead(uid, ctx)) return 'Você não tem acesso a este canal.';
   const mu = db.users[uid]?.globalMuteUntil || 0;
-  if (mu > now()) return `Você foi silenciado pela equipe do DiscordGR até ${new Date(mu).toLocaleString('pt-BR')}.`;
+  if (mu > now()) return `Você foi silenciado pela equipe do Zênite GR até ${new Date(mu).toLocaleString('pt-BR')}.`;
   if (ctx.kind === 'server') {
     if (!hasPerm(ctx.srv, uid, 'SEND_MESSAGES')) return 'Sem permissão para enviar mensagens aqui.';
     if (isTimedOut(ctx.srv, uid)) return 'Você está de castigo neste servidor e não pode enviar mensagens agora.';
@@ -1125,7 +1125,7 @@ io.on('connection', (socket) => {
     if (!outdatedApp || !latestInstaller()) return null;
     const host = str(socket.handshake.headers.host, 120) || `localhost:${PORT}`;
     console.log(`[app antigo] Um app desatualizado tentou entrar (${ip}). Ele precisa instalar o novo: http://${host}/download`);
-    return { ok: false, error: `Seu app DiscordGR está desatualizado. Baixe a versão nova em http://${host}/download, instale e entre de novo (sua conta continua a mesma).` };
+    return { ok: false, error: `Seu app Zênite GR está desatualizado. Baixe a versão nova em http://${host}/download, instale e entre de novo (sua conta continua a mesma).` };
   };
   const banCheck = (uid) => { const old = outdatedCheck(); if (old) return old; const b = activeBan({ uid, ip, device }); return b ? { ok: false, error: banMessage(b), banned: banPublic(b) } : null; };
   const rate = new Map();
@@ -2454,7 +2454,7 @@ io.on('connection', (socket) => {
   // ====================== PAINEL ADM DA PLATAFORMA (IDs fixos + promovidos) ======================
   function adminOn(event, handler, opts = {}) {
     on(event, (data, me) => {
-      if (!isPlatformAdmin(me.id)) return fail('Só a equipe do DiscordGR pode fazer isso.');
+      if (!isPlatformAdmin(me.id)) return fail('Só a equipe do Zênite GR pode fazer isso.');
       return handler(data, me);
     }, { limit: 40, flush: true, ...opts });
   }
@@ -2507,9 +2507,9 @@ io.on('connection', (socket) => {
     if (activeBan({ uid: id })) return fail('Essa conta está banida. Remova o ban antes de promover.');
     db.meta.extraAdmins.push(id);
     applyAdminChange(id, db.users[me.id]?.displayName);
-    adminLog(me.id, `Promoveu ${u.displayName} #${id} para ADM do DiscordGR`, id);
+    adminLog(me.id, `Promoveu ${u.displayName} #${id} para ADM do Zênite GR`, id);
     scheduleSave();
-    return ok({ text: `${u.displayName} #${id} agora é ADM do DiscordGR.` });
+    return ok({ text: `${u.displayName} #${id} agora é ADM do Zênite GR.` });
   });
 
   adminOn('admin:demote', (data, me) => {
@@ -2614,7 +2614,7 @@ io.on('connection', (socket) => {
     const label = tier === 'none' ? 'nenhum' : `${catalog.GR_TIERS[tier].name}${u.gr.lifetime ? ' vitalício' : ` até ${new Date(u.gr.expiresAt).toLocaleDateString('pt-BR')}`}`;
     adminLog(me.id, `Definiu o GR de ${u.displayName} #${u.id}: ${label}`, u.id);
     scheduleSave(); pushMe(u.id); pushProfile(u.id);
-    if (tier !== 'none') emitToUser(u.id, 'app:notify', { text: `A equipe do DiscordGR ativou ${label} para você!${bonus ? ` E ${bonus.toLocaleString('pt-BR')} GR de bônus.` : ''}` });
+    if (tier !== 'none') emitToUser(u.id, 'app:notify', { text: `A equipe do Zênite GR ativou ${label} para você!${bonus ? ` E ${bonus.toLocaleString('pt-BR')} GR de bônus.` : ''}` });
     return ok({ text: `GR de ${u.displayName}: ${label}.${bonus ? ` +${bonus.toLocaleString('pt-BR')} GR de bônus.` : ''}` });
   });
 
@@ -2722,7 +2722,7 @@ io.on('connection', (socket) => {
     u.globalMuteUntil = minutes ? now() + minutes * 60000 : 0;
     adminLog(me.id, minutes ? `Silenciou ${u.displayName} #${u.id} por ${minutes} min` : `Tirou o silêncio de ${u.displayName} #${u.id}`, u.id);
     scheduleSave(); pushMe(u.id);
-    if (minutes) emitToUser(u.id, 'app:notify', { text: `A equipe do DiscordGR te silenciou por ${minutes} min.` });
+    if (minutes) emitToUser(u.id, 'app:notify', { text: `A equipe do Zênite GR te silenciou por ${minutes} min.` });
     return ok({ text: minutes ? `${u.displayName} silenciado por ${minutes} min.` : 'Silêncio removido.' });
   });
 
@@ -3035,7 +3035,7 @@ async function startHttps() {
     httpsServer.on('error', (err) => console.error('[https] erro:', err.message));
     httpsServer.listen(HTTPS_PORT, '0.0.0.0', () => {
       httpsListenerEnabled = true;
-      console.log(`DiscordGR também em https://localhost:${HTTPS_PORT}`);
+      console.log(`Zênite GR também em https://localhost:${HTTPS_PORT}`);
       const ips = [];
       for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (!n.internal && (n.family === 'IPv4' || String(n.family) === 'IPv4')) ips.push(n.address);
       if (ips.length) console.log(`  Na LAN: ${ips.map(ip => `https://${ip}:${HTTPS_PORT}`).join(' · ')}`);
@@ -3053,7 +3053,7 @@ server.on('error', (err) => {
 if (db.meta.automod.enabled) setTimeout(() => moderation.warmUp(), 2000);
 server.listen(PORT, '0.0.0.0', () => {
   const info = dbInfo();
-  console.log(`DiscordGR rodando em http://localhost:${PORT}`);
+  console.log(`Zênite GR rodando em http://localhost:${PORT}`);
   console.log(`Banco de dados (${info.driver}): ${info.path}`);
   if (info.counts) console.log(`  ${info.counts.usuarios} contas, ${info.counts.servidores} servidores, ${info.counts.mensagens} mensagens. Backups em ${info.backupDir}`);
   console.log(`Token para bots: ${BOT_TOKEN}`);

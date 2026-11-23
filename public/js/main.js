@@ -232,7 +232,7 @@ function renderTopbar() {
   const mobileBtn = '<button id="btn-mobile-menu" data-act="mobile-menu" aria-label="Abrir canais" title="Canais">☰</button>';
   const withMenu = (html) => mobileBtn + html;
   if (S.view === 'shop') { bar.innerHTML = withMenu(`<div class="tb-title">${icon('shopping-bag', 20)}<h1>Loja</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`); return; }
-  if (S.view === 'admin') { bar.innerHTML = withMenu(`<div class="tb-title">${icon('diamond', 20)}<h1>Painel ADM</h1><span class="tb-topic">Só a equipe ADM do DiscordGR vê esta área</span></div>`); return; }
+  if (S.view === 'admin') { bar.innerHTML = withMenu(`<div class="tb-title">${icon('diamond', 20)}<h1>Painel ADM</h1><span class="tb-topic">Só a equipe ADM do Zênite GR vê esta área</span></div>`); return; }
   if (S.view === 'gr') { bar.innerHTML = withMenu(`<div class="tb-title">${icon('gem', 20)}<h1>GR</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`); return; }
   const cid = S.activeChannelId;
   if (!cid) {
@@ -408,7 +408,7 @@ function bindSocketEvents(sock) {
   });
   sock.on('app:notify', ({ text }) => {
     toast(text);
-    desktopNotify('DiscordGR', text);
+    desktopNotify('Zênite GR', text);
   });
   sock.on('app:version', ({ version, force }) => { if (force || version !== S.loadedVersion) updateAvailable(force); });
   sock.on('app:announcement', (a) => { S.announcement = a; renderAnnouncement(); });
@@ -551,7 +551,7 @@ document.addEventListener('DOMContentLoaded', () => {
   try {
     if (sessionStorage.getItem('dgr_after_update') === '1') {
       sessionStorage.removeItem('dgr_after_update');
-      setTimeout(() => toast('DiscordGR atualizado. Sua conta e suas conversas continuaram aqui.'), 900);
+      setTimeout(() => toast('Zênite GR atualizado. Sua conta e suas conversas continuaram aqui.'), 900);
     }
   } catch {}
   initAuth();
@@ -588,7 +588,7 @@ function renderUpdateBar() {
   const auto = canAutoReload() && Date.now() > updateSnoozeUntil;
   let left = 15;
   const draw = () => {
-    bar.innerHTML = `${icon('refresh-cw', 16)}<span>${auto ? `Nova versão do DiscordGR. Atualizando em ${left}s…` : voice.channelId ? 'Nova versão do DiscordGR. Ela entra quando você sair da call.' : 'Nova versão do DiscordGR disponível.'}</span>
+    bar.innerHTML = `${icon('refresh-cw', 16)}<span>${auto ? `Nova versão do Zênite GR. Atualizando em ${left}s…` : voice.channelId ? 'Nova versão do Zênite GR. Ela entra quando você sair da call.' : 'Nova versão do Zênite GR disponível.'}</span>
       <button class="btn sm primary" id="upd-now">Atualizar agora</button>${auto ? '<button class="btn sm" id="upd-later">Depois</button>' : ''}`;
     $('#upd-now').onclick = doReload;
     const later = $('#upd-later');
@@ -635,7 +635,7 @@ function renderAnnouncement() {
 }
 function showNotice(n) {
   openModal({
-    title: 'Aviso da equipe do DiscordGR', size: 'sm',
+    title: 'Aviso da equipe do Zênite GR', size: 'sm',
     body: `<p style="white-space:pre-wrap">${esc(n.text)}</p><p class="muted small" style="margin-top:12px">${esc(n.from || 'Equipe')} · ${esc(fmtStamp(n.createdAt))}</p>`,
     actions: [{ label: 'Entendi', kind: 'primary' }]
   });

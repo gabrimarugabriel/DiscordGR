@@ -495,7 +495,7 @@ async function screenShareDialog() {
       </div>
       <label class="check ${audioUnsupported ? 'disabled' : ''}"><input type="checkbox" id="ss-audio" ${shareAudio && !audioUnsupported ? 'checked' : ''} ${audioUnsupported ? 'disabled' : ''} /> Compartilhar o som do computador</label>
       <p class="note small">${icon('info', 14)} ${audioUnsupported
-        ? 'Seu Windows não permite separar o som do DiscordGR do resto do PC (precisa do Windows 10 22H2 ou do Windows 11). Para ninguém ouvir a própria voz de volta, a transmissão vai sem som.'
+        ? 'Seu Windows não permite separar o som do Zênite GR do resto do PC (precisa do Windows 10 22H2 ou do Windows 11). Para ninguém ouvir a própria voz de volta, a transmissão vai sem som.'
         : 'O som das vozes da call é tirado da transmissão, então ninguém escuta a própria voz de volta.'}</p>`,
     onMount: (m) => m.el.querySelectorAll('[data-src]').forEach(b => b.onclick = () => {
       chosen = b.dataset.src;

@@ -83,7 +83,7 @@ function showCredentials({ id, tempPassword, passwordExpiresAt, recoveryCodes, t
   const box = $('#auth-credentials');
   box.classList.remove('hidden');
   const fileText = [
-    'DiscordGR — guarde este arquivo em um lugar seguro',
+    'Zênite GR — guarde este arquivo em um lugar seguro',
     `Servidor: ${S.serverUrl}`,
     `ID da conta: #${id}`,
     tempPassword ? `Senha temporária: ${tempPassword} (vence em ${new Date(passwordExpiresAt).toLocaleDateString('pt-BR')})` : '',
@@ -106,7 +106,7 @@ function showCredentials({ id, tempPassword, passwordExpiresAt, recoveryCodes, t
     <button class="btn primary wide" type="button" id="cred-continue" disabled>Continuar</button>`;
   $('#cred-copy-id').onclick = () => copyText(`#${id}`, 'ID copiado.');
   if (tempPassword) $('#cred-copy-pw').onclick = () => copyText(tempPassword, 'Senha copiada.');
-  $('#cred-download').onclick = () => download(`discordgr-conta-${id}.txt`, fileText);
+  $('#cred-download').onclick = () => download(`zenite-conta-${id}.txt`, fileText);
   $('#cred-ok').onchange = (e) => { $('#cred-continue').disabled = !e.target.checked; };
   $('#cred-continue').onclick = onContinue;
 }
@@ -117,8 +117,8 @@ function showBanScreen(ban) {
   const el = document.createElement('div');
   el.id = 'ban-screen';
   el.className = 'ban-screen';
-  el.innerHTML = `<div class="ban-card">${icon('gavel', 34)}<h1>Acesso bloqueado</h1><p>${esc(ban.message || 'Você foi banido do DiscordGR.')}</p>
-    <p class="muted small">${ban.auto ? 'Este banimento foi aplicado pela moderação automática. Se foi um engano, fale com a equipe do DiscordGR (IDs 1, 2 ou 3) para revisar.' : 'Se acha que foi um engano, fale com a equipe do DiscordGR.'}</p>
+  el.innerHTML = `<div class="ban-card">${icon('gavel', 34)}<h1>Acesso bloqueado</h1><p>${esc(ban.message || 'Você foi banido do Zênite GR.')}</p>
+    <p class="muted small">${ban.auto ? 'Este banimento foi aplicado pela moderação automática. Se foi um engano, fale com a equipe do Zênite GR (IDs 1, 2 ou 3) para revisar.' : 'Se acha que foi um engano, fale com a equipe do Zênite GR.'}</p>
     <button class="btn" id="ban-leave">Voltar para a tela de entrada</button></div>`;
   document.body.appendChild(el);
   $('#ban-leave').onclick = () => { clearToken(); location.reload(); };
@@ -236,7 +236,7 @@ function initAuth() {
     $('#reg-password').value = '';
     showCredentials({
       ...res,
-      intro: res.isCreator ? 'Você é o #1: o criador do DiscordGR, dono do servidor principal e com GR vitalício. Guarde estas informações.' : undefined,
+      intro: res.isCreator ? 'Você é o #1: o criador do Zênite GR, dono do servidor principal e com GR vitalício. Guarde estas informações.' : undefined,
       onContinue: () => { saveToken(res.token, true); resumeSession(); }
     });
   };

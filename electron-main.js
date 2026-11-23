@@ -1,4 +1,4 @@
-// DiscordGR — aplicativo de desktop.
+// Zênite GR — aplicativo de desktop.
 // O app instalado é só uma "casca": a interface é carregada direto do servidor.
 // Assim, toda mudança no código chega para todo mundo sem reinstalar.
 const { app, BrowserWindow, ipcMain, desktopCapturer, session, shell } = require('electron');
@@ -12,6 +12,9 @@ const SHELL_VERSION = require('./package.json').version;
 const DEFAULT_URL = (require('./package.json').discordgr || {}).serverUrl || 'http://localhost:3000';
 
 // ---------- configuração (endereço do servidor) ----------
+// O nome de exibição mudou para Zênite GR, mas a pasta de dados do app continua a antiga:
+// assim o endereço do servidor salvo em config.json não se perde ao instalar a versão nova.
+app.setPath('userData', path.join(app.getPath('appData'), 'DiscordGR'));
 const CONFIG_FILE = path.join(app.getPath('userData'), 'config.json');
 function readConfig() {
   try { return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { return {}; }
@@ -97,7 +100,7 @@ async function loadApp() {
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    title: 'DiscordGR',
+    title: 'Zênite GR',
     width: 1400,
     height: 880,
     minWidth: 980,

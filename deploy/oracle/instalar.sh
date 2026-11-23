@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instala o DiscordGR numa VM Ubuntu ARM da Oracle Always Free.
+# Instala o Zênite GR numa VM Ubuntu ARM da Oracle Always Free.
 # Uso: sudo bash instalar.sh /caminho/onde/esta/o/projeto
 set -euo pipefail
 
@@ -73,7 +73,7 @@ chmod 600 "$DESTINO/.env"
 echo "==> Serviço systemd"
 cat > /etc/systemd/system/discordgr.service <<EOF
 [Unit]
-Description=DiscordGR
+Description=Zênite GR
 After=network-online.target
 Wants=network-online.target
 

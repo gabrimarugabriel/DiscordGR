@@ -1,4 +1,4 @@
-// Markdown seguro do DiscordGR.
+// Markdown seguro do Zênite GR.
 // Correção: a versão antiga não escapava aspas, permitindo injetar HTML/JS por links e nomes.
 function escapeHtml(str) {
   return String(str ?? '')

@@ -1,4 +1,4 @@
-// Persistência do DiscordGR: db.json com escrita atômica e migração do formato antigo.
+// Persistência do Zênite GR: db.json com escrita atômica e migração do formato antigo.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -106,7 +106,7 @@ function freshDB() {
     users: {},
     sessions: {},
     servers: [{
-      id: 'srv-geral', name: 'DiscordGR', icon: '', ownerId: null,
+      id: 'srv-geral', name: 'Zênite GR', icon: '', ownerId: null,
       roles: createDefaultRoles(), members: {}, timeouts: {}, bans: [], auditLog: [], invites: [],
       createdAt: Date.now(),
       channels: [

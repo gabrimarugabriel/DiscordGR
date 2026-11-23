@@ -1,4 +1,4 @@
-// Banco de dados do DiscordGR (SQLite).
+// Banco de dados do Zênite GR (SQLite).
 //
 // O servidor continua trabalhando com os dados na memória, e este módulo grava
 // cada mudança no arquivo discordgr.db: só as linhas que mudaram, numa transação,

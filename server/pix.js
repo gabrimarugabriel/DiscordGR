@@ -6,7 +6,7 @@
 // Copyright (c) Project Nayuki. Permissão concedida conforme os termos da MIT.
 
 const PIX_KEY = 'bmarinalva234@gmail.com';
-const MERCHANT_NAME = 'DiscordGR';
+const MERCHANT_NAME = 'Zênite GR';
 const MERCHANT_CITY = 'Sao Paulo';
 const ORDER_TTL_MS = 60 * 60 * 1000; // 60 minutos
 
@@ -32,7 +32,7 @@ function sanitize(value, max) {
   return String(value || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^A-Za-z0-9 .-]/g, ' ')
-    .replace(/\s+/g, ' ').trim().slice(0, max) || 'DiscordGR';
+    .replace(/\s+/g, ' ').trim().slice(0, max) || 'Zenite GR';
 }
 
 // Monta o payload copia-e-cola. orderId é curto e alfanumérico.

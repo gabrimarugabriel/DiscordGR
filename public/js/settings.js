@@ -24,7 +24,7 @@ function openSettings(tab = 'profile') {
         ${SETTINGS_TABS.map(([k, l, ic]) => `<button class="settings-tab" data-stab="${k}">${icon(ic, 17)}<span>${l}</span></button>`).join('')}
         <div class="menu-sep"></div>
         <button class="settings-tab danger" id="st-logout">${icon('log-out', 17)}<span>Sair da conta</span></button>
-        <p class="muted small settings-ver">DiscordGR 3.0</p>
+        <p class="muted small settings-ver">Zênite GR 3.2.0</p>
       </nav>
       <section class="settings-content" id="settings-content"></section>
       <button class="ghost-icon settings-close" data-close title="Fechar (Esc)">${icon('x', 22)}</button>
@@ -176,7 +176,7 @@ function settingsSecurity(box) {
     if (!res.ok) return;
     $('#sec-codes-pw').value = '';
     $('#sec-codes-out').innerHTML = `<div class="codes"><div class="code-grid">${res.codes.map(c => `<code>${esc(c)}</code>`).join('')}</div><button class="btn sm" id="sec-codes-dl">${icon('download', 15)} Baixar .txt</button></div>`;
-    $('#sec-codes-dl').onclick = () => download(`discordgr-codigos-${me.id}.txt`, `DiscordGR — códigos de recuperação da conta #${me.id}\n\n${res.codes.join('\n')}`);
+    $('#sec-codes-dl').onclick = () => download(`zenite-codigos-${me.id}.txt`, `Zênite GR — códigos de recuperação da conta #${me.id}\n\n${res.codes.join('\n')}`);
   };
   if (me.totpEnabled) {
     $('#totp-newcodes').onclick = async () => {
@@ -224,7 +224,7 @@ function showTotpCodes(codes) {
     body: `<p class="muted">Guarde estes códigos em lugar seguro. Cada um funciona uma vez, no lugar do código do app.</p>
       <div class="codes"><div class="code-grid">${codes.map(c => `<code>${esc(c)}</code>`).join('')}</div>
       <button class="btn sm" id="totp-dl">${icon('download', 15)} Baixar .txt</button></div>`,
-    onMount: (m) => m.el.querySelector('#totp-dl').onclick = () => download(`discordgr-2fa-${S.me.id}.txt`, `DiscordGR — códigos 2FA da conta #${S.me.id}\n\n${codes.join('\n')}`),
+    onMount: (m) => m.el.querySelector('#totp-dl').onclick = () => download(`zenite-2fa-${S.me.id}.txt`, `Zênite GR — códigos 2FA da conta #${S.me.id}\n\n${codes.join('\n')}`),
     actions: [{ label: 'Guardei', kind: 'primary' }]
   });
 }
@@ -236,7 +236,7 @@ async function loadSessions() {
   box.innerHTML = res.sessions.map(s => {
     const desktop = /Electron/i.test(s.device);
     const mobile = /Mobile|Android|iPhone/i.test(s.device);
-    const name = desktop ? 'App DiscordGR' : /Edg\//.test(s.device) ? 'Edge' : /Chrome/.test(s.device) ? 'Chrome' : /Firefox/.test(s.device) ? 'Firefox' : 'Navegador';
+    const name = desktop ? 'App Zênite GR' : /Edg\//.test(s.device) ? 'Edge' : /Chrome/.test(s.device) ? 'Chrome' : /Firefox/.test(s.device) ? 'Firefox' : 'Navegador';
     return `<div class="session">${icon(mobile ? 'smartphone' : 'laptop', 22)}<div><b>${esc(name)}${s.current ? ' <span class="gr-chip">este aparelho</span>' : ''}</b><small class="muted">Último acesso ${esc(fmtStamp(s.lastSeen))} · ${esc(String(s.ip || '').replace('::ffff:', ''))}</small></div>${s.current ? '' : `<button class="ghost-icon" data-revoke="${esc(s.id)}" title="Desconectar">${icon('x', 18)}</button>`}</div>`;
   }).join('');
   box.querySelectorAll('[data-revoke]').forEach(b => b.onclick = async () => { await rpc('security:revoke', { id: b.dataset.revoke }); loadSessions(); });
@@ -387,7 +387,7 @@ function settingsAppearance(box) {
     <section class="set-sec"><h3>Densidade das mensagens</h3>
       <div class="segmented" id="ap-density">${[['cozy', 'Confortável', 'Avatares e espaço'], ['compact', 'Compacta', 'Mais mensagens na tela']].map(([k, l, d]) => `<button class="seg ${density === k ? 'active' : ''}" data-v="${k}"><strong>${l}</strong><small>${d}</small></button>`).join('')}</div></section>
     <section class="set-sec"><h3>Tamanho do texto <b id="ap-scale-lbl">${Math.round(scale * 100)}%</b></h3><input type="range" id="ap-scale" min="0.85" max="1.25" step="0.05" value="${scale}" /></section>
-    <section class="set-sec"><h3>Instalar o DiscordGR</h3>
+    <section class="set-sec"><h3>Instalar o Zênite GR</h3>
       <p class="muted small">No celular, use o menu do navegador → “Adicionar à tela inicial” ou “Instalar aplicativo”. Assim ele abre em tela cheia, com ícone próprio.</p>
       <button class="btn sm hidden" id="ap-install">${icon('download', 15)} Instalar agora</button>
     </section>`;

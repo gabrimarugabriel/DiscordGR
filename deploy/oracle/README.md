@@ -1,10 +1,10 @@
-# DiscordGR na Oracle Cloud (free, sempre ligado)
+# Zênite GR na Oracle Cloud (free, sempre ligado)
 
 Este é o caminho recomendado para rodar o servidor 24/7 **sem pagar**. O app continua sendo o mesmo; só muda onde o `node server.js` roda.
 
 ## Por que Oracle e não Render/Fly/Google?
 
-| Nuvem | Problema para o DiscordGR |
+| Nuvem | Problema para o Zênite GR |
 |---|---|
 | Render free | Dorme após 15 min sem tráfego; Socket.IO e banco local não são confiáveis |
 | Fly.io | Não tem mais free tier para contas novas (só trial curto) |

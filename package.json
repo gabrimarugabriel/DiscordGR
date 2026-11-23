@@ -1,7 +1,7 @@
 {
   "name": "discordgr",
   "version": "3.2.0",
-  "description": "DiscordGR - conversas, calls, loja e GR",
+  "description": "Zênite GR - conversas, calls, loja e GR",
   "main": "electron-main.js",
   "scripts": {
     "server": "node server.js",
@@ -28,7 +28,7 @@
   },
   "build": {
     "appId": "com.discordgr.app",
-    "productName": "DiscordGR",
+    "productName": "Zênite GR",
     "win": {
       "target": "nsis"
     },

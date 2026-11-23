@@ -1,6 +1,6 @@
-// Motor de áudio do DiscordGR: volume por pessoa, equalizador, áudio 3D/8D,
+// Motor de áudio do Zênite GR: volume por pessoa, equalizador, áudio 3D/8D,
 // detecção de fala, áudio separado para transmissões de tela e sons sintetizados.
-class DiscordGRAudioEngine {
+class ZeniteGRAudioEngine {
   constructor() {
     this.ctx = null;
     this.masterGain = null;
@@ -297,4 +297,4 @@ class DiscordGRAudioEngine {
   }
 }
 
-window.audioEngine = new DiscordGRAudioEngine();
+window.audioEngine = new ZeniteGRAudioEngine();

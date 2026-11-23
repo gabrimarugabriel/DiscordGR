@@ -1,4 +1,4 @@
-# DiscordGR — auditoria e plano de evolução
+# Zênite GR — auditoria e plano de evolução
 
 > "1000x melhor" não é engenharia, é marketing. O objetivo aqui é um salto real e
 > mensurável, com prioridades claras e mudanças reversíveis (baseline no Git).

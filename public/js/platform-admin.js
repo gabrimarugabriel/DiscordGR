@@ -34,7 +34,7 @@ const DURATIONS = [
 
 function renderAdmin() {
   const view = $('#view-admin');
-  if (!S.me?.isPlatformAdmin) { view.innerHTML = emptyState('lock', 'Sem acesso', 'Esta área é só para a equipe do DiscordGR.'); return; }
+  if (!S.me?.isPlatformAdmin) { view.innerHTML = emptyState('lock', 'Sem acesso', 'Esta área é só para a equipe do Zênite GR.'); return; }
   view.innerHTML = `<div class="admpage">
     <nav class="adm-tabs">${ADMIN_TABS.map(([k, l, ic]) => `<button class="adm-tab ${A.tab === k ? 'active' : ''}" data-atab="${k}">${icon(ic, 16)}<span>${l}</span></button>`).join('')}</nav>
     <div class="adm-body" id="adm-body"></div>
@@ -223,10 +223,10 @@ function admRoleCardHtml(u) {
   if (!u.isAdmin) {
     inner = S.me.isFixedAdmin
       ? `<p class="muted small">Dá acesso a este painel. A pessoa vê a aba ADM na hora, sem precisar sair.</p>
-         <div class="row end"><button class="btn sm primary" id="ac-promote">${icon('diamond', 14)} Promover para Admin do DiscordGR</button></div>`
+         <div class="row end"><button class="btn sm primary" id="ac-promote">${icon('diamond', 14)} Promover para Admin do Zênite GR</button></div>`
       : '<p class="muted small">Só os ADMs fixos (#1, #2 e #3) podem promover alguém.</p>';
   } else if (u.isFixedAdmin) {
-    inner = `<p class="muted small">${p.id === '1' ? 'Criador do DiscordGR.' : 'ADM fixo: não perde o cargo pelo painel.'}</p>`;
+    inner = `<p class="muted small">${p.id === '1' ? 'Criador do Zênite GR.' : 'ADM fixo: não perde o cargo pelo painel.'}</p>`;
   } else {
     inner = S.me.id === '1'
       ? `<p class="muted small">Promovido pelo painel.</p><div class="row end"><button class="btn sm danger" id="ac-demote">Remover de Admin</button></div>`
@@ -239,7 +239,7 @@ function admRoleCardHtml(u) {
 }
 
 async function admPromote(id, name) {
-  if (!(await confirmDialog('Promover para Admin do DiscordGR', `${name ? `${name} #${id}` : `O usuário #${id}`} vai ter acesso ao painel ADM: banir, dar cristais e GR, mexer na loja e ver dados das contas.`, { ok: 'Promover' }))) return false;
+  if (!(await confirmDialog('Promover para Admin do Zênite GR', `${name ? `${name} #${id}` : `O usuário #${id}`} vai ter acesso ao painel ADM: banir, dar cristais e GR, mexer na loja e ver dados das contas.`, { ok: 'Promover' }))) return false;
   const r = await rpc('admin:promote', { id });
   return r.ok;
 }
@@ -596,7 +596,7 @@ async function admPlatform(body) {
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Não foi possível baixar o backup.');
       const blob = await r.blob();
       const cd = r.headers.get('content-disposition') || '';
-      const name = decodeURIComponent((cd.match(/filename\*=UTF-8''([^;]+)/i) || [])[1] || (cd.match(/filename="?([^";]+)"?/i) || [])[1] || `discordgr-backup-${Date.now()}.db`);
+      const name = decodeURIComponent((cd.match(/filename\*=UTF-8''([^;]+)/i) || [])[1] || (cd.match(/filename="?([^";]+)"?/i) || [])[1] || `zenite-backup-${Date.now()}.db`);
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = name;
@@ -628,11 +628,11 @@ async function admTeam(body) {
     </div>`;
   body.innerHTML = `<div class="adm-page adm-team">
     <article class="adm-card promote-card">
-      <header>${icon('diamond', 17)}<h3>Promover para Admin do DiscordGR</h3></header>
+      <header>${icon('diamond', 17)}<h3>Promover para Admin do Zênite GR</h3></header>
       ${res.canPromote ? `<p class="muted small">Coloque o ID da pessoa. Ela ganha a aba ADM na hora.</p>
       <div class="promote-row">
         <label class="field grow"><span>Coloque o ID do usuário</span><div class="id-input"><span>#</span><input id="tm-id" inputmode="numeric" placeholder="6" /></div></label>
-        <button class="btn primary" id="tm-promote">${icon('diamond', 15)} Promover para Admin do DiscordGR</button>
+        <button class="btn primary" id="tm-promote">${icon('diamond', 15)} Promover para Admin do Zênite GR</button>
       </div>` : '<p class="muted small">Só os ADMs fixos (#1, #2 e #3) podem promover alguém. Peça para um deles.</p>'}
       <p class="muted small">Os IDs fixos nunca perdem o cargo. Quem foi promovido só pode ser removido pelo criador (#1).</p>
     </article>

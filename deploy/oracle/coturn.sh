@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instala TURN (coturn) compatível com as credenciais temporárias do DiscordGR.
+# Instala TURN (coturn) compatível com as credenciais temporárias do Zênite GR.
 # Uso: sudo bash coturn.sh "SEGREDO_FORTE" [IP_PUBLICO]
 set -euo pipefail
 
@@ -15,7 +15,7 @@ DEBIAN_FRONTEND=noninteractive apt-get update -qq
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq coturn >/dev/null
 
 cat > /etc/turnserver.conf <<EOF
-# DiscordGR — coturn no modo use-auth-secret
+# Zênite GR — coturn no modo use-auth-secret
 listening-port=3478
 fingerprint
 lt-cred-mech

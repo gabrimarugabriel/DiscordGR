@@ -1,11 +1,18 @@
-# DiscordGR 3.2 — o que mudou
+# Zênite GR 3.2 — o que mudou
+
+## Nome novo, dados intocados
+- O app agora se chama **Zênite GR** no título, no PWA, no instalador, nos avisos e no painel.
+- Continuam iguais, de propósito: a pasta do banco (`DiscordGR-Servidor`), as variáveis `DISCORDGR_*`,
+  o identificador do instalador, o "serial" do aparelho usado em banimentos e o **nome do 2FA**
+  (`DiscordGR` no app de códigos). Trocar esses valores desconfiguraria contas, sessões e códigos.
+- O endereço do servidor salvo no app instalado também continua no mesmo lugar.
 
 ## Banco de dados (as contas não somem mais)
 - As contas, cristais, GR, mensagens, servidores, sessões e banimentos agora ficam num **banco de dados SQLite**,
   numa pasta fixa do PC que roda o servidor, **fora da pasta do projeto**:
   - Windows: `%APPDATA%\DiscordGR-Servidor\discordgr.db` (ex.: `C:\Users\andy\AppData\Roaming\DiscordGR-Servidor`)
   - Dá para trocar com a variável `DISCORDGR_DADOS`.
-- Pode desligar o PC, fechar a janela do servidor, apagar e trocar os arquivos do DiscordGR: as contas continuam.
+- Pode desligar o PC, fechar a janela do servidor, apagar e trocar os arquivos do Zênite GR: as contas continuam.
 - Cada mudança é gravada na hora, em modo seguro (WAL). Se o PC desligar de repente, o banco continua inteiro.
 - Backup automático ao ligar o servidor e a cada 6 horas (guarda os 20 últimos, na pasta `backups`).
   No painel ADM → Plataforma tem "Fazer backup agora".
@@ -22,7 +29,7 @@
 
 ## Equipe ADM
 - A aba ADM aparece para os IDs **1, 2 e 3** (fixos) e para quem for promovido.
-- Painel ADM → **Equipe ADM**: "Coloque o ID do usuário" → **Promover para Admin do DiscordGR**.
+- Painel ADM → **Equipe ADM**: "Coloque o ID do usuário" → **Promover para Admin do Zênite GR**.
   A pessoa ganha a aba na hora, com um aviso. Também dá para promover pelo cartão "Cargo de ADM" ao inspecionar alguém.
 - Promover: os ADMs fixos (#1, #2, #3). Remover um ADM promovido: só o #1. Os fixos nunca perdem o cargo.
 - **Por que só o #1 via a aba antes:** quem ainda usa o app instalado da versão 3.0 (antes da atualização
@@ -38,7 +45,7 @@
   cromado, arco-íris...), 15 insígnias, 6 realces de mensagem e 8 sons novos para a soundboard.
 - ADMs também podem criar plaquinhas no painel (com cores ou imagem).
 
-# DiscordGR 3.1
+# Zênite GR 3.1
 
 ## Atualização automática
 - O app instalado agora carrega a interface **direto do servidor**. Mudou algum arquivo em `public/`, todo mundo recebe o aviso "Nova versão" e o app recarrega sozinho em 15 s (quem está em call atualiza ao sair).
@@ -64,7 +71,7 @@ Aba "ADM" com o losango, abaixo do GR.
 - Vídeos e links de imagens externas não são analisados.
 
 ## Transmissão de tela
-- Eco corrigido: o som do PC é capturado **sem o som do próprio DiscordGR** (precisa do Windows 10 22H2 ou do Windows 11). Em Windows mais antigo a transmissão vai sem som, em vez de devolver a voz da call.
+- Eco corrigido: o som do PC é capturado **sem o som do próprio Zênite GR** (precisa do Windows 10 22H2 ou do Windows 11). Em Windows mais antigo a transmissão vai sem som, em vez de devolver a voz da call.
 - Botões na transmissão: mutar, volume (0 a 150%), tela cheia (ou duplo clique) e janela flutuante.
 
 ## Anexos

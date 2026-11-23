@@ -1,4 +1,4 @@
-// Catálogo da Loja e planos GR do DiscordGR.
+// Catálogo da Loja e planos GR do Zênite GR.
 // Todos os itens são renderizados por CSS no cliente (classes com o mesmo id do item).
 
 const RARITIES = {
@@ -180,7 +180,7 @@ const FILE_LIMIT_MB = 500;              // gratuito
 const FILE_LIMIT_GR_MB = 700;           // Lite — 700 MB
 const BRL = (v) => Number(v.toFixed(2)); // preços em reais, exibidos na loja
 
-// Planos GR (o "nitro" do DiscordGR). Os preços em reais são exibidos no app;
+// Planos GR (o "nitro" do Zênite GR). Os preços em reais são exibidos no app;
 // a compra continua usando cristais para não quebrar o fluxo antigo.
 // IDs antigos (lite/plus) foram preservados: assinaturas e bancos existentes seguem válidos.
 const GR_TIERS = {

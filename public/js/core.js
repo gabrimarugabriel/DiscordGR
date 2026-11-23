@@ -185,7 +185,7 @@ function nameplateClass(uid) { const np = prof(uid).equipped?.nameplate; return 
 function badgesHtml(uid) {
   const p = prof(uid);
   let out = '';
-  if (p.isCreator) out += `<span class="badge-ico creator" title="Criador do DiscordGR">${icon('crown', 13)}</span>`;
+  if (p.isCreator) out += `<span class="badge-ico creator" title="Criador do Zênite GR">${icon('crown', 13)}</span>`;
   if (p.gr && p.gr !== 'none') out += `<span class="badge-ico gr ${p.gr === 'ultra' ? 'ultra' : ''}" title="${({ lite: 'GR Lite', plus: 'GR Pro', ultra: 'GR Ultra' })[p.gr] || 'GR'}">${icon(p.gr === 'ultra' ? 'crown' : 'gem', 13)}</span>`;
   const b = p.equipped?.badge && shopItem(p.equipped.badge);
   if (b) out += `<span class="badge-ico bdg" title="${esc(b.name)}">${b.image ? `<img class="bdg-img" src="${esc(asset(b.image))}" alt="" />` : icon(b.icon, 13)}</span>`;

@@ -14,7 +14,7 @@
 
   function show(title, detail) {
     var msg = String(detail || '').split('\n').slice(0, 4).join(' · ').slice(0, 600);
-    console.error('[DiscordGR] ' + title + (msg ? ' — ' + msg : ''));
+    console.error('[Zênite GR] ' + title + (msg ? ' — ' + msg : ''));
     if (shown) return;
     shown = true;
     var n = failCount(1);
