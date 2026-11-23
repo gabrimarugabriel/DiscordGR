@@ -97,6 +97,9 @@ function postUpload(token, key) {
     checks.compressao = (await get(`${HTTP}/js/core.js`, { 'Accept-Encoding': 'gzip' })).headers['content-encoding'] === 'gzip';
     const audioJs = await get(`${HTTP}/js/audio-engine.js`);
     checks.audioEngineArquivo = audioJs.status === 200 && audioJs.body.includes('window.audioEngine');
+    checks.audioEngineAnalisadorAtivo = audioJs.body.includes('analyser.connect(silent)') && audioJs.body.includes('silent.connect(this.ctx.destination)');
+    const settingsJs = await get(`${HTTP}/js/settings.js`);
+    checks.micTesteAnalisadorAtivo = settingsJs.body.includes('an.connect(silent)') && settingsJs.body.includes('silent.connect(audioEngine.ctx.destination)');
     const indexHtml = await get(`${HTTP}/`);
     checks.audioEngineOrdem = indexHtml.body.indexOf('js/core.js') < indexHtml.body.indexOf('js/audio-engine.js');
     checks.corsBloqueado = !(await get(`${HTTP}/api/health`, { Origin: 'https://evil.example' })).headers['access-control-allow-origin'];

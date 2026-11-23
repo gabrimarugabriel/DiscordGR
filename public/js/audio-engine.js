@@ -150,11 +150,20 @@ class ZeniteGRAudioEngine {
     const source = this.ctx.createMediaStreamSource(stream);
     const analyser = this.ctx.createAnalyser();
     analyser.fftSize = 512;
-    source.connect(analyser); // não vai para a saída: você não se escuta
-    this.local = { source, analyser, uid, buf: new Float32Array(512) };
+    // O analisador só recebe amostras se fizer parte do grafo que chega ao destino.
+    // Este ganho zero mantém ele ativo sem devolver o microfone para a saída (sem eco).
+    const silent = this.ctx.createGain();
+    silent.gain.value = 0;
+    source.connect(analyser);
+    analyser.connect(silent);
+    silent.connect(this.ctx.destination);
+    this.local = { source, analyser, silent, uid, buf: new Float32Array(512) };
   }
   detachLocal() {
-    if (this.local) { try { this.local.source.disconnect(); } catch {} this.local = null; }
+    if (this.local) {
+      try { this.local.source.disconnect(); this.local.analyser.disconnect(); this.local.silent.disconnect(); } catch {}
+      this.local = null;
+    }
   }
 
   setPeerVolume(uid, v) {

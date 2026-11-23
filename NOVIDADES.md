@@ -17,6 +17,10 @@
 - Corrigido o boot do motor de áudio: `core.js` agora carrega antes de `audio-engine.js`, e o
   arquivo tem uma reserva local de `safeGet`. Se `js/audio-engine.js` faltar no servidor, o aviso
   fica claro em vez de virar um `audioEngine is not defined` misterioso.
+- Corrigido o medidor do microfone e a aura de quem fala: o analisador do próprio áudio agora faz
+  parte do grafo que chega ao destino, através de um ganho zero. Antes ele ficava "desligado" do
+  grafo e recebia só zeros — a barra do teste não mexia e o indicador de voz não acendia. O ganho
+  zero continua sem devolver o som para o fone, então não há eco.
 
 ## Banco de dados (as contas não somem mais)
 - As contas, cristais, GR, mensagens, servidores, sessões e banimentos agora ficam num **banco de dados SQLite**,

@@ -260,6 +260,7 @@ let micTest = null;
 function stopMicTest() {
   if (!micTest) return;
   cancelAnimationFrame(micTest.raf);
+  if (micTest.an) { try { micTest.an.disconnect(); micTest.silent.disconnect(); } catch {} }
   micTest.stream.getTracks().forEach(t => t.stop());
   micTest = null;
 }
@@ -319,9 +320,15 @@ async function settingsVoice(box) {
       audioEngine.ensureContext();
       const an = audioEngine.ctx.createAnalyser();
       an.fftSize = 512;
+      // Sem um caminho até o destino o analisador fica "morto" e a barra não anda.
+      // Ganho zero: o som chega ao grafo, mas não volta para o fone.
+      const silent = audioEngine.ctx.createGain();
+      silent.gain.value = 0;
       audioEngine.ctx.createMediaStreamSource(stream).connect(an);
+      an.connect(silent);
+      silent.connect(audioEngine.ctx.destination);
       const buf = new Float32Array(512);
-      micTest = { stream, raf: 0 };
+      micTest = { stream, an, silent, raf: 0 };
       const loop = () => { if (!micTest) return; const lv = audioEngine.level(an, buf); const el = $('#v-level'); if (el) el.style.width = Math.min(100, lv * 400) + '%'; micTest.raf = requestAnimationFrame(loop); };
       loop();
       $('#v-test').innerHTML = `${icon('square', 16)} Parar`;
