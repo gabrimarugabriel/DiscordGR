@@ -21,6 +21,13 @@
   parte do grafo que chega ao destino, através de um ganho zero. Antes ele ficava "desligado" do
   grafo e recebia só zeros — a barra do teste não mexia e o indicador de voz não acendia. O ganho
   zero continua sem devolver o som para o fone, então não há eco.
+- O teste do microfone agora mostra um diagnóstico ao vivo: dispositivo, faixa ativa/silenciada,
+  estado do áudio, nível e pico. Se não houver captura após 3 segundos, ele avisa para conferir o
+  volume no Windows e outros apps usando o microfone. Isso permite saber se o problema é do app
+  ou do dispositivo.
+- Os scripts do cliente agora usam uma versão na URL (`?v=1004`). Isso obriga o app desktop a
+  baixar o JavaScript novo após cada deploy, em vez de reaproveitar uma cópia antiga em cache.
+- A aura de quem está falando agora é **lilás** (a cor do Zênite) com brilho, no lugar do verde.
 
 ## Banco de dados (as contas não somem mais)
 - As contas, cristais, GR, mensagens, servidores, sessões e banimentos agora ficam num **banco de dados SQLite**,

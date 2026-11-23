@@ -175,7 +175,8 @@ kbd { font-family: var(--font); font-size: .72rem; color: var(--text3); backgrou
 .s-idle { background: var(--warn); }
 .s-dnd { background: var(--danger); }
 .s-offline, .s-invisible { background: var(--text3); }
-.speaking .avatar, .tile.speaking { box-shadow: 0 0 0 2px var(--bg1), 0 0 0 4px var(--mint); }
+/* Aura de quem está falando: lilás do Zênite, com brilho para ficar visível na call. */
+.speaking .avatar, .voice-user.speaking .avatar, .tile.speaking { box-shadow: 0 0 0 2px var(--bg1), 0 0 0 4px var(--accent), 0 0 16px 3px rgba(139, 124, 246, .55); }
 
 /* ---------- entrada ---------- */
 .auth { position: fixed; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 520px); background: var(--bg1); z-index: 50; }
@@ -273,7 +274,7 @@ kbd { font-family: var(--font); font-size: .72rem; color: var(--text3); backgrou
 .voice-user { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; font-size: .85rem; color: var(--text2); cursor: pointer; }
 .voice-user:hover { background: var(--bg3); color: var(--text); }
 .voice-user span:not(.live) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.voice-user.speaking .avatar { box-shadow: 0 0 0 2px var(--bg1), 0 0 0 4px var(--mint); }
+/* .voice-user.speaking .avatar está junto da regra .speaking no topo do arquivo. */
 .live { font-size: .62rem; font-weight: 800; background: var(--danger); color: #fff; padding: 1px 5px; border-radius: 4px; letter-spacing: .02em; }
 
 .voice-panel { border-top: 1px solid var(--line); padding: 10px 10px 8px; background: var(--bg1); }

@@ -100,8 +100,12 @@ function postUpload(token, key) {
     checks.audioEngineAnalisadorAtivo = audioJs.body.includes('analyser.connect(silent)') && audioJs.body.includes('silent.connect(this.ctx.destination)');
     const settingsJs = await get(`${HTTP}/js/settings.js`);
     checks.micTesteAnalisadorAtivo = settingsJs.body.includes('an.connect(silent)') && settingsJs.body.includes('silent.connect(audioEngine.ctx.destination)');
+    checks.micDiagnostico = settingsJs.body.includes('v-mic-diag') && settingsJs.body.includes('sem captura:');
     const indexHtml = await get(`${HTTP}/`);
     checks.audioEngineOrdem = indexHtml.body.indexOf('js/core.js') < indexHtml.body.indexOf('js/audio-engine.js');
+    checks.cacheBusting = indexHtml.body.includes('js/audio-engine.js?v=') && indexHtml.body.includes('js/settings.js?v=');
+    const css = await get(`${HTTP}/style.css`);
+    checks.auraRoxa = css.body.includes('.voice-user.speaking .avatar') && css.body.includes('0 0 16px 3px rgba(139, 124, 246, .55)');
     checks.corsBloqueado = !(await get(`${HTTP}/api/health`, { Origin: 'https://evil.example' })).headers['access-control-allow-origin'];
     checks.corsLiberado = (await get(`${HTTP}/api/health`, { Origin: 'https://permitido.example' })).headers['access-control-allow-origin'] === 'https://permitido.example';
     const manifest = await get(`${HTTP}/manifest.webmanifest`);

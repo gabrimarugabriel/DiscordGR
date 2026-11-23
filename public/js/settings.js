@@ -260,7 +260,7 @@ let micTest = null;
 function stopMicTest() {
   if (!micTest) return;
   cancelAnimationFrame(micTest.raf);
-  if (micTest.an) { try { micTest.an.disconnect(); micTest.silent.disconnect(); } catch {} }
+  if (micTest.an) { try { micTest.source?.disconnect(); micTest.an.disconnect(); micTest.silent.disconnect(); } catch {} }
   micTest.stream.getTracks().forEach(t => t.stop());
   micTest = null;
 }
@@ -275,7 +275,8 @@ async function settingsVoice(box) {
     </div>
     <section class="set-sec"><h3>Teste do microfone</h3>
       <div class="row gap"><button class="btn" id="v-test">${icon('mic', 16)} Testar</button><div class="meter big"><i id="v-level"></i></div></div>
-      <p class="muted small">Fale normalmente. A barra deve se mexer; o som não volta para você.</p></section>
+      <p class="muted small">Fale normalmente. A barra deve se mexer; o som não volta para você.</p>
+      <div id="v-mic-diag" class="muted small">Clique em Testar para ver o diagnóstico do microfone.</div></section>
     <section class="set-sec">
       <label class="switch-row"><span><b>Supressão de ruído</b><small class="muted">Reduz teclado, ventilador e barulho de fundo.</small></span><input type="checkbox" class="switch" id="v-ns" ${voice.noiseSuppression ? 'checked' : ''} /></label>
       <label class="switch-row"><span><b>Apertar para falar</b><small class="muted">Seu microfone só abre enquanto você segura a tecla (${esc(keyLabel(voice.keys.ptt))}).</small></span><input type="checkbox" class="switch" id="v-ptt" ${voice.ptt ? 'checked' : ''} /></label>
@@ -313,26 +314,61 @@ async function settingsVoice(box) {
   $$('.eq-band').forEach(i => i.oninput = syncEq);
   const presets = { flat: [0, 0, 0, 0, 0], bass: [9, 6, 0, -2, 1], voice: [-4, 2, 7, 5, 2], fps: [-3, 1, 4, 8, 6] };
   $$('[data-eq]').forEach(b => b.onclick = () => { $$('.eq-band').forEach((inp, i) => { inp.value = presets[b.dataset.eq][i]; }); $('#v-eq').checked = true; syncEq(); });
+  const micDiag = (text) => { const d = $('#v-mic-diag'); if (d) d.textContent = text; };
   $('#v-test').onclick = async () => {
-    if (micTest) { stopMicTest(); $('#v-test').innerHTML = `${icon('mic', 16)} Testar`; $('#v-level').style.width = '0'; return; }
+    if (micTest) {
+      stopMicTest();
+      $('#v-test').innerHTML = `${icon('mic', 16)} Testar`;
+      $('#v-level').style.width = '0';
+      micDiag('Teste encerrado.');
+      return;
+    }
+    micDiag('Pedindo acesso ao microfone…');
     try {
       const stream = await navigator.mediaDevices.getUserMedia(micConstraints());
       audioEngine.ensureContext();
       const an = audioEngine.ctx.createAnalyser();
       an.fftSize = 512;
-      // Sem um caminho até o destino o analisador fica "morto" e a barra não anda.
-      // Ganho zero: o som chega ao grafo, mas não volta para o fone.
+      // Mantém o analisador no grafo até o destino, mas com ganho zero: mede sem devolver som.
       const silent = audioEngine.ctx.createGain();
       silent.gain.value = 0;
-      audioEngine.ctx.createMediaStreamSource(stream).connect(an);
+      const source = audioEngine.ctx.createMediaStreamSource(stream);
+      source.connect(an);
       an.connect(silent);
       silent.connect(audioEngine.ctx.destination);
       const buf = new Float32Array(512);
-      micTest = { stream, an, silent, raf: 0 };
-      const loop = () => { if (!micTest) return; const lv = audioEngine.level(an, buf); const el = $('#v-level'); if (el) el.style.width = Math.min(100, lv * 400) + '%'; micTest.raf = requestAnimationFrame(loop); };
+      const track = stream.getAudioTracks()[0];
+      const devs = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      const wanted = micConstraints().audio.deviceId?.ideal;
+      const dev = devs.find(d => d.kind === 'audioinput' && d.deviceId === (track.getSettings().deviceId || wanted));
+      const label = dev?.label || track.label || 'microfone padrão';
+      micTest = { stream, an, silent, source, raf: 0, label, track, start: Date.now(), peak: 0, warned: false };
+      const loop = () => {
+        if (!micTest) return;
+        const lv = audioEngine.level(an, buf);
+        micTest.peak = Math.max(micTest.peak, lv);
+        const el = $('#v-level');
+        if (el) el.style.width = Math.min(100, Math.sqrt(lv) * 180) + '%';
+        const secs = Math.floor((Date.now() - micTest.start) / 1000);
+        const flags = [];
+        if (!track.enabled) flags.push('FAIXA DESATIVADA');
+        if (track.muted) flags.push('FAIXA SILENCIADA');
+        if (audioEngine.ctx.state !== 'running') flags.push('ÁUDIO ' + audioEngine.ctx.state.toUpperCase());
+        let text = `${label} · ${track.enabled ? 'ativo' : 'desativado'} · nível ${(lv * 100).toFixed(1)}% · pico ${(micTest.peak * 100).toFixed(1)}% · ${secs}s`;
+        if (flags.length) text += ' · ' + flags.join(' · ');
+        if (micTest.peak < 0.005 && secs >= 3 && !micTest.warned) {
+          micTest.warned = true;
+          text += ' — sem captura: confira o volume do microfone no Windows e se outro app está usando-o.';
+        }
+        micDiag(text);
+        micTest.raf = requestAnimationFrame(loop);
+      };
       loop();
       $('#v-test').innerHTML = `${icon('square', 16)} Parar`;
-    } catch { toast('Não foi possível acessar o microfone.', 'error'); }
+    } catch (e) {
+      micDiag('Falha ao abrir: ' + (e?.name || 'erro') + (e?.message ? ' — ' + e.message : '') + '. Verifique a permissão de microfone do app no Windows.');
+      toast('Não foi possível acessar o microfone.', 'error');
+    }
   };
   drawRadar();
 }
