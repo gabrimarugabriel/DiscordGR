@@ -163,6 +163,39 @@ function postUpload(token, key) {
     checks.compraUltraAceita = compraAlta.ok === false && /vitalício/i.test(compraAlta.error || '');
     s4.close();
 
+    // Fluxo Pix: QR gerado no servidor, "já paguei" uma vez e aprovação manual do ADM.
+    const sPix = await connect(HTTP); sockets.push(sPix);
+    const newBuyer = () => emit(sPix, 'auth:register', { displayName: 'CompradorPix', passwordMode: 'fixed', password: 'SenhaPix123' });
+    let buyer = await newBuyer();
+    // o registro tem cooldown de 8 s por IP; se a conta #1 foi criada agora, espera a janela
+    if (!buyer.ok && /Aguarde/i.test(buyer.error || '')) { await sleep(8500); buyer = await newBuyer(); }
+    checks.pixCompradorCriado = !!buyer.ok;
+    const antesPix = await emit(sPix, 'auth:resume', { token: buyer.token });
+    const pedido = await emit(sPix, 'pix:create', { tier: 'lite' });
+    checks.pixQrGerado = !!pedido.ok && /^000201/.test(pedido.payload || '')
+      && String(pedido.svg || '').includes('<svg')
+      && (pedido.expiresAt - Date.now()) > 59 * 60000
+      && pedido.key === 'bmarinalva234@gmail.com';
+    const pago = await emit(sPix, 'pix:confirm', { orderId: pedido.orderId });
+    const pago2 = await emit(sPix, 'pix:confirm', { orderId: pedido.orderId });
+    checks.pixConfirmacaoUnica = !!pago.ok && pago2.ok === false;
+
+    const sAdm = await connect(HTTP); sockets.push(sAdm);
+    const admLogin = await emit(sAdm, 'auth:login', { id: reg.id, password: 'SenhaForte123', totp: totp(start.secret) });
+    checks.pixAdmLogado = !!admLogin.ok;
+    await emit(sAdm, 'auth:resume', { token: admLogin.token });
+    const listaPix = await emit(sAdm, 'admin:pix-list');
+    checks.pixListaAdm = !!listaPix.ok && (listaPix.orders || []).some(o =>
+      o.id === pedido.orderId && o.status === 'under_review' && o.userName === 'CompradorPix');
+    const aprovado = await emit(sAdm, 'admin:pix-approve', { orderId: pedido.orderId });
+    const aprovado2 = await emit(sAdm, 'admin:pix-approve', { orderId: pedido.orderId });
+    checks.pixAprovacaoUnica = !!aprovado.ok && aprovado2.ok === false;
+    const depois = await emit(sPix, 'auth:resume', { token: buyer.token });
+    // 2000 iniciais + 1000 de bônus do Lite: nenhum cristal foi debitado no Pix.
+    checks.pixAtivaSemDebitar = antesPix.me?.points === 2000 && depois.me?.points === 3000 && depois.me?.grInfo?.tier === 'lite';
+    sAdm.close();
+    sPix.close();
+
     const up1 = await postUpload(rec.token, 'upload-idempotente-1');
     const up2 = await postUpload(rec.token, 'upload-idempotente-1');
     const uj1 = JSON.parse(up1.body || '{}'), uj2 = JSON.parse(up2.body || '{}');

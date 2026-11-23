@@ -9,6 +9,8 @@ const A = {
   bans: [],
   banFilter: 'active',
   log: [],
+  pixOrders: [],
+  pixFilter: 'pending',
   shopFilter: 'all',
   editItem: null,
   itemDraft: null
@@ -20,6 +22,7 @@ const ADMIN_TABS = [
   ['users', 'Usuários', 'user-search'],
   ['bans', 'Banimentos', 'gavel'],
   ['shop', 'Loja', 'package'],
+  ['pix', 'Pedidos Pix', 'qr-code'],
   ['team', 'Equipe ADM', 'diamond'],
   ['platform', 'Plataforma', 'activity'],
   ['log', 'Registro', 'history']
@@ -38,7 +41,7 @@ function renderAdmin() {
   </div>`;
   view.querySelectorAll('[data-atab]').forEach(b => b.onclick = () => { clearInterval(healthTimer); healthTimer = null; A.tab = b.dataset.atab; renderAdmin(); });
   const body = $('#adm-body');
-  ({ users: admUsers, bans: admBans, shop: admShop, team: admTeam, platform: admPlatform, log: admLog })[A.tab](body);
+  ({ users: admUsers, bans: admBans, shop: admShop, pix: admPix, team: admTeam, platform: admPlatform, log: admLog })[A.tab](body);
   hydrateIcons(view);
 }
 
@@ -63,6 +66,60 @@ async function admInspect(id) {
   renderAdmin();
 }
 const admRefresh = () => (A.inspectId ? admInspect(A.inspectId) : renderAdmin());
+
+// ======================= PEDIDOS PIX =======================
+async function admPix(body) {
+  body.innerHTML = '<p class="muted pad">Carregando pedidos…</p>';
+  const r = await rpc('admin:pix-list', {}, { silent: true });
+  if (!r.ok) { body.innerHTML = `<p class="muted pad">${esc(r.error || 'Não foi possível carregar os pedidos.')}</p>`; return; }
+  A.pixOrders = r.orders || [];
+  const labels = {
+    awaiting_payment: 'Aguardando pagamento', under_review: 'Em conferência',
+    approved: 'Aprovado', rejected: 'Recusado', cancelled: 'Cancelado', expired: 'Expirado'
+  };
+  const filters = [
+    ['pending', 'Em conferência'], ['awaiting', 'Aguardando'], ['done', 'Encerrados'], ['all', 'Todos']
+  ];
+  const match = (o) => A.pixFilter === 'all'
+    || (A.pixFilter === 'pending' && o.status === 'under_review')
+    || (A.pixFilter === 'awaiting' && o.status === 'awaiting_payment')
+    || (A.pixFilter === 'done' && ['approved', 'rejected', 'cancelled', 'expired'].includes(o.status));
+  const list = (A.pixOrders || []).filter(match);
+  const date = (t) => t ? new Date(t).toLocaleString('pt-BR') : '—';
+  body.innerHTML = `<div class="admpix">
+    <div class="admpix-top"><h2>Pedidos Pix</h2><span class="pix-pending-badge">${r.pending || 0} em conferência</span></div>
+    <p class="muted small">O QR é gerado no servidor com a chave <b>bmarinalva234@gmail.com</b>. Confira o pagamento na sua conta antes de aprovar — o GR é creditado sem debitar cristais.</p>
+    <div class="admpix-filters">${filters.map(([k, l]) => `<button class="btn sm ${A.pixFilter === k ? 'primary' : ''}" data-pix-filter="${k}">${l}</button>`).join('')}</div>
+    <div class="admpix-list">${list.map(o => `<article class="pix-order ${esc(o.status)}">
+      <header><div><span class="muted small">PEDIDO</span> <b>#${esc(o.id)}</b></div><span class="pix-status ${esc(o.status)}">${labels[o.status] || esc(o.status)}</span></header>
+      <div class="pix-order-grid">
+        <div><span>Comprador</span><b>${esc(o.userName)} #${esc(o.uid)}</b></div>
+        <div><span>Plano</span><b>${esc(o.tierName)}</b></div>
+        <div><span>Valor</span><b>${Number(o.amount || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</b></div>
+        <div><span>Criado</span><b>${date(o.createdAt)}</b></div>
+        <div><span>Validade do QR</span><b>${date(o.expiresAt)}${o.expired ? ' (expirado)' : ''}</b></div>
+        <div><span>Destinatário</span><b>${o.toName ? `${esc(o.toName)} #${esc(o.to)}` : 'o próprio comprador'}</b></div>
+      </div>
+      <code class="pix-order-code">${esc(o.payload)}</code>
+      ${o.note ? `<p class="pix-order-note">${esc(o.note)}</p>` : ''}
+      <div class="pix-order-actions">
+        ${o.status === 'under_review' ? `<button class="btn sm primary neon-hover" data-pix-approve="${esc(o.id)}">${icon('check', 14)} Aprovar e ativar GR</button><button class="btn sm" data-pix-reject="${esc(o.id)}">${icon('x', 14)} Recusar</button>` : ''}
+      </div>
+    </article>`).join('') || '<p class="muted pad">Nenhum pedido nesse filtro.</p>'}</div>
+  </div>`;
+  body.querySelectorAll('[data-pix-filter]').forEach(b => b.onclick = () => { A.pixFilter = b.dataset.pixFilter; admPix(body); });
+  body.querySelectorAll('[data-pix-approve]').forEach(b => b.onclick = async () => {
+    if (!(await confirmDialog('Aprovar Pix', 'Confirma que o pagamento entrou na sua conta? O plano será ativado agora, sem debitar cristais.', { ok: 'Aprovar' }))) return;
+    const res = await rpc('admin:pix-approve', { orderId: b.dataset.pixApprove });
+    if (res.ok) admPix(body);
+  });
+  body.querySelectorAll('[data-pix-reject]').forEach(b => b.onclick = async () => {
+    const reason = await promptDialog('Recusar Pix', { label: 'Motivo (o comprador vai ver)', value: 'Pagamento não conferido', maxlength: 200 });
+    if (!reason) return;
+    const res = await rpc('admin:pix-reject', { orderId: b.dataset.pixReject, reason });
+    if (res.ok) admPix(body);
+  });
+}
 
 function admUsers(body) {
   const u = A.inspect;

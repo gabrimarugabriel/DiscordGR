@@ -12,6 +12,7 @@ const { Server } = require('socket.io');
 const store = require('./server/store');
 const catalog = require('./server/catalog');
 const moderation = require('./server/moderation');
+const pix = require('./server/pix');
 
 const database = require('./server/database');
 
@@ -377,7 +378,7 @@ function computeVersion() {
     }
   };
   try { walk(PUBLIC_DIR); } catch {}
-  for (const f of ['server.js', 'server/catalog.js', 'server/store.js', 'server/moderation.js']) {
+  for (const f of ['server.js', 'server/catalog.js', 'server/store.js', 'server/moderation.js', 'server/pix.js']) {
     try { const st = fs.statSync(path.join(__dirname, f)); h.update(`${f}:${st.size}:${Math.floor(st.mtimeMs)}|`); } catch {}
   }
   return h.digest('hex').slice(0, 10);
@@ -582,6 +583,34 @@ function grTier(u) {
 }
 const tierInfo = (u) => catalog.GR_TIERS[grTier(u)] || catalog.GR_TIERS.none;
 const grantTierBonus = catalog.grantTierBonus;
+
+// Ativação de GR usada tanto na compra com cristais quanto na aprovação de um Pix.
+// O gr:buy continua com exatamente as mesmas validações, débito, bônus e mensagens de antes.
+function activateGR(buyer, target, tier, { chargePoints = true } = {}) {
+  const err = (error) => ({ ok: false, error });
+  if (!tier || tier.id === 'none') return err('Plano inválido.');
+  if (target.gr.lifetime) return err(target.id === buyer.id ? 'Você já tem GR vitalício.' : `${target.displayName} já tem GR vitalício.`);
+  const current = grTier(target);
+  const rank = Object.fromEntries(catalog.GR_TIER_ORDER.map((id, i) => [id, i]));
+  if ((rank[current] ?? 0) > (rank[tier.id] ?? 0)) return err('Já existe um plano GR maior ativo. Ele precisa acabar antes.');
+  if (chargePoints) {
+    if (buyer.points < tier.price) return err(`Faltam ${(tier.price - buyer.points).toLocaleString('pt-BR')} cristais.`);
+    buyer.points -= tier.price;
+  }
+  const start = current === 'none' ? now() : target.gr.expiresAt;
+  target.gr = { tier: tier.id, expiresAt: start + catalog.GR_DURATION_MS, lifetime: false };
+  const bonus = grantTierBonus(target, tier);
+  if (bonus) emitToUser(target.id, 'app:notify', { text: `Você recebeu ${bonus.toLocaleString('pt-BR')} GR de bônus do ${tier.name}!` });
+  scheduleSave();
+  pushMe(buyer.id); pushMe(target.id); pushProfile(target.id);
+  if (target.id !== buyer.id) emitToUser(target.id, 'app:notify', { text: `${buyer.displayName} te deu ${tier.name} por 30 dias!` });
+  const date = new Date(target.gr.expiresAt).toLocaleDateString('pt-BR');
+  const text = target.id === buyer.id
+    ? `${tier.name} ativo até ${date}.${bonus ? ` +${bonus.toLocaleString('pt-BR')} GR de bônus!` : ''}`
+    : `Você deu ${tier.name} para ${target.displayName}.`;
+  return { ok: true, text, bonus };
+}
+
 const levelFromXp = (xp) => Math.floor(Math.sqrt((xp || 0) / 40)) + 1;
 const isOnline = (uid) => presence.has(uid) && presence.get(uid).size > 0;
 
@@ -1980,20 +2009,73 @@ io.on('connection', (socket) => {
     const target = targetId && db.users[targetId];
     if (!target) return fail('Usuário não encontrado.');
     if (targetId !== me.id && !me.friends.includes(targetId)) return fail('Você só pode presentear amigos.');
+    return activateGR(me, target, tier);
+  }, { limit: 5, flush: true });
+
+  // ---------------- PIX (QR próprio, confirmação manual pelo ADM) ----------------
+  // Os cristais continuam sendo a forma antiga de ativar. Pix é um pedido à parte:
+  // nenhum cristal é debitado na criação e o GR só entra quando o ADM aprovar.
+  const pendingPix = (uid) => db.meta.pixOrders.filter(o =>
+    o.uid === uid && (o.status === 'awaiting_payment' || o.status === 'under_review') && o.expiresAt > now());
+
+  on('pix:create', (data, me) => {
+    const tier = catalog.GR_TIERS[data.tier];
+    if (!tier || tier.id === 'none') return fail('Plano inválido.');
+    const targetId = data.giftTo ? parseId(data.giftTo) : me.id;
+    const target = targetId && db.users[targetId];
+    if (!target) return fail('Usuário não encontrado.');
+    if (targetId !== me.id && !me.friends.includes(targetId)) return fail('Você só pode presentear amigos.');
     if (target.gr.lifetime) return fail(targetId === me.id ? 'Você já tem GR vitalício.' : `${target.displayName} já tem GR vitalício.`);
     const current = grTier(target);
     const rank = Object.fromEntries(catalog.GR_TIER_ORDER.map((id, i) => [id, i]));
     if ((rank[current] ?? 0) > (rank[tier.id] ?? 0)) return fail('Já existe um plano GR maior ativo. Ele precisa acabar antes.');
-    if (me.points < tier.price) return fail(`Faltam ${(tier.price - me.points).toLocaleString('pt-BR')} cristais.`);
-    me.points -= tier.price;
-    const start = current === 'none' ? now() : target.gr.expiresAt;
-    target.gr = { tier: tier.id, expiresAt: start + catalog.GR_DURATION_MS, lifetime: false };
-    const bonus = grantTierBonus(target, tier);
-    if (bonus) emitToUser(targetId, 'app:notify', { text: `Você recebeu ${bonus.toLocaleString('pt-BR')} GR de bônus do ${tier.name}!` });
-    scheduleSave();
-    pushMe(me.id); pushMe(targetId); pushProfile(targetId);
-    if (targetId !== me.id) emitToUser(targetId, 'app:notify', { text: `${me.displayName} te deu ${tier.name} por 30 dias!` });
-    return ok({ text: targetId === me.id ? `${tier.name} ativo até ${new Date(target.gr.expiresAt).toLocaleDateString('pt-BR')}.${bonus ? ` +${bonus.toLocaleString('pt-BR')} GR de bônus!` : ''}` : `Você deu ${tier.name} para ${target.displayName}.` });
+    if (pendingPix(me.id).length >= 3) return fail('Você já tem 3 pedidos Pix aguardando. Cancele um para gerar outro.');
+    const id = store.newId('pix');
+    const amount = Number(tier.priceBRL);
+    const payload = pix.buildPayload({ amount, orderId: id });
+    const expiresAt = now() + pix.ORDER_TTL_MS;
+    db.meta.pixOrders.unshift({
+      id, uid: me.id, to: targetId, tier: tier.id, amount,
+      status: 'awaiting_payment', createdAt: now(), expiresAt, payload,
+      paidAt: 0, approvedBy: null, approvedAt: 0, note: ''
+    });
+    if (db.meta.pixOrders.length > 200) db.meta.pixOrders.length = 200;
+    return ok({
+      orderId: id, payload, svg: pix.qrSvg(payload), amount, expiresAt,
+      tier: tier.id, tierName: tier.name, key: pix.PIX_KEY
+    });
+  }, { limit: 5, flush: true });
+
+  on('pix:list-mine', (data, me) => {
+    const orders = db.meta.pixOrders.filter(o => o.uid === me.id)
+      .slice(0, 20).map(o => ({ ...o, svg: pix.qrSvg(o.payload) }));
+    return ok({ orders });
+  }, { limit: 20 });
+
+  on('pix:confirm', (data, me) => {
+    const id = str(data.orderId, 60);
+    const order = id && db.meta.pixOrders.find(o => o.id === id);
+    if (!order || order.uid !== me.id) return fail('Pedido não encontrado.');
+    if (order.status !== 'awaiting_payment') return fail(
+      order.status === 'expired' ? 'Esse QR expirou. Gere outro.' :
+      order.status === 'under_review' ? 'Esse pedido já está em conferência.' : 'Esse pedido foi encerrado.');
+    if (order.expiresAt <= now()) {
+      order.status = 'expired';
+      scheduleSave();
+      return fail('Esse QR expirou. Gere outro.');
+    }
+    order.status = 'under_review';
+    order.paidAt = now();
+    return ok({ text: 'Pagamento enviado para conferência. Seu plano é ativado assim que a equipe aprovar.' });
+  }, { limit: 5, flush: true });
+
+  on('pix:cancel', (data, me) => {
+    const id = str(data.orderId, 60);
+    const order = id && db.meta.pixOrders.find(o => o.id === id);
+    if (!order || order.uid !== me.id) return fail('Pedido não encontrado.');
+    if (order.status !== 'awaiting_payment' && order.status !== 'under_review') return fail('Esse pedido já foi encerrado.');
+    order.status = 'cancelled';
+    return ok({ text: 'Pedido cancelado.' });
   }, { limit: 5, flush: true });
 
   // ---------------- SERVIDORES ----------------
@@ -2401,7 +2483,8 @@ io.on('connection', (socket) => {
         messages: msgCount,
         uploadsBytes,
         bansActive: db.platformBans.filter(banIsActive).length,
-        grActive: users.filter(u => grTier(u) !== 'none').length
+        grActive: users.filter(u => grTier(u) !== 'none').length,
+        pixPending: db.meta.pixOrders.filter(o => o.status === 'under_review').length
       },
       automod: db.meta.automod,
       automodStatus: moderation.state,
@@ -2533,6 +2616,58 @@ io.on('connection', (socket) => {
     scheduleSave(); pushMe(u.id); pushProfile(u.id);
     if (tier !== 'none') emitToUser(u.id, 'app:notify', { text: `A equipe do DiscordGR ativou ${label} para você!${bonus ? ` E ${bonus.toLocaleString('pt-BR')} GR de bônus.` : ''}` });
     return ok({ text: `GR de ${u.displayName}: ${label}.${bonus ? ` +${bonus.toLocaleString('pt-BR')} GR de bônus.` : ''}` });
+  });
+
+  adminOn('admin:pix-list', () => {
+    const orders = db.meta.pixOrders.slice().sort((a, b) => b.createdAt - a.createdAt).slice(0, 100).map(o => ({
+      ...o,
+      userName: db.users[o.uid]?.displayName || '—',
+      toName: o.to && o.to !== o.uid ? db.users[o.to]?.displayName || '—' : null,
+      tierName: catalog.GR_TIERS[o.tier]?.name || o.tier,
+      expired: o.expiresAt <= now() && (o.status === 'awaiting_payment' || o.status === 'under_review')
+    }));
+    const pending = orders.filter(o => o.status === 'under_review').length;
+    return ok({ orders, pending });
+  });
+
+  adminOn('admin:pix-approve', (data, me) => {
+    const id = str(data.orderId, 60);
+    const order = id && db.meta.pixOrders.find(o => o.id === id);
+    if (!order) return fail('Pedido não encontrado.');
+    if (order.status === 'approved') return fail('Esse pedido já foi aprovado.');
+    if (order.status !== 'under_review') return fail('O usuário ainda não marcou "Já paguei".');
+    const buyer = db.users[order.uid];
+    if (!buyer) return fail('A conta do comprador não existe mais.');
+    const target = (order.to && db.users[order.to]) || buyer;
+    const tier = catalog.GR_TIERS[order.tier];
+    if (!tier || tier.id === 'none') return fail('O plano deste pedido é inválido.');
+    const result = activateGR(buyer, target, tier, { chargePoints: false });
+    if (!result.ok) {
+      order.note = result.error;
+      return fail(`Não foi possível ativar: ${result.error}. Confira a conta antes de tentar de novo ou reembolse o Pix.`);
+    }
+    order.status = 'approved';
+    order.approvedBy = me.id;
+    order.approvedAt = now();
+    order.note = '';
+    adminLog(me.id, `Aprovou Pix de ${buyer.displayName} #${buyer.id}: ${tier.name}${order.to && order.to !== buyer.id ? ` para ${target.displayName} #${target.id}` : ''}`, buyer.id);
+    if (order.to && order.to !== buyer.id) emitToUser(order.to, 'app:notify', { text: `${buyer.displayName} pagou via Pix e você recebeu ${result.text}` });
+    emitToUser(buyer.id, 'app:notify', { text: `Pagamento Pix aprovado! ${result.text}` });
+    return ok({ text: `Pix aprovado. ${result.text}` });
+  });
+
+  adminOn('admin:pix-reject', (data, me) => {
+    const id = str(data.orderId, 60);
+    const order = id && db.meta.pixOrders.find(o => o.id === id);
+    if (!order) return fail('Pedido não encontrado.');
+    if (order.status === 'approved') return fail('Esse pedido já foi aprovado.');
+    if (order.status !== 'under_review' && order.status !== 'awaiting_payment') return fail('Esse pedido já foi encerrado.');
+    const reason = str(data.reason, 200).trim() || 'Pagamento não conferido';
+    order.status = 'rejected';
+    order.note = reason;
+    adminLog(me.id, `Recusou Pix de #${order.uid}: ${reason}`, order.uid);
+    emitToUser(order.uid, 'app:notify', { text: `Seu pedido Pix não foi aprovado: ${reason}` });
+    return ok({ text: 'Pedido recusado e comprador avisado.' });
   });
 
   adminOn('admin:ban', (data, me) => {

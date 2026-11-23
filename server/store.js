@@ -102,7 +102,7 @@ function defaultUserFields() {
 function freshDB() {
   return {
     version: DB_VERSION,
-    meta: { nextUserId: 1, botToken: crypto.randomBytes(18).toString('hex'), createdAt: Date.now() },
+    meta: { nextUserId: 1, botToken: crypto.randomBytes(18).toString('hex'), createdAt: Date.now(), pixOrders: [] },
     users: {},
     sessions: {},
     servers: [{
@@ -263,6 +263,8 @@ function normalize(db) {
   for (const key of ['users', 'sessions', 'messages', 'uploads']) if (!db[key] || typeof db[key] !== 'object') db[key] = {};
   for (const key of ['servers', 'groups', 'reports', 'platformBans', 'adminLog', 'shopItems', 'flags']) if (!Array.isArray(db[key])) db[key] = [];
   if (!Array.isArray(db.meta.hiddenItems)) db.meta.hiddenItems = [];
+  // pedidos Pix pendentes: mesma versão de banco, sem migração e sem tocar nas contas
+  if (!Array.isArray(db.meta.pixOrders)) db.meta.pixOrders = [];
   db.meta.automod = {
     enabled: true,
     sexual: { action: 'ban', threshold: 0.85 },

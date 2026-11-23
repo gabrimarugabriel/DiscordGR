@@ -1,5 +1,6 @@
 // Verifica o catálogo de planos e o bônus de GR sem precisar subir o servidor.
 const c = require('../server/catalog');
+const pix = require('../server/pix');
 
 let n = 0;
 function check(name, cond) {
@@ -25,5 +26,17 @@ check('bonus nao duplica', c.grantTierBonus(u, ultra) === 0 && u.points === 2010
 u.gr = { tier: 'lite', expiresAt: 0, lifetime: false };
 check('bonus por plano', c.grantTierBonus(u, lite) === 1000 && u.points === 21100);
 check('conta antiga intacta', c.grantTierBonus({ points: 50 }, ultra) === 0);
+
+// Pix: payload EMV, CRC e matriz do QR — sem depender de biblioteca externa.
+const payload = pix.buildPayload({ amount: 4.9, orderId: 'ABC123' });
+check('pix chave da loja', pix.PIX_KEY === 'bmarinalva234@gmail.com' && payload.includes('0023' + pix.PIX_KEY));
+check('pix moeda e valor', payload.includes('520400005303986') && payload.includes('54044.90'));
+check('pix crc16', payload.slice(-4) === pix.crc16(payload.slice(0, -4)) && /^[0-9A-F]{4}$/.test(payload.slice(-4)));
+check('pix matriz qr', (() => {
+  const q = pix.makeQr(payload);
+  return q.size === 49 && q.modules.length === 49 && q.modules.every(row => row.length === 49 && row.every(v => typeof v === 'boolean'));
+})());
+check('pix svg gerado', pix.qrSvg(payload).startsWith('<svg') && pix.qrSvg(payload).includes('</svg>'));
+check('pix validade 60min', pix.ORDER_TTL_MS === 60 * 60 * 1000);
 
 console.log(`  planos: OK (${n} verificações)`);

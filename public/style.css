@@ -1436,3 +1436,78 @@ select:focus, textarea:focus { border-color: var(--accent); box-shadow: var(--ri
   .vp-chip { max-width: 96px; }
   .tiers { grid-template-columns: 1fr; }
 }
+
+/* ---- Fase 10: checkout Pix, pedidos ADM e brilho neon lilás ---- */
+:root {
+  --neon: #b18cff;
+  --neon-2: #e0c6ff;
+  --neon-glow: rgba(177, 140, 255, .38);
+  --neon-soft: rgba(177, 140, 255, .12);
+}
+@keyframes dgr-neon-pulse {
+  0%, 100% { box-shadow: 0 0 0 1px var(--neon-soft), 0 0 12px rgba(177, 140, 255, .18); }
+  50% { box-shadow: 0 0 0 1px var(--neon), 0 0 26px var(--neon-glow), inset 0 0 18px var(--neon-soft); }
+}
+/* hover neon lilás — realça sem deslocar nada */
+:where(.btn, .rail-btn, .rail-srv, .side-item, .adm-tab, .ghost-icon, .vp-chip, .tier, .art-card, .adm-user):hover {
+  border-color: color-mix(in srgb, var(--neon) 60%, var(--line2));
+  box-shadow: 0 0 0 1px var(--neon-soft), 0 0 18px var(--neon-glow), inset 0 0 14px var(--neon-soft);
+  transition: box-shadow .18s ease, border-color .18s ease, transform .18s ease;
+}
+.neon-hover:hover, .tier.ultra:hover, .tier.featured:hover {
+  animation: dgr-neon-pulse 1.8s ease-in-out infinite;
+  transform: translateY(-2px);
+}
+.gr-pix-btn { color: var(--neon-2) !important; border-color: color-mix(in srgb, var(--neon) 45%, var(--line2)) !important; }
+.gr-pix-btn:hover { background: linear-gradient(135deg, rgba(177, 140, 255, .18), rgba(224, 198, 255, .08)) !important; }
+.gr-card-btn { opacity: .72; }
+.maint-tag { display: inline-flex; align-items: center; margin-left: auto; padding: 2px 7px; border-radius: 999px; font-size: .62rem; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
+
+.card-notice { text-align: center; padding: 10px 4px 4px; }
+.card-notice-ico { width: 64px; height: 64px; margin: 0 auto 12px; display: grid; place-items: center; border-radius: 20px; color: var(--neon-2); background: linear-gradient(135deg, rgba(177, 140, 255, .22), rgba(224, 198, 255, .08)); border: 1px solid var(--neon-soft); box-shadow: 0 0 24px var(--neon-glow); }
+.card-notice h3 { font-family: var(--display); font-size: 1.25rem; margin-bottom: 8px; }
+.card-notice p { font-size: .88rem; line-height: 1.5; }
+
+.pix-checkout { display: grid; gap: 10px; }
+.pix-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--r-sm); background: linear-gradient(135deg, rgba(177, 140, 255, .14), rgba(224, 198, 255, .05)); border: 1px solid var(--neon-soft); }
+.pix-head-ico { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 11px; color: #fff; background: linear-gradient(135deg, var(--accent), var(--neon)); box-shadow: 0 0 18px var(--neon-glow); flex-shrink: 0; }
+.pix-head div { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.pix-head small { font-size: .72rem; }
+.pix-timer { padding: 5px 9px; border-radius: 9px; font-family: ui-monospace, monospace; font-weight: 800; font-size: .86rem; color: var(--neon-2); background: rgba(0, 0, 0, .3); border: 1px solid var(--neon-soft); }
+.pix-timer.expired { color: var(--danger); border-color: var(--danger); }
+.pix-qr { display: grid; place-items: center; padding: 14px; border-radius: var(--r-sm); background: #fff; box-shadow: 0 0 0 1px var(--neon-soft), 0 0 28px var(--neon-glow); }
+.pix-qr svg { display: block; width: min(240px, 58vw); height: auto; }
+.pix-label { margin: 2px 0 -4px; }
+.pix-copy { display: flex; gap: 6px; align-items: stretch; }
+.pix-copy code { flex: 1; min-width: 0; padding: 9px; border-radius: var(--r-sm); background: var(--bg0); border: 1px solid var(--line2); color: var(--text2); font-size: .68rem; overflow-wrap: anywhere; max-height: 70px; overflow: auto; }
+.pix-key { display: flex; align-items: center; gap: 6px; font-size: .76rem; color: var(--text2); }
+.pix-key b { color: var(--neon-2); overflow-wrap: anywhere; }
+.pix-note { display: flex; gap: 7px; align-items: flex-start; padding: 9px 11px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--neon) 10%, var(--bg2)); border: 1px solid var(--neon-soft); font-size: .76rem; line-height: 1.45; color: var(--text2); }
+.pix-note svg { flex-shrink: 0; color: var(--neon); margin-top: 1px; }
+
+.admpix { display: grid; gap: 12px; max-width: 980px; }
+.admpix-top { display: flex; align-items: center; gap: 10px; }
+.admpix-top h2 { font-family: var(--display); font-size: 1.2rem; }
+.pix-pending-badge { padding: 3px 10px; border-radius: 999px; font-size: .7rem; font-weight: 800; color: #1a1024; background: linear-gradient(135deg, var(--neon-2), var(--neon)); box-shadow: 0 0 18px var(--neon-glow); }
+.admpix-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.admpix-list { display: grid; gap: 10px; }
+.pix-order { padding: 12px 14px; border-radius: var(--r-sm); background: var(--bg2); border: 1px solid var(--line2); }
+.pix-order.under_review { border-color: var(--neon); box-shadow: 0 0 20px var(--neon-soft); }
+.pix-order header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; }
+.pix-status { padding: 3px 9px; border-radius: 999px; font-size: .68rem; font-weight: 800; background: var(--bg4); color: var(--text2); }
+.pix-status.under_review { background: var(--neon-soft); color: var(--neon-2); }
+.pix-status.approved { background: color-mix(in srgb, var(--mint) 20%, transparent); color: var(--mint); }
+.pix-status.rejected, .pix-status.expired { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); }
+.pix-order-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px 14px; margin-bottom: 9px; }
+.pix-order-grid div { display: grid; gap: 2px; }
+.pix-order-grid span { font-size: .66rem; text-transform: uppercase; letter-spacing: .05em; color: var(--text2); }
+.pix-order-grid b { font-size: .8rem; overflow-wrap: anywhere; }
+.pix-order-code { display: block; padding: 8px; border-radius: var(--r-sm); background: var(--bg0); color: var(--text2); font-size: .65rem; overflow-wrap: anywhere; max-height: 64px; overflow: auto; }
+.pix-order-note { margin-top: 7px; font-size: .76rem; color: var(--warn); }
+.pix-order-actions { display: flex; gap: 6px; margin-top: 9px; }
+
+@media (max-width: 520px) {
+  .pix-head { flex-wrap: wrap; }
+  .pix-timer { margin-left: auto; }
+  .pix-order-actions { flex-wrap: wrap; }
+}

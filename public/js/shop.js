@@ -155,6 +155,62 @@ const GR_PERKS = [
   ['Selo GR no perfil', (t) => t.id !== 'none' ? icon('check', 16) : '—']
 ];
 
+let pixCountdown = null;
+const pixTime = (left) => {
+  const s = Math.max(0, Math.ceil(left / 1000));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+};
+
+function openCardNotice(t) {
+  openModal({
+    title: 'Cartão de crédito/débito', size: 'sm', cls: 'card-notice-modal',
+    body: `<div class="card-notice">
+      <span class="card-notice-ico">${icon('credit-card', 30)}</span>
+      <h3>Em manutenção</h3>
+      <p class="muted">O pagamento com cartão do ${esc(t.name)} ainda está sendo configurado. Por enquanto, use o <b>Pix</b>: o QR é gerado na hora e o plano é ativado assim que a equipe conferir.</p>
+    </div>`,
+    actions: [{ label: 'Entendi', kind: 'primary' }]
+  });
+}
+
+async function openPixCheckout(t) {
+  const r = await rpc('pix:create', { tier: t.id }, { silent: true });
+  if (!r.ok) return toast(r.error || 'Não foi possível gerar o Pix.', 'error');
+  const real = Number(r.amount).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  openModal({
+    title: `Pagar ${t.name} com Pix`, size: 'sm', cls: 'pix-checkout-modal',
+    body: `<div class="pix-checkout">
+      <div class="pix-head">
+        <span class="pix-head-ico">${icon('qr-code', 18)}</span>
+        <div><b>Escaneie o QR Code</b><small class="muted">Válido por 60 minutos · ${real}</small></div>
+        <span class="pix-timer" id="pix-timer">60:00</span>
+      </div>
+      <div class="pix-qr">${r.svg}</div>
+      <p class="muted small pix-label">Ou use o Pix copia e cola:</p>
+      <div class="pix-copy"><code id="pix-code">${esc(r.payload)}</code><button class="btn sm" id="pix-copy-btn" title="Copiar código">${icon('copy', 15)}</button></div>
+      <div class="pix-key">${icon('info', 14)} Chave Pix: <b>${esc(r.key)}</b></div>
+      <p class="pix-note">${icon('clock', 14)} Depois de pagar, clique em <b>Já paguei</b>. A equipe confere e ativa seu plano. Nenhum cristal é debitado.</p>
+    </div>`,
+    actions: [
+      { label: 'Copiar código', fn: () => { copyText(r.payload, 'Código Pix copiado!'); return false; } },
+      { label: 'Já paguei', kind: 'primary', fn: async () => (await rpc('pix:confirm', { orderId: r.orderId })).ok }
+    ],
+    onMount: (m) => {
+      m.el.querySelector('#pix-copy-btn').onclick = () => copyText(r.payload, 'Código Pix copiado!');
+      const el = m.el.querySelector('#pix-timer');
+      clearInterval(pixCountdown);
+      pixCountdown = setInterval(() => {
+        const left = r.expiresAt - Date.now();
+        el.textContent = pixTime(left);
+        el.classList.toggle('expired', left <= 0);
+        if (left <= 0) clearInterval(pixCountdown);
+      }, 1000);
+      el.textContent = pixTime(r.expiresAt - Date.now());
+    },
+    onClose: () => { clearInterval(pixCountdown); pixCountdown = null; }
+  });
+}
+
 function renderGR() {
   const view = $('#view-gr');
   const tiers = S.shop.grTiers;
@@ -176,8 +232,12 @@ function renderGR() {
       <div class="tier-price brl"><b>${real}</b><span class="muted small">/mês · ou ${fmtNum(t.price)} GR</span></div>
       <ul>${perks}</ul>
       <div class="tier-actions">
-        ${info.lifetime ? '' : `<button class="btn ${t.id === 'ultra' ? 'gr-btn' : 'primary'} wide" data-gr-buy="${t.id}" ${lower ? 'disabled' : ''}>${active ? 'Renovar +30 dias' : lower ? 'Você já tem um plano maior' : `Ativar ${esc(t.name)}`}</button>`}
-        ${S.me.friends.length ? `<button class="btn wide" data-gr-gift="${t.id}">${icon('gift', 15)} Dar de presente</button>` : ''}
+        ${info.lifetime ? '' : `
+          <button class="btn ${t.id === 'ultra' ? 'gr-btn' : 'primary'} wide" data-gr-buy="${t.id}" ${lower ? 'disabled' : ''}>${active ? 'Renovar +30 dias' : lower ? 'Você já tem um plano maior' : `Ativar ${esc(t.name)}`}</button>
+          <button class="btn wide gr-pix-btn" data-gr-pix="${t.id}" ${lower ? 'disabled' : ''}>${icon('qr-code', 15)} Pagar com Pix</button>
+          <button class="btn wide gr-card-btn" data-gr-card="${t.id}">${icon('credit-card', 15)} Cartão de crédito/débito <span class="maint-tag">em manutenção</span></button>
+          ${S.me.friends.length ? `<button class="btn wide" data-gr-gift="${t.id}">${icon('gift', 15)} Dar de presente</button>` : ''}
+        `}
       </div>
     </article>`;
   };
@@ -186,7 +246,7 @@ function renderGR() {
       <div class="gr-word" aria-hidden="true">GR</div>
       <div class="gr-hero-text">
         <h1>Mais cristais, mais estilo, tela em 4K a 120 fps.</h1>
-        <p class="muted">Escolha seu plano: GR Lite R$ 4,90 · GR Pro R$ 10,90 · GR Ultra R$ 24,90. Ative usando os cristais que ganha no app.</p>
+        <p class="muted">Escolha seu plano: GR Lite R$ 4,90 · GR Pro R$ 10,90 · GR Ultra R$ 24,90. Pague com Pix (QR válido por 60 min) ou use os cristais que ganha no app.</p>
         <p class="gr-status">${icon('info', 15)} ${esc(status)}</p>
         <div class="wallet-inline">${icon('gem', 16)}<b class="wallet-amount">${fmtNum(S.me.points)}</b><span class="muted small">cristais disponíveis</span></div>
       </div>
@@ -217,6 +277,8 @@ function renderGR() {
       } }]
     });
   });
+  view.querySelectorAll('[data-gr-pix]').forEach(b => b.onclick = () => openPixCheckout(tiers[b.dataset.grPix]));
+  view.querySelectorAll('[data-gr-card]').forEach(b => b.onclick = () => openCardNotice(tiers[b.dataset.grCard]));
 }
 
 // ---------------- itens personalizados (criados no painel ADM) ----------------

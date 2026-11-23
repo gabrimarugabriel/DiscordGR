@@ -142,6 +142,31 @@ Teste: `npm test` passou com **43 verificações** (persistência 12, integraç�
 
 Teste: `npm test` passou com **44 verificações** (persistência 12, integração 24, durabilidade 8).
 
+## Fase 10 — checkout Pix, pedidos no ADM e neon lilás (feita)
+
+### Pagamento
+- A vitrine GR agora mostra **Pix**, **cartão** e cristais. Cartão aparece com o aviso
+  honesto de **"em manutenção"** — nenhum processador de cartão foi contratado, então não
+  prometemos cobrança que não existe.
+- O Pix usa a chave **bmarinalva234@gmail.com**. O servidor monta o payload EMV
+  (`000201...` + CRC16-CCITT) e desenha o QR em SVG **sem API externa e sem nova dependência**.
+- Cada pedido tem ID próprio no `pix copia e cola`, valor fixo do plano e **validade de 60 minutos**
+  com contador regressivo na tela. O cliente pode copiar o código com um clique.
+- O cliente clica em **"Já paguei"**; o pedido vai para **em conferência** e o plano **não é ativado
+  automaticamente**. O ADM confere o dinheiro na conta dele e aprova no painel (ou recusa, com motivo).
+- Aprovar credita o GR **sem debitar cristais** e aplica as mesmas regras de sempre: validade de 30 dias,
+  renovação sobre o prazo restante, bônus único por plano e bloqueio de downgrade/vitalício.
+- Não dá para aprovar duas vezes, confirmar duas vezes ou presentear quem já tem plano maior.
+  Pedidos ficam em `db.meta.pixOrders` (sem mudar `DB_VERSION`) e sobrevivem a queda do servidor.
+
+### Visual
+- Hover **neon lilás** (borda + brilho suave) em botões, cards, abas, itens de lista e ícones da barra.
+- Cards em destaque (Ultra, itens featured) ganham pulsação neon e leve elevação ao passar o mouse.
+- Modal de checkout com QR iluminado, timer, código copiável, chave Pix e aviso de conferência.
+- Nova aba **Pedidos Pix** no painel ADM com filtros, status colorido, payload e botões de aprovar/recusar.
+
+Testes: `npm test` → 75 verificações (17 planos/Pix, 13 persistência, 37 integração, 8 durabilidade).
+
 ## Fase 9 — planos em reais, transmissões melhores e volume (feita)
 
 ### 4 planos (todos com preço em R$ na vitrine)

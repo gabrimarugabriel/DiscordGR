@@ -30,6 +30,7 @@ const db = {
   messages: { geral: messages }, uploads: {}, servers: [], groups: [], reports: [],
   platformBans: [], adminLog: [], shopItems: [], flags: []
 };
+db.meta.pixOrders = [{ id: 'pix-teste', uid: '1', to: '1', tier: 'lite', amount: 4.9, status: 'under_review', createdAt: 1, expiresAt: 9999999999999, payload: '000201-pedido-teste', paidAt: 2 }];
 
 let p = database.createPersistence(ctx);
 if (!p) throw new Error('SQLite indisponível neste Node.js');
@@ -94,7 +95,8 @@ p = database.createPersistence(ctx);
     poda: list.length === 5000 && list.some(m => m.id === ids.editada),
     canalRemovido: !loaded.messages.temp,
     indiceAposPoda: !p.searchMessages('geral', 'AGULHA_UNICA', 20).some(m => m.id === 'm000001'),
-    ordem: list.every((m, i) => i === 0 || m.id >= list[i - 1].id || m.id.startsWith('nova'))
+    ordem: list.every((m, i) => i === 0 || m.id >= list[i - 1].id || m.id.startsWith('nova')),
+    pixOrdersPersistem: loaded.meta?.pixOrders?.some(o => o.id === 'pix-teste' && o.status === 'under_review' && o.paidAt === 2)
   });
 }
 p.close();
