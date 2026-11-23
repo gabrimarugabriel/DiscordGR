@@ -18,6 +18,8 @@
     button { flex: 1; padding: 11px; border-radius: 8px; border: 0; font: inherit; font-weight: 600; cursor: pointer; background: #2b3039; color: #eceef3; }
     button.primary { background: #8b7cf6; color: #fff; }
     small { color: #727a8a; }
+    small.warn { color: #ffb38a; }
+    button:disabled { opacity: .5; cursor: default; }
   </style>
 </head>
 <body>
@@ -36,15 +38,57 @@
     const params = new URLSearchParams(location.search);
     const current = params.get('url') || 'http://localhost:3000';
     const input = document.getElementById('url');
+    const status = document.getElementById('status');
+    const retryBtn = document.getElementById('retry');
     input.value = current;
-    document.getElementById('retry').onclick = () => window.electronAPI.retryConnect();
+
+    let tentativas = 0, timer = null, ocupado = false;
+    const espera = () => Math.min(30000, 3000 * Math.pow(1.5, Math.min(tentativas, 6)));
+    function agendar() {
+      clearTimeout(timer);
+      timer = setTimeout(tentar, espera());
+    }
+    async function tentar() {
+      if (ocupado) return;
+      ocupado = true;
+      retryBtn.disabled = true;
+      try {
+        if (!navigator.onLine) {
+          status.className = 'warn';
+          status.textContent = 'Sem conexão com a internet. Tentando de novo automaticamente…';
+          agendar();
+          return;
+        }
+        const ok = await window.electronAPI.retryConnect();
+        if (ok) {
+          status.className = '';
+          status.textContent = 'Conectado. Abrindo o app…';
+          clearTimeout(timer);
+          return;
+        }
+        tentativas++;
+        status.className = 'warn';
+        status.textContent = `Servidor ainda não respondeu (tentativa ${tentativas}). Próxima em ${Math.round(espera() / 1000)} s.`;
+        agendar();
+      } catch (e) {
+        status.className = 'warn';
+        status.textContent = 'Falha ao tentar: ' + (e && e.message ? e.message : 'erro desconhecido');
+        agendar();
+      } finally {
+        ocupado = false;
+        retryBtn.disabled = false;
+      }
+    }
+    retryBtn.onclick = () => { tentativas = 0; clearTimeout(timer); tentar(); };
     document.getElementById('save').onclick = () => {
-      if (input.value.trim() === current) return window.electronAPI.retryConnect();
-      document.getElementById('status').textContent = 'Reiniciando com o novo endereço…';
+      if (input.value.trim() === current) return retryBtn.onclick();
+      status.className = '';
+      status.textContent = 'Reiniciando com o novo endereço…';
       window.electronAPI.setServerUrl(input.value.trim());
     };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('save').click(); });
-    setInterval(() => window.electronAPI.retryConnect(), 5000);
+    window.addEventListener('online', () => { tentativas = 0; clearTimeout(timer); tentar(); });
+    tentar();
   </script>
 </body>
 </html>

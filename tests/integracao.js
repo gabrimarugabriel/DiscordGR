@@ -97,6 +97,8 @@ function postUpload(token, key) {
     checks.compressao = (await get(`${HTTP}/js/core.js`, { 'Accept-Encoding': 'gzip' })).headers['content-encoding'] === 'gzip';
     checks.corsBloqueado = !(await get(`${HTTP}/api/health`, { Origin: 'https://evil.example' })).headers['access-control-allow-origin'];
     checks.corsLiberado = (await get(`${HTTP}/api/health`, { Origin: 'https://permitido.example' })).headers['access-control-allow-origin'] === 'https://permitido.example';
+    const manifest = await get(`${HTTP}/manifest.webmanifest`);
+    checks.pwa = manifest.status === 200 && /json/i.test(String(manifest.headers['content-type'] || '')) && (await get(`${HTTP}/icon.svg`)).status === 200;
 
     const sHttps = await connect(HTTPS_URL);
     checks.socketHttps = sHttps.connected;

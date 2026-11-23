@@ -131,6 +131,17 @@ Teste: `npm test` passou com **43 verificações** (persistência 12, integraç�
 
 > Atenção para o deploy no Render: como o sistema de arquivos é volátil, **baixe um backup antes de trocar os arquivos**. Se não houver como exportar da versão antiga, considere o kit `deploy/oracle` (VM sempre ligada, disco persistente) antes de migrar dados reais.
 
+## Fase 7 — acessibilidade e retomada (feita)
+
+| Mudança | Efeito |
+|---|---|
+| Link “Pular para o aplicativo” | Quem navega só com teclado chega ao app sem passar por toda a tela de login |
+| Tela de conexão do Electron com backoff | Antes martelava o servidor a cada 5 s para sempre; agora cresce até 30 s, mostra o número da tentativa e reage a `offline`/`online` |
+| Botão “Tentar agora” zera o contador | Depois de uma queda longa, a repetição manual não fica presa no backoff máximo |
+| Teste do PWA | A suíte confirma que o manifesto e o ícone são servidos com o tipo correto |
+
+Teste: `npm test` passou com **44 verificações** (persistência 12, integração 24, durabilidade 8).
+
 ## O que o app já faz bem (não mexer)
 
 - Senhas com `scrypt` + salt e comparação `timingSafeEqual` (`server/store.js`).
