@@ -158,6 +158,17 @@ npm run banco -- --backup
 Os testes sobem o servidor em portas altas com `DISCORDGR_DADOS` temporário, matam o
 processo com `SIGKILL`, corrompem o arquivo de propósito e conferem a restauração pelo espelho.
 
+## Nuvem free (sempre ligada)
+
+Kit pronto em `deploy/oracle/`:
+
+- `README.md` — passo a passo para criar a VM Always Free, liberar portas e acessar.
+- `instalar.sh` — instala Node 24, cria usuário/serviço systemd, `.env`, ufw e diretórios de banco/backup.
+- `coturn.sh` — instala TURN com a mesma credencial temporária que o servidor gera.
+- `atualizar.sh` — sincroniza versões novas sem apagar banco, uploads ou `.env`.
+
+Por que Oracle: é a única free tier consultada que mantém uma VM ligada o mês inteiro sem cobrança (2 OCPU / 12 GB / 200 GB em 2026). Render dorme, Fly não tem mais free para contas novas e o e2-micro do Google tem só 1 GB de RAM.
+
 ## Como reverter
 
 ```bash
