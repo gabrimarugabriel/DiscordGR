@@ -58,7 +58,7 @@ function showSettingsTab(tab) {
 // ---------------- perfil ----------------
 function settingsProfile(box) {
   const me = S.me;
-  const isPlus = me.grInfo.tier === 'plus';
+  const isPlus = !!(S.shop?.grTiers?.[me.grInfo.tier]?.customTheme ?? (me.limits?.customTheme || me.grInfo.tier === 'plus'));
   const colors = me.profileColors || ['#8b7cf6', '#ff9f7a'];
   box.innerHTML = `<h2>Perfil</h2>
     <div class="profile-editor">

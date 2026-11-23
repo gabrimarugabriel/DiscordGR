@@ -38,7 +38,7 @@ const QUALITIES = [
   { id: '1080p60', h: 1080, w: 1920, fps: 60, label: '1080p · 60 fps', bitrate: 9000000 },
   { id: '1440p60', h: 1440, w: 2560, fps: 60, label: '1440p · 60 fps', bitrate: 14000000 },
   { id: '2160p60', h: 2160, w: 3840, fps: 60, label: '4K · 60 fps', bitrate: 25000000 },
-  { id: '2160p120', h: 2160, w: 3840, fps: 120, label: '4K · 120 fps', bitrate: 40000000 }
+  { id: '2160p120', h: 2160, w: 3840, fps: 120, label: '4K · 120 fps · ultra bitrate', bitrate: 75000000, ultra: true }
 ];
 
 function micConstraints() {
@@ -340,11 +340,37 @@ function renderVoicePanel() {
       <button class="vp-btn ${voice.noiseSuppression ? 'on' : ''}" id="vp-ns" title="Supressão de ruído">${icon('wand-sparkles', 18)}</button>
       <button class="vp-btn" id="vp-sound" title="Soundboard">${icon('sticker', 18)}</button>
       <button class="vp-btn" id="vp-spatial" title="Áudio espacial">${icon('orbit', 18)}</button>
+    </div>
+    <div class="vp-stream-row" title="Controles da transmissão de tela">
+      <span class="vp-stream-ico">${icon('monitor-up', 15)}</span>
+      <span class="vp-stream-label">Transmissão</span>
+      <button class="vp-chip" id="vp-quality" title="Qualidade da transmissão">${icon('sliders-horizontal', 14)} <span id="vp-quality-label">${esc(voice.screenQuality?.label || '—')}</span></button>
+      <button class="vp-chip" id="vp-stream-mute" title="Mutar áudio da transmissão">${icon('volume-2', 14)}</button>
+      <input class="vp-stream-vol" id="vp-stream-vol" type="range" min="0" max="150" value="${Math.round(Number(safeGet('dgr_stream_vol') || 0.8) * 100)}" title="Volume das transmissões" aria-label="Volume das transmissões" />
+      <span class="vp-stream-val small muted" id="vp-stream-val">${Math.round(Number(safeGet('dgr_stream_vol') || 0.8) * 100)}%</span>
     </div>`;
   $('#vp-leave').onclick = () => leaveVoice();
   $('#vp-screen').onclick = () => (voice.screenStream ? stopScreenShare() : screenShareDialog());
   $('#vp-ns').onclick = () => { setNoiseSuppression(!voice.noiseSuppression); renderVoicePanel(); toast(voice.noiseSuppression ? 'Supressão de ruído ligada.' : 'Supressão de ruído desligada.'); };
   $('#vp-sound').onclick = (e) => soundboardPopover(e.currentTarget.getBoundingClientRect());
+  $('#vp-quality').onclick = (e) => qualityPopover(e.currentTarget.getBoundingClientRect());
+  const streamVol = $('#vp-stream-vol');
+  streamVol.oninput = () => {
+    const v = Number(streamVol.value) / 100;
+    $('#vp-stream-val').textContent = streamVol.value + '%';
+    for (const socketId of audioEngine.streamNodes.keys()) audioEngine.setStreamVolume(socketId, v);
+    safeSet('dgr_stream_vol', v);
+    document.querySelectorAll('#stage-grid .tc-vol').forEach(r => { r.value = streamVol.value; r.parentElement.querySelector('.tc-val')?.replaceChildren(streamVol.value + '%'); });
+    syncStreamMuteButton();
+  };
+  $('#vp-stream-mute').onclick = () => {
+    const next = safeGet('dgr_stream_muted') !== '1';
+    safeSet('dgr_stream_muted', next ? '1' : '0');
+    for (const socketId of audioEngine.streamNodes.keys()) audioEngine.setStreamMuted(socketId, next);
+    syncStreamMuteButton();
+    toast(next ? 'Áudio das transmissões mutado.' : 'Áudio das transmissões reativado.');
+  };
+  syncStreamMuteButton();
   $('#vp-spatial').onclick = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     openMenu(r.left, r.top - 150, [
@@ -370,9 +396,82 @@ function soundboardPopover(rect) {
 }
 
 // ---------------- transmissão de tela ----------------
+const DEFAULT_STREAM_LIMITS = { maxHeight: 1080, maxFps: 30, maxBitrate: 6000000 };
+function streamLimits() {
+  const lim = S.me?.limits?.stream || DEFAULT_STREAM_LIMITS;
+  return {
+    maxHeight: Number(lim.maxHeight) || DEFAULT_STREAM_LIMITS.maxHeight,
+    maxFps: Number(lim.maxFps) || DEFAULT_STREAM_LIMITS.maxFps,
+    maxBitrate: Number(lim.maxBitrate) || DEFAULT_STREAM_LIMITS.maxBitrate
+  };
+}
 function allowedQualities() {
-  const lim = S.me.limits.stream;
-  return QUALITIES.map(q => ({ ...q, locked: q.h > lim.maxHeight || q.fps > lim.maxFps }));
+  const lim = streamLimits();
+  return QUALITIES.map(q => ({ ...q, locked: q.h > lim.maxHeight || q.fps > lim.maxFps || q.bitrate > lim.maxBitrate }));
+}
+// Aplica a qualidade escolhida a todos os senders de vídeo da transmissão atual.
+// setParameters não renegocia SDP, então pode ser chamado a qualquer momento.
+function effectiveBitrate(q) {
+  return Math.min(q.bitrate, streamLimits().maxBitrate);
+}
+function applyScreenQuality(q, { constraints = true } = {}) {
+  const track = voice.screenStream?.getVideoTracks()[0];
+  if (track && constraints) {
+    try {
+      track.applyConstraints({ width: { ideal: q.w }, height: { ideal: q.h }, frameRate: { ideal: q.fps, max: q.fps } }).catch(() => {});
+      track.contentHint = q.fps >= 60 ? 'motion' : 'detail';
+    } catch {}
+  }
+  const paramsBySender = new Map();
+  for (const p of voice.peers.values()) {
+    for (const sender of p.pc.getSenders()) {
+      if (sender.track?.kind !== 'video' || sender.track !== track) continue;
+      let params = paramsBySender.get(sender);
+      if (!params) {
+        params = sender.getParameters();
+        if (!params.encodings?.length) params.encodings = [{}];
+        paramsBySender.set(sender, params);
+      }
+      params.encodings[0].maxBitrate = effectiveBitrate(q);
+      params.encodings[0].maxFramerate = q.fps;
+      params.degradationPreference = q.fps >= 60 ? 'maintain-framerate' : 'maintain-resolution';
+      sender.setParameters(params).catch(() => {});
+    }
+  }
+  const prev = voice.screenQuality;
+  if (prev && prev.id !== q.id) {
+    q.adaptiveUpAt = 0;
+    q.adaptiveDownAt = 0;
+    if (voice.channelId) rpc('voice:update', {
+      streaming: true, streamId: voice.screenStream?.id,
+      quality: { height: q.h, fps: q.fps, bitrate: effectiveBitrate(q) }
+    }, { silent: true }).catch(() => {});
+  }
+  voice.screenQuality = q;
+  renderVideoQualityLabel();
+}
+function renderVideoQualityLabel() {
+  const label = document.querySelector('#vp-quality-label');
+  if (label) label.textContent = voice.screenQuality?.label || '—';
+  const tile = document.querySelector('#tile-local .tile-quality');
+  if (tile) tile.textContent = voice.screenQuality?.label || '';
+}
+function qualityPopover(rect) {
+  const qs = allowedQualities();
+  const current = voice.screenQuality?.id || safeGet('dgr_stream_q');
+  openMenu(rect.left - 120, rect.top - Math.min(280, qs.length * 38 + 30), qs.map(q => ({
+    label: `${q.label}${q.locked ? ' 🔒' : ''}${current === q.id ? ' ✓' : ''}`,
+    icon: q.id === current ? 'check' : 'circle',
+    fn: () => {
+      if (q.locked) return toast('Esse nível exige um plano GR superior.', 'error');
+      safeSet('dgr_stream_q', q.id);
+      if (voice.screenStream) {
+        applyScreenQuality(q);
+        toast(`Qualidade ajustada para ${q.label}.`);
+      }
+      renderVoicePanel();
+    }
+  })));
 }
 
 async function screenShareDialog() {
@@ -451,8 +550,12 @@ async function startScreenShare({ sourceId, quality, audio }) {
   voice.screenQuality = quality;
   stream.getVideoTracks()[0].contentHint = quality.fps >= 60 ? 'motion' : 'detail';
   stream.getVideoTracks()[0].onended = () => stopScreenShare();
+  startAdaptiveQuality();
   // avisa os outros ANTES de mandar as faixas, para eles saberem que o áudio é da transmissão
-  await rpc('voice:update', { streaming: true, streamId: stream.id });
+  await rpc('voice:update', {
+    streaming: true, streamId: stream.id,
+    quality: { height: quality.h, fps: quality.fps, bitrate: effectiveBitrate(quality) }
+  });
   for (const p of voice.peers.values()) addScreenTracks(p.pc);
   renderVideoTile('local', S.me.id, stream, true);
   renderVoicePanel();
@@ -463,22 +566,70 @@ function addScreenTracks(pc) {
   if (!stream) return;
   for (const t of stream.getTracks()) {
     if (pc.getSenders().some(s => s.track === t)) continue;
-    const sender = pc.addTrack(t, stream);
-    if (t.kind === 'video') {
-      const q = voice.screenQuality || QUALITIES[1];
-      const params = sender.getParameters();
-      if (!params.encodings?.length) params.encodings = [{}];
-      params.encodings[0].maxBitrate = q.bitrate;
-      params.encodings[0].maxFramerate = q.fps;
-      params.degradationPreference = q.fps >= 60 ? 'maintain-framerate' : 'maintain-resolution';
-      sender.setParameters(params).catch(() => {});
+    pc.addTrack(t, stream);
+  }
+  if (voice.screenQuality) applyScreenQuality(voice.screenQuality, { constraints: false });
+}
+
+// Adapta a transmissão à rede: se houver perda ou fila crescendo, derruba um nível;
+// quando estiver estável por um tempo, sobe de volta (nunca acima do plano do usuário).
+let adaptiveTimer = null;
+async function sampleScreenQuality() {
+  if (!voice.screenStream) return;
+  const q = voice.screenQuality || QUALITIES[1];
+  const track = voice.screenStream.getVideoTracks()[0];
+  let loss = 0, rtt = 0, sends = 0;
+  for (const p of voice.peers.values()) {
+    for (const s of p.pc.getSenders()) {
+      if (s.track !== track) continue;
+      sends++;
+      try {
+        const st = await s.getStats();
+        st.forEach(r => {
+          if (r.type === 'outbound-rtp' && !r.isRemote) {
+            const packets = Number(r.packetsSent || 0) + Number(r.packetsDiscarded || 0);
+            if (packets > 0) loss += (Number(r.packetsLost || 0) / packets) * 100;
+          }
+          if (r.type === 'candidate-pair' && r.state === 'succeeded') rtt = Math.max(rtt, Number(r.currentRoundTripTime || 0) * 1000);
+        });
+      } catch {}
     }
   }
+  if (!sends) return;
+  loss /= sends;
+  const options = allowedQualities().filter(x => !x.locked);
+  const idx = options.findIndex(x => x.id === q.id);
+  if (idx < 0) return;
+  if ((loss > 8 || rtt > 400) && idx > 0 && !q.adaptiveDownAt) {
+    q.adaptiveDownAt = Date.now();
+    const next = options[idx - 1];
+    toast(`Rede instável: transmissão ajustada para ${next.label}.`);
+    safeSet('dgr_stream_q', next.id);
+    applyScreenQuality(next, { constraints: false });
+  } else if (loss < 2 && rtt < 150 && idx < options.length - 1) {
+    q.adaptiveUpAt = q.adaptiveUpAt || Date.now();
+    if (Date.now() - q.adaptiveUpAt > 20000) {
+      const next = options[idx + 1];
+      safeSet('dgr_stream_q', next.id);
+      applyScreenQuality(next, { constraints: false });
+    }
+  } else {
+    q.adaptiveUpAt = 0;
+  }
+}
+function startAdaptiveQuality() {
+  clearInterval(adaptiveTimer);
+  adaptiveTimer = setInterval(sampleScreenQuality, 5000);
+}
+function stopAdaptiveQuality() {
+  clearInterval(adaptiveTimer);
+  adaptiveTimer = null;
 }
 
 function stopScreenShare({ notify = true } = {}) {
   const stream = voice.screenStream;
   if (!stream) return;
+  stopAdaptiveQuality();
   voice.screenStream = null;
   const tracks = stream.getTracks();
   tracks.forEach(t => t.stop());
@@ -501,7 +652,7 @@ function renderVideoTile(id, uid, stream, isLocal = false) {
     tile.dataset.sid = id;
     const vol = Math.round(Number(safeGet('dgr_stream_vol') || 0.8) * 100);
     tile.innerHTML = `<video autoplay playsinline muted></video>
-      <div class="tile-top"><span class="live">AO VIVO</span><span class="tile-name">${esc(isLocal ? 'Sua tela' : prof(uid).displayName)}</span></div>
+      <div class="tile-top"><span class="live">AO VIVO</span><span class="tile-name">${esc(isLocal ? 'Sua tela' : prof(uid).displayName)}</span>${isLocal ? '<span class="tile-quality"></span>' : ''}</div>
       <div class="tile-controls">
         ${isLocal ? `<span class="tile-note">${icon('eye', 14)} Prévia da sua transmissão (sem som para você)</span>` : `
         <button class="tc-btn" data-tile="mute" title="Mutar a transmissão">${icon('volume-2', 18)}</button>
@@ -538,10 +689,26 @@ function renderVideoTile(id, uid, stream, isLocal = false) {
     tile.addEventListener('mousemove', () => { tile.classList.add('show-ui'); clearTimeout(hideT); hideT = setTimeout(() => tile.classList.remove('show-ui'), 2500); });
   }
   tile.querySelector('video').srcObject = stream;
+  const globalVol = Math.round(Number(safeGet('dgr_stream_vol') || 0.8) * 100);
+  const localRange = tile.querySelector('.tc-vol');
+  if (localRange) {
+    localRange.value = globalVol;
+    tile.querySelector('.tc-val').textContent = globalVol + '%';
+    if (safeGet('dgr_stream_muted') === '1') setTileMuted(tile, true);
+  }
+  if (isLocal) renderVideoQualityLabel();
   if (audioEngine.streamNodes.has(id)) tile.classList.add('has-audio');
   renderStage();
 }
 
+function syncStreamMuteButton() {
+  const btn = document.querySelector('#vp-stream-mute');
+  if (!btn) return;
+  const muted = safeGet('dgr_stream_muted') === '1';
+  btn.innerHTML = icon(muted ? 'volume-x' : 'volume-2', 14);
+  btn.classList.toggle('on', muted);
+  btn.title = muted ? 'Reativar áudio das transmissões' : 'Mutar áudio das transmissões';
+}
 function setTileMuted(tile, muted) {
   tile.classList.toggle('muted', muted);
   audioEngine.setStreamMuted(tile.dataset.sid, muted);

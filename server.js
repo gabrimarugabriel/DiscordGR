@@ -219,11 +219,17 @@ const normIp = (ip) => String(ip || '').replace(/^::ffff:/, '');
 const isFixedAdmin = (uid) => FIXED_ADMINS.includes(String(uid));
 const isPlatformAdmin = (uid) => isFixedAdmin(uid) || db.meta.extraAdmins.includes(String(uid));
 const platformAdmins = () => [...new Set([...FIXED_ADMINS, ...db.meta.extraAdmins])];
-// limite por arquivo: 500 MB grátis, 5 GB com GR ou para ADMs
+// limite por arquivo: definido pelo plano; ADMs da plataforma ficam no teto máximo
+const MAX_FILE_LIMIT_MB = Math.max(...Object.values(catalog.GR_TIERS).map(t => t.uploadMB));
 function fileLimitMB(u) {
-  return isPlatformAdmin(u.id) || grTier(u) !== 'none' ? catalog.FILE_LIMIT_GR_MB : catalog.FILE_LIMIT_MB;
+  if (isPlatformAdmin(u.id)) return MAX_FILE_LIMIT_MB;
+  const tier = grTier(u);
+  if (tier === 'none') return catalog.FILE_LIMIT_MB;
+  const configured = Number(catalog.GR_TIERS[tier]?.uploadMB);
+  // plano sem uploadMB configurado cai no menor limite pago (seguro)
+  return Number.isFinite(configured) ? configured : catalog.FILE_LIMIT_GR_MB;
 }
-const fmtLimit = (mb) => (mb >= 1024 ? `${mb / 1024} GB` : `${mb} MB`);
+const fmtLimit = (mb) => (mb >= 1024 ? `${(mb / 1024).toLocaleString('pt-BR')} GB` : `${mb} MB`);
 // espaço livre no disco dos anexos — evita encher o servidor e derrubar tudo
 function freeDiskBytes() {
   try { const s = fs.statfsSync(store.UPLOAD_DIR); return Number(s.bavail) * Number(s.bsize); } catch { return null; }
@@ -258,7 +264,7 @@ app.post('/api/upload', (req, res) => {
   const tooBig = () => {
     if (res.headersSent) return;
     res.on('finish', () => setTimeout(() => req.destroy(), 50));
-    res.status(413).set('Connection', 'close').json({ error: `O limite é ${fmtLimit(limitMB)} por arquivo${limitMB < catalog.FILE_LIMIT_GR_MB ? ' (com GR são 5 GB)' : ''}.` });
+    res.status(413).set('Connection', 'close').json({ error: `O limite é ${fmtLimit(limitMB)} por arquivo${limitMB < MAX_FILE_LIMIT_MB ? ` (com GR Ultra são ${fmtLimit(MAX_FILE_LIMIT_MB)})` : ''}.` });
   };
   if (declared > limit) { req.resume(); return tooBig(); }
   // não aceita o envio se o disco não tem folga para o arquivo (2 GB de margem)
@@ -437,7 +443,8 @@ app.get('/api/voice', (req, res) => {
   const u = sessionUser(req.query.t) || userFromBearer(req);
   res.setHeader('Cache-Control', 'no-store');
   if (!u) return res.status(401).json({ error: 'Sessão inválida.' });
-  res.json({ iceServers: iceServersFor(u.id) });
+  // campos novos e aditivos: clientes antigos leem só iceServers.
+  res.json({ iceServers: iceServersFor(u.id), stream: tierInfo(u).stream, capabilitiesVersion: 2 });
 });
 
 app.get('/api/health', (req, res) => res.json({
@@ -574,6 +581,7 @@ function grTier(u) {
   return u.gr.expiresAt > now() ? u.gr.tier : 'none';
 }
 const tierInfo = (u) => catalog.GR_TIERS[grTier(u)] || catalog.GR_TIERS.none;
+const grantTierBonus = catalog.grantTierBonus;
 const levelFromXp = (xp) => Math.floor(Math.sqrt((xp || 0) / 40)) + 1;
 const isOnline = (uid) => presence.has(uid) && presence.get(uid).size > 0;
 
@@ -599,7 +607,7 @@ function publicProfile(u) {
     isCreator: !!u.isCreator,
     level: levelFromXp(u.xp),
     createdAt: u.createdAt || 0,
-    profileColors: grTier(u) === 'plus' ? u.profileColors : null
+    profileColors: tierInfo(u).customTheme ? u.profileColors : null
   };
 }
 
@@ -1458,7 +1466,7 @@ io.on('connection', (socket) => {
     if (data.friendRequests !== undefined && ['everyone', 'mutual', 'none'].includes(data.friendRequests)) me.settings.friendRequests = data.friendRequests;
     if (data.profileColors !== undefined) {
       if (data.profileColors === null) me.profileColors = null;
-      else if (grTier(me) === 'plus' && Array.isArray(data.profileColors) && data.profileColors.length === 2 && data.profileColors.every(isHex)) me.profileColors = data.profileColors;
+      else if (tierInfo(me).customTheme && Array.isArray(data.profileColors) && data.profileColors.length === 2 && data.profileColors.every(isHex)) me.profileColors = data.profileColors;
     }
     for (const field of ['avatar', 'banner']) {
       if (data[field] === undefined || data[field] === null) continue;
@@ -1974,16 +1982,18 @@ io.on('connection', (socket) => {
     if (targetId !== me.id && !me.friends.includes(targetId)) return fail('Você só pode presentear amigos.');
     if (target.gr.lifetime) return fail(targetId === me.id ? 'Você já tem GR vitalício.' : `${target.displayName} já tem GR vitalício.`);
     const current = grTier(target);
-    const rank = { none: 0, lite: 1, plus: 2 };
-    if (rank[current] > rank[tier.id]) return fail('Já existe um plano GR maior ativo. Ele precisa acabar antes.');
+    const rank = Object.fromEntries(catalog.GR_TIER_ORDER.map((id, i) => [id, i]));
+    if ((rank[current] ?? 0) > (rank[tier.id] ?? 0)) return fail('Já existe um plano GR maior ativo. Ele precisa acabar antes.');
     if (me.points < tier.price) return fail(`Faltam ${(tier.price - me.points).toLocaleString('pt-BR')} cristais.`);
     me.points -= tier.price;
     const start = current === 'none' ? now() : target.gr.expiresAt;
     target.gr = { tier: tier.id, expiresAt: start + catalog.GR_DURATION_MS, lifetime: false };
+    const bonus = grantTierBonus(target, tier);
+    if (bonus) emitToUser(targetId, 'app:notify', { text: `Você recebeu ${bonus.toLocaleString('pt-BR')} GR de bônus do ${tier.name}!` });
     scheduleSave();
     pushMe(me.id); pushMe(targetId); pushProfile(targetId);
     if (targetId !== me.id) emitToUser(targetId, 'app:notify', { text: `${me.displayName} te deu ${tier.name} por 30 dias!` });
-    return ok({ text: targetId === me.id ? `${tier.name} ativo até ${new Date(target.gr.expiresAt).toLocaleDateString('pt-BR')}.` : `Você deu ${tier.name} para ${target.displayName}.` });
+    return ok({ text: targetId === me.id ? `${tier.name} ativo até ${new Date(target.gr.expiresAt).toLocaleDateString('pt-BR')}.${bonus ? ` +${bonus.toLocaleString('pt-BR')} GR de bônus!` : ''}` : `Você deu ${tier.name} para ${target.displayName}.` });
   }, { limit: 5, flush: true });
 
   // ---------------- SERVIDORES ----------------
@@ -2322,6 +2332,17 @@ io.on('connection', (socket) => {
     if (data.streaming !== undefined) {
       const ctx = resolveChannel(vr.channelId);
       if (data.streaming && !hasPerm(ctx.srv, me.id, 'STREAM_SCREEN')) return fail('Sem permissão para transmitir a tela aqui.');
+      // Clientes novos informam a qualidade; clientes antigos não enviam nada e seguem funcionando.
+      if (data.streaming && data.quality) {
+        const lim = tierInfo(me).stream || {};
+        const h = Number(data.quality.height), fps = Number(data.quality.fps), br = Number(data.quality.bitrate);
+        if ((Number.isFinite(h) && h > (lim.maxHeight || 1080)) ||
+            (Number.isFinite(fps) && fps > (lim.maxFps || 30)) ||
+            (Number.isFinite(br) && br > (lim.maxBitrate || 6000000))) {
+          return fail('Essa qualidade de transmissão exige um plano GR superior.');
+        }
+        st.quality = { height: h, fps, bitrate: br };
+      }
       st.streaming = !!data.streaming;
       st.streamId = st.streaming ? str(data.streamId, 100) : null;
       socket.to(`voice:${vr.channelId}`).emit('voice:peer-stream', { socketId: socket.id, streaming: st.streaming, streamId: st.streamId });
@@ -2498,7 +2519,7 @@ io.on('connection', (socket) => {
   adminOn('admin:set-gr', (data, me) => {
     const { u, error } = adminTarget(data, me);
     if (error) return fail(error);
-    const tier = ['none', 'lite', 'plus'].includes(data.tier) ? data.tier : null;
+    const tier = catalog.GR_TIER_ORDER.includes(data.tier) ? data.tier : null;
     if (!tier) return fail('Plano inválido.');
     if (tier === 'none') u.gr = { tier: 'none', expiresAt: 0, lifetime: false };
     else if (data.lifetime) u.gr = { tier, expiresAt: 0, lifetime: true };
@@ -2506,11 +2527,12 @@ io.on('connection', (socket) => {
       const days = Math.max(1, Math.min(3650, Number(data.days) || 30));
       u.gr = { tier, expiresAt: now() + days * 86400000, lifetime: false };
     }
+    const bonus = tier === 'none' ? 0 : grantTierBonus(u, catalog.GR_TIERS[tier]);
     const label = tier === 'none' ? 'nenhum' : `${catalog.GR_TIERS[tier].name}${u.gr.lifetime ? ' vitalício' : ` até ${new Date(u.gr.expiresAt).toLocaleDateString('pt-BR')}`}`;
     adminLog(me.id, `Definiu o GR de ${u.displayName} #${u.id}: ${label}`, u.id);
     scheduleSave(); pushMe(u.id); pushProfile(u.id);
-    if (tier !== 'none') emitToUser(u.id, 'app:notify', { text: `A equipe do DiscordGR ativou ${label} para você!` });
-    return ok({ text: `GR de ${u.displayName}: ${label}.` });
+    if (tier !== 'none') emitToUser(u.id, 'app:notify', { text: `A equipe do DiscordGR ativou ${label} para você!${bonus ? ` E ${bonus.toLocaleString('pt-BR')} GR de bônus.` : ''}` });
+    return ok({ text: `GR de ${u.displayName}: ${label}.${bonus ? ` +${bonus.toLocaleString('pt-BR')} GR de bônus.` : ''}` });
   });
 
   adminOn('admin:ban', (data, me) => {

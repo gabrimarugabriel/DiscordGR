@@ -148,7 +148,7 @@ const GR_PERKS = [
   ['Recompensa diária', (t) => t.dailyMultiplier === 1 ? 'Normal' : `${t.dailyMultiplier}×`],
   ['Transmissão de tela', (t) => `${t.stream.maxHeight >= 2160 ? '4K' : t.stream.maxHeight + 'p'} · ${t.stream.maxFps} fps`],
   ['Tamanho da mensagem', (t) => `${fmtNum(t.messageLength)} caracteres`],
-  ['Anexos', (t) => t.id === 'none' ? '500 MB por arquivo' : '5 GB por arquivo'],
+  ['Anexos', (t) => `${fmtLimit(t.uploadMB || 0)} por arquivo`],
   ['Avatar e banner animados (GIF)', (t) => t.animatedAvatar ? icon('check', 16) : '—'],
   ['Cores do cartão de perfil', (t) => t.customTheme ? icon('check', 16) : '—'],
   ['Itens exclusivos GR', (t) => t.id !== 'none' ? icon('check', 16) : '—'],
@@ -162,16 +162,21 @@ function renderGR() {
   const status = info.lifetime ? 'GR vitalício — obrigado por criar tudo isso.'
     : info.tier !== 'none' ? `${tiers[info.tier].name} ativo até ${new Date(info.expiresAt).toLocaleDateString('pt-BR')} (${fmtRelative(info.expiresAt)}).`
     : 'Você está no plano gratuito.';
-  const card = (t, blurb) => {
+  const order = ['lite', 'plus', 'ultra'];
+  const rank = Object.fromEntries(['none', ...order].map((id, i) => [id, i]));
+  const card = (t) => {
     const active = info.tier === t.id;
-    const lower = info.tier === 'plus' && t.id === 'lite' && !info.lifetime;
-    return `<article class="tier ${t.id} ${active ? 'active' : ''}">
-      <header><span class="tier-mark">${icon('gem', 22)}</span><h2>${esc(t.name)}</h2>${active ? '<span class="gr-chip">seu plano</span>' : ''}</header>
-      <p class="muted">${esc(blurb)}</p>
-      <div class="tier-price">${icon('gem', 18)}<b>${fmtNum(t.price)}</b><span class="muted small">por 30 dias</span></div>
-      <ul>${GR_PERKS.slice(0, 5).map(([l, f]) => `<li>${icon('check', 15)}<span>${esc(l)}: <b>${f(t)}</b></span></li>`).join('')}${t.animatedAvatar ? `<li>${icon('check', 15)}<span>Avatar animado e cores de perfil</span></li>` : ''}</ul>
+    const lower = (rank[info.tier] ?? 0) > (rank[t.id] ?? 0) && !info.lifetime;
+    const real = Number(t.priceBRL || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    const perks = (t.perks || []).map(p => `<li>${icon('check', 15)}<span>${esc(p)}</span></li>`).join('');
+    return `<article class="tier ${t.id} ${active ? 'active' : ''} ${t.id === 'ultra' ? 'featured' : ''}">
+      ${t.id === 'ultra' ? '<div class="tier-flag">MAIS COMPLETO</div>' : ''}
+      <header><span class="tier-mark">${icon(t.id === 'ultra' ? 'crown' : t.id === 'plus' ? 'sparkles' : 'gem', 22)}</span><h2>${esc(t.name)}</h2>${active ? '<span class="gr-chip">seu plano</span>' : ''}</header>
+      <p class="muted">${esc(t.blurb || '')}</p>
+      <div class="tier-price brl"><b>${real}</b><span class="muted small">/mês · ou ${fmtNum(t.price)} GR</span></div>
+      <ul>${perks}</ul>
       <div class="tier-actions">
-        ${info.lifetime ? '' : `<button class="btn ${t.id === 'plus' ? 'gr-btn' : 'primary'} wide" data-gr-buy="${t.id}" ${lower ? 'disabled' : ''}>${active ? 'Renovar +30 dias' : lower ? 'Você já tem um plano maior' : `Ativar ${esc(t.name)}`}</button>`}
+        ${info.lifetime ? '' : `<button class="btn ${t.id === 'ultra' ? 'gr-btn' : 'primary'} wide" data-gr-buy="${t.id}" ${lower ? 'disabled' : ''}>${active ? 'Renovar +30 dias' : lower ? 'Você já tem um plano maior' : `Ativar ${esc(t.name)}`}</button>`}
         ${S.me.friends.length ? `<button class="btn wide" data-gr-gift="${t.id}">${icon('gift', 15)} Dar de presente</button>` : ''}
       </div>
     </article>`;
@@ -180,17 +185,17 @@ function renderGR() {
     <section class="gr-hero">
       <div class="gr-word" aria-hidden="true">GR</div>
       <div class="gr-hero-text">
-        <h1>Mais cristais, mais estilo, tela em 4K.</h1>
-        <p class="muted">O GR é o plano especial do DiscordGR. Você ativa com os cristais que ganha usando o app.</p>
+        <h1>Mais cristais, mais estilo, tela em 4K a 120 fps.</h1>
+        <p class="muted">Escolha seu plano: GR Lite R$ 4,90 · GR Pro R$ 10,90 · GR Ultra R$ 24,90. Ative usando os cristais que ganha no app.</p>
         <p class="gr-status">${icon('info', 15)} ${esc(status)}</p>
         <div class="wallet-inline">${icon('gem', 16)}<b class="wallet-amount">${fmtNum(S.me.points)}</b><span class="muted small">cristais disponíveis</span></div>
       </div>
     </section>
-    <div class="tiers">${card(tiers.lite, 'O essencial: ganha mais rápido e paga menos na Loja.')}${card(tiers.plus, 'Tudo do Lite e mais: 4K a 120 fps, avatar animado e itens exclusivos.')}</div>
+    <div class="tiers">${order.map(id => tiers[id] ? card(tiers[id]) : '').join('')}</div>
     <section class="compare">
       <h2>Comparar planos</h2>
-      <table><thead><tr><th></th><th>Gratuito</th><th>GR Lite</th><th class="gr-text">GR</th></tr></thead>
-      <tbody>${GR_PERKS.map(([l, f]) => `<tr><td>${esc(l)}</td><td>${f(tiers.none)}</td><td>${f(tiers.lite)}</td><td>${f(tiers.plus)}</td></tr>`).join('')}</tbody></table>
+      <table><thead><tr><th></th>${['none', ...order].filter(id => tiers[id]).map(id => `<th class="${id === 'ultra' ? 'gr-text' : ''}">${esc(tiers[id].name)}</th>`).join('')}</tr></thead>
+      <tbody>${GR_PERKS.map(([l, f]) => `<tr><td>${esc(l)}</td>${['none', ...order].filter(id => tiers[id]).map(id => `<td>${f(tiers[id])}</td>`).join('')}</tr>`).join('')}</tbody></table>
     </section>
   </div>`;
   view.querySelectorAll('[data-gr-buy]').forEach(b => b.onclick = async () => {

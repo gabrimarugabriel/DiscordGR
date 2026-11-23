@@ -106,8 +106,8 @@ function admActionsHtml(u) {
         <button class="btn sm primary" data-pts="set">Definir</button><button class="btn sm" data-pts="add">Dar</button><button class="btn sm" data-pts="sub">Tirar</button></div>
     </article>
     <article class="adm-card">
-      <header>${icon('gem', 17)}<h3>Plano GR</h3><span class="muted small">Atual: <b>${u.gr.active === 'none' ? 'Gratuito' : (u.gr.active === 'plus' ? 'GR' : 'GR Lite') + (u.gr.lifetime ? ' vitalício' : ` até ${new Date(u.gr.expiresAt).toLocaleDateString('pt-BR')}`)}</b></span></header>
-      <div class="row gap wrap"><select id="ac-gr-tier"><option value="none">Gratuito (tirar GR)</option><option value="lite">GR Lite</option><option value="plus" selected>GR</option></select>
+      <header>${icon('gem', 17)}<h3>Plano GR</h3><span class="muted small">Atual: <b>${u.gr.active === 'none' ? 'Gratuito' : ({ lite: 'GR Lite', plus: 'GR Pro', ultra: 'GR Ultra' }[u.gr.active] || u.gr.active) + (u.gr.lifetime ? ' vitalício' : ` até ${new Date(u.gr.expiresAt).toLocaleDateString('pt-BR')}`)}</b></span></header>
+      <div class="row gap wrap"><select id="ac-gr-tier"><option value="none">Gratuito (tirar GR)</option><option value="lite">GR Lite</option><option value="plus" selected>GR Pro</option><option value="ultra">GR Ultra</option></select>
         <select id="ac-gr-days"><option value="7">7 dias</option><option value="30" selected>30 dias</option><option value="90">90 dias</option><option value="365">1 ano</option><option value="life">Vitalício</option></select>
         <button class="btn sm primary" id="ac-gr">Aplicar</button></div>
     </article>

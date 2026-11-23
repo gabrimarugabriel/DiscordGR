@@ -175,30 +175,66 @@ const BUNDLES = [
   { id: 'bundle-cute', name: 'Fofura', items: ['frame-cat', 'effect-hearts', 'badge-cat', 'name-cherry'], discount: 0.25, desc: 'Orelhinhas, corações e muito amor.' }
 ];
 
-// Limite de anexo por arquivo: 500 MB no plano gratuito, 5 GB com GR (e para ADMs da plataforma).
-const FILE_LIMIT_MB = 500;
-const FILE_LIMIT_GR_MB = 5 * 1024;
+// Limite de anexo por arquivo. Cada plano tem seu próprio teto (uploadMB).
+const FILE_LIMIT_MB = 500;              // gratuito
+const FILE_LIMIT_GR_MB = 700;           // Lite — 700 MB
+const BRL = (v) => Number(v.toFixed(2)); // preços em reais, exibidos na loja
 
-// Planos GR (o "nitro" do DiscordGR). Pagos com cristais, por 30 dias.
+// Planos GR (o "nitro" do DiscordGR). Os preços em reais são exibidos no app;
+// a compra continua usando cristais para não quebrar o fluxo antigo.
+// IDs antigos (lite/plus) foram preservados: assinaturas e bancos existentes seguem válidos.
 const GR_TIERS = {
   none: {
-    id: 'none', name: 'Gratuito', price: 0,
+    id: 'none', name: 'Gratuito', price: 0, priceBRL: BRL(0),
+    blurb: 'Tudo que você precisa para começar.',
     multiplier: 1, discount: 0, uploadMB: FILE_LIMIT_MB, messageLength: 2000,
-    stream: { maxHeight: 1080, maxFps: 30 }, dailyMultiplier: 1, animatedAvatar: false, customTheme: false
+    stream: { maxHeight: 1080, maxFps: 30, maxBitrate: 6000000 },
+    dailyMultiplier: 1, animatedAvatar: false, customTheme: false,
+    perks: ['Anexos até 500 MB', 'Voz e vídeo ilimitados', '1× GR nas atividades', 'Loja de itens completa']
   },
   lite: {
-    id: 'lite', name: 'GR Lite', price: 12000,
-    multiplier: 1.5, discount: 0.1, uploadMB: FILE_LIMIT_GR_MB, messageLength: 3000,
-    stream: { maxHeight: 1440, maxFps: 60 }, dailyMultiplier: 1.5, animatedAvatar: false, customTheme: false
+    id: 'lite', name: 'GR Lite', price: 12000, priceBRL: BRL(4.90),
+    blurb: 'Mais espaço e mais GR por um precinho.',
+    multiplier: 5, discount: 0.1, uploadMB: FILE_LIMIT_GR_MB, messageLength: 4000,
+    stream: { maxHeight: 1440, maxFps: 60, maxBitrate: 10000000 },
+    dailyMultiplier: 2, animatedAvatar: false, customTheme: false,
+    bonus: 1000,
+    perks: ['Anexos até 700 MB', 'Multiplicador de GR ×5', 'Transmissões em 1440p · 60 fps', 'Diária reforçada', '10% off na loja', '+1.000 GR ao assinar']
   },
   plus: {
-    id: 'plus', name: 'GR', price: 30000,
-    multiplier: 2, discount: 0.2, uploadMB: FILE_LIMIT_GR_MB, messageLength: 4000,
-    stream: { maxHeight: 2160, maxFps: 120 }, dailyMultiplier: 2, animatedAvatar: true, customTheme: true
+    id: 'plus', name: 'GR Pro', price: 30000, priceBRL: BRL(10.90),
+    blurb: 'Tela em 4K, arquivos grandes e muitos GR.',
+    multiplier: 8, discount: 0.2, uploadMB: 2 * 1024, messageLength: 8000,
+    stream: { maxHeight: 2160, maxFps: 60, maxBitrate: 30000000 },
+    dailyMultiplier: 3, animatedAvatar: true, customTheme: true,
+    bonus: 5000,
+    perks: ['Transmissões até 4K · 60 fps', 'Multiplicador de GR ×8', 'Anexos até 2 GB', 'Diária ×3', '20% off na loja', 'Avatar animado e temas', '+5.000 GR ao assinar']
+  },
+  ultra: {
+    id: 'ultra', name: 'GR Ultra', price: 60000, priceBRL: BRL(24.90),
+    blurb: 'O topo: 4K/120, ultra bitrate e molduras exclusivas.',
+    multiplier: 15, discount: 0.3, uploadMB: 7 * 1024, messageLength: 12000,
+    stream: { maxHeight: 2160, maxFps: 120, maxBitrate: 75000000 },
+    dailyMultiplier: 5, animatedAvatar: true, customTheme: true,
+    bonus: 20000, exclusiveFrames: true, ultraBitrate: true,
+    perks: ['Transmissões até 4K · 120 fps', 'Ultra bitrate de 75 Mbps', 'Anexos até 7 GB', 'Multiplicador de GR ×15', 'Molduras exclusivas', '30% off na loja', 'Diária ×5', '+20.000 GR ao assinar']
   }
 };
 
+// Ordem de upgrade usada na compra e nos presentes.
+const GR_TIER_ORDER = ['none', 'lite', 'plus', 'ultra'];
 const GR_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
+
+// Concede o bônus de GR de um plano no máximo uma vez por ativação.
+// O marcador fica em gr.bonusTier e viaja junto com a assinatura.
+function grantTierBonus(u, tier) {
+  if (!u || !tier?.bonus || !u.gr || u.gr.bonusTier === tier.id) return 0;
+  const amount = Math.round(Number(tier.bonus) || 0);
+  if (!amount) return 0;
+  u.gr.bonusTier = tier.id;
+  u.points = (Number(u.points) || 0) + amount;
+  return amount;
+}
 
 // Itens em destaque mudam todo dia (determinístico pela data), com 20% de desconto
 function featuredItems(date = new Date()) {
@@ -214,4 +250,4 @@ function featuredItems(date = new Date()) {
   return { day, items: picks, discount: 0.2 };
 }
 
-module.exports = { FILE_LIMIT_MB, FILE_LIMIT_GR_MB, RARITIES, CATEGORIES, EQUIP_SLOTS, SHOP_ITEMS, BUNDLES, GR_TIERS, GR_DURATION_MS, featuredItems };
+module.exports = { FILE_LIMIT_MB, FILE_LIMIT_GR_MB, RARITIES, CATEGORIES, EQUIP_SLOTS, SHOP_ITEMS, BUNDLES, GR_TIERS, GR_TIER_ORDER, GR_DURATION_MS, grantTierBonus, featuredItems };

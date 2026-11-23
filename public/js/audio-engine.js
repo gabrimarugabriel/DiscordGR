@@ -103,10 +103,12 @@ class DiscordGRAudioEngine {
     this.detachStreamAudio(socketId);
     const source = this.ctx.createMediaStreamSource(stream);
     const gain = this.ctx.createGain();
-    gain.gain.value = Number(safeGet('dgr_stream_vol') || 0.8);
+    const volume = Number(safeGet('dgr_stream_vol') || 0.8);
+    const muted = safeGet('dgr_stream_muted') === '1';
+    gain.gain.value = muted ? 0 : volume;
     source.connect(gain);
     gain.connect(this.masterGain);
-    this.streamNodes.set(socketId, { source, gain, keep: this.keepAlive(stream), volume: gain.gain.value, muted: false });
+    this.streamNodes.set(socketId, { source, gain, keep: this.keepAlive(stream), volume, muted });
   }
   setStreamVolume(socketId, v) {
     const n = this.streamNodes.get(socketId);

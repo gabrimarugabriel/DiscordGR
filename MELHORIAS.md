@@ -142,6 +142,43 @@ Teste: `npm test` passou com **43 verificações** (persistência 12, integraç�
 
 Teste: `npm test` passou com **44 verificações** (persistência 12, integração 24, durabilidade 8).
 
+## Fase 9 — planos em reais, transmissões melhores e volume (feita)
+
+### 4 planos (todos com preço em R$ na vitrine)
+
+| Plano | Preço | Anexo | GR | Transmissão | Extras |
+|---|---:|---:|---:|---|---|
+| Gratuito | R$ 0,00 | 500 MB | 1× | 1080p · 30 fps | — |
+| GR Lite | R$ 4,90 | 700 MB | 5× | 1440p · 60 fps | 10% off, diária reforçada, +1.000 GR |
+| GR Pro | R$ 10,90 | 2 GB | 8× | 4K · 60 fps | 20% off, avatar/Temas, +5.000 GR |
+| GR Ultra | R$ 24,90 | 7 GB | 15× | 4K · 120 fps, 75 Mbps | Molduras exclusivas, 30% off, diária ×5, +20.000 GR |
+
+- Os IDs antigos `lite` e `plus` foram **preservados**: assinaturas e bancos existentes continuam válidos.
+  Quem já tinha GR vitalício `plus` continua com 4K/60 — nada foi alterado retroativamente.
+- O bônus é concedido uma única vez por ativação (`gr.bonusTier`), inclusive via painel ADM.
+  Renovar o mesmo plano não credita duas vezes.
+- Os preços em R$ são exibidos na loja; a compra interna continua usando cristais, sem mexer no fluxo de pagamento atual.
+- Limite de arquivo agora é por plano, e o servidor valida qualidade/bitrate informados pelo cliente
+  (clientes antigos, que não enviam nada, seguem funcionando).
+
+### Vídeo e áudio
+
+- `QUALITIES` ganhou o perfil **4K/120 com ultra bitrate de 75 Mbps**.
+- Qualidade pode ser trocada **durante** a transmissão pelo painel de voz (botão de "sliders"),
+  com `applyConstraints` + `RTCRtpSender.setParameters`, sem renegociar SDP.
+- Novo monitor `getStats` (a cada 5 s): se houver perda >8% ou RTT >400 ms, derruba um nível;
+  se estiver estável por 20 s, sobe de volta — sempre respeitando o limite do plano.
+- Quando a rede não aguenta, a trilha é mantida com prioridade de fluidez
+  (`degradationPreference` por fps), em vez de travar a imagem.
+- **Volume das transmissões no painel de voz**: slider global 0–150%, botão de mute e sincronização
+  com o slider de cada tile. O volume da voz continua separado (`dgr_vol_<uid>`).
+- O mute global agora também vale para transmissões que começam depois de ele ser ativado.
+- `/api/voice` passa a devolver `stream` e `capabilitiesVersion: 2` de forma aditiva
+  (`iceServers` intacto); clientes antigos ignoram os campos novos.
+- Badge dourado de "GR Ultra" no perfil; painel ADM sabe atribuir o novo plano.
+
+Testes: `npm test` → 61 verificações (11 planos, 12 persistência, 30 integração, 8 durabilidade).
+
 ## Fase 8 — endurecimento dos endpoints (feita)
 
 - `/api/admin/backup` agora tem cooldown de 20 s por ADM: `VACUUM INTO` é caro e não pode virar alvo de repetição em loop.

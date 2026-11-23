@@ -148,6 +148,20 @@ function postUpload(token, key) {
     const voice = await get(`${HTTP}/api/voice?t=${encodeURIComponent(rec.token)}`);
     const vj = JSON.parse(voice.body || '{}');
     checks.turnTemporario = vj.iceServers?.some(x => String(x.username || '').includes(`:${reg.id}`) && !!x.credential);
+    checks.capacidadesStream = vj.capabilitiesVersion === 2 && vj.stream?.maxFps > 0 && vj.stream?.maxBitrate > 0;
+
+    const s4 = await connect(HTTP); sockets.push(s4);
+    const resumed = await emit(s4, 'auth:resume', { token: rec.token });
+    const tiers = resumed.shop?.grTiers || {};
+    checks.quatroPlanos = ['none', 'lite', 'plus', 'ultra'].every(id => !!tiers[id]) && Object.keys(tiers).length === 4;
+    checks.precosReais = tiers.free?.priceBRL === undefined && tiers.lite?.priceBRL === 4.9 && tiers.plus?.priceBRL === 10.9 && tiers.ultra?.priceBRL === 24.9;
+    checks.limitesPlanos = tiers.none?.uploadMB === 500 && tiers.lite?.uploadMB === 700 && tiers.plus?.uploadMB === 2048 && tiers.ultra?.uploadMB === 7168 && tiers.ultra?.stream?.maxFps === 120 && tiers.ultra?.stream?.maxBitrate === 75000000;
+    checks.multiplicadores = tiers.lite?.multiplier === 5 && tiers.plus?.multiplier === 8 && tiers.ultra?.multiplier === 15 && tiers.ultra?.bonus === 20000;
+    const compraAlta = await emit(s4, 'gr:buy', { tier: 'ultra' });
+    // a conta de teste é o criador (#1), que já nasce com GR vitalício: o Ultra
+    // precisa ser reconhecido como plano válido, sem erro de "plano inválido".
+    checks.compraUltraAceita = compraAlta.ok === false && /vitalício/i.test(compraAlta.error || '');
+    s4.close();
 
     const up1 = await postUpload(rec.token, 'upload-idempotente-1');
     const up2 = await postUpload(rec.token, 'upload-idempotente-1');
