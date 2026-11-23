@@ -91,7 +91,7 @@ function defaultUserFields() {
     points: 2000, xp: 0, inventory: [],
     equipped: { frame: null, theme: null, effect: null, nameColor: null, badge: null, bubble: null, nameplate: null },
     friends: [], incoming: [], outgoing: [], blocked: [], notes: {}, dms: [],
-    recoveryCodes: [], gr: { tier: 'none', expiresAt: 0, lifetime: false },
+    recoveryCodes: [], totp: null, gr: { tier: 'none', expiresAt: 0, lifetime: false },
     daily: { last: '', streak: 0 },
     settings: { friendRequests: 'everyone' },
     profileColors: null,

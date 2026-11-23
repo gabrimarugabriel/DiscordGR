@@ -3,6 +3,7 @@ const authState = { regMode: 'fixed', recMode: 'fixed', expMode: 'temp', ticket:
 
 function showAuthForm(name) {
   ['login', 'register', 'recover', 'expired'].forEach(n => $(`#form-${n}`).classList.toggle('hidden', n !== name));
+  if (name !== 'login') $('#login-totp-field')?.classList.add('hidden');
   $('#auth-credentials').classList.add('hidden');
   const f = $(`#form-${name} input`);
   if (f) setTimeout(() => f.focus(), 20);
@@ -173,9 +174,18 @@ function initAuth() {
     setBusy(form, true);
     if (!(await ensureConnected())) return setBusy(form, false);
     authState.remember = $('#login-remember').checked;
-    const res = await rpc('auth:login', { id: $('#login-id').value, password: $('#login-password').value }, { silent: true });
+    const field2fa = $('#login-totp-field');
+    const code2fa = field2fa.classList.contains('hidden') ? '' : $('#login-totp').value.trim();
+    const res = await rpc('auth:login', { id: $('#login-id').value, password: $('#login-password').value, totp: code2fa }, { silent: true });
     setBusy(form, false);
     if (res.banned) return showBanScreen(res.banned);
+    if (res.needsTotp) {
+      field2fa.classList.remove('hidden');
+      $('#login-totp').value = '';
+      toast(res.error, 'error');
+      $('#login-totp').focus();
+      return;
+    }
     if (!res.ok) return toast(res.error || 'Não foi possível entrar.', 'error');
     if (res.passwordExpired) { authState.ticket = res.ticket; return showAuthForm('expired'); }
     saveToken(res.token, authState.remember);

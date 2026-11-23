@@ -8,11 +8,16 @@
     "dev": "node --watch server.js",
     "start": "electron .",
     "build": "electron-builder --win",
-    "banco": "node scripts/banco.js"
+    "banco": "node scripts/banco.js",
+    "test": "node tests/persistencia.js && node tests/integracao.js && node tests/durabilidade.js",
+    "test:persistencia": "node tests/persistencia.js",
+    "test:integracao": "node tests/integracao.js",
+    "test:durabilidade": "node tests/durabilidade.js"
   },
   "dependencies": {
-    "cors": "^2.8.5",
+    "compression": "^1.8.2",
     "express": "^4.19.2",
+    "selfsigned": "^5.5.0",
     "socket.io": "^4.7.5",
     "socket.io-client": "^4.7.5"
   },
@@ -43,10 +48,10 @@
     "serverUrl": "http://localhost:3000"
   },
   "optionalDependencies": {
-    "sharp": "^0.35.5",
-    "nsfwjs": "^4.3.0",
-    "@tensorflow/tfjs": "^4.22.0",
     "@huggingface/transformers": "^4.3.2",
-    "better-sqlite3": "^12.4.1"
+    "@tensorflow/tfjs": "^4.22.0",
+    "better-sqlite3": "^12.4.1",
+    "nsfwjs": "^4.3.0",
+    "sharp": "^0.35.5"
   }
 }

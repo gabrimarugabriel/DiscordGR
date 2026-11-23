@@ -17,7 +17,19 @@ const voice = {
   canStream: false,
   watching: null
 };
-const rtcConfig = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }] };
+const FALLBACK_ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+// O servidor manda a lista (STUN + TURN com credencial temporal) no login.
+function rtcConfig() {
+  return { iceServers: (S.iceServers && S.iceServers.length) ? S.iceServers : FALLBACK_ICE };
+}
+async function refreshIceServers() {
+  try {
+    const r = await fetch(`${S.serverUrl}/api/voice?t=${encodeURIComponent(S.token || '')}`);
+    if (!r.ok) return;
+    const j = await r.json();
+    if (j.iceServers && j.iceServers.length) S.iceServers = j.iceServers;
+  } catch {}
+}
 
 const QUALITIES = [
   { id: '720p30', h: 720, w: 1280, fps: 30, label: '720p · 30 fps', bitrate: 2500000 },
@@ -104,7 +116,7 @@ function uidOfSocket(socketId) {
 
 function getPeer(socketId, uid) {
   if (voice.peers.has(socketId)) return voice.peers.get(socketId);
-  const pc = new RTCPeerConnection(rtcConfig);
+  const pc = new RTCPeerConnection(rtcConfig());
   const peer = { pc, uid: uid || uidOfSocket(socketId), polite: S.socket.id > socketId, makingOffer: false, ignoreOffer: false };
   voice.peers.set(socketId, peer);
   if (voice.localStream) voice.localStream.getTracks().forEach(t => pc.addTrack(t, voice.localStream));

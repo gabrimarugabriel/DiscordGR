@@ -173,15 +173,20 @@ function openDatabase() {
     try { fs.renameSync(DB_PATH, bad); } catch {}
     for (const ext of ['-wal', '-shm']) try { fs.renameSync(DB_PATH + ext, bad + ext); } catch {}
     console.error(`[banco] O banco estava danificado (${err.message}). Cópia guardada em ${bad}.`);
-    // tenta os backups do mais novo para o mais antigo, validando cada um antes de restaurar
+    // tenta os backups do mais novo para o mais antigo, validando cada um antes de restaurar.
+    // Se o disco principal morreu, o espelho (outro disco/pasta) entra na fila também.
+    const candidates = [
+      ...listDirBackups(BACKUP_DIR).filter(n => n.endsWith('.db')).map(name => ({ name, dir: BACKUP_DIR })),
+      ...(BACKUP_MIRROR ? listDirBackups(BACKUP_MIRROR).filter(n => n.endsWith('.db')).map(name => ({ name, dir: BACKUP_MIRROR })) : [])
+    ];
     let restored = null;
-    for (const name of listDirBackups(BACKUP_DIR).filter(n => n.endsWith('.db'))) {
-      const src = path.join(BACKUP_DIR, name);
+    for (const { name, dir } of candidates) {
+      const src = path.join(dir, name);
       if (!verifyDbFile(driver.open, src)) {
-        console.error(`[banco] O backup ${name} também está inválido. Tentando o anterior.`);
+        console.error(`[banco] O backup ${name} (${path.basename(dir)}) também está inválido. Tentando o anterior.`);
         continue;
       }
-      try { fs.copyFileSync(src, DB_PATH); restored = name; break; } catch (e) { console.error(`[banco] Não deu para restaurar ${name}: ${e.message}`); }
+      try { fs.copyFileSync(src, DB_PATH); restored = `${path.basename(dir)}/${name}`; break; } catch (e) { console.error(`[banco] Não deu para restaurar ${name}: ${e.message}`); }
     }
     if (restored) console.error(`[banco] Restaurado o backup ${restored}.`);
     else console.error('[banco] Nenhum backup válido encontrado — o servidor vai começar com um banco vazio.');
@@ -218,7 +223,9 @@ function createPersistence(ctx) {
       upsert: conn.prepare(`INSERT INTO ${t.name} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})
         ON CONFLICT(chave) DO UPDATE SET ${cols.slice(1).map(c => `${c} = excluded.${c}`).join(', ')}`),
       del: conn.prepare(`DELETE FROM ${t.name} WHERE chave = ?`),
-      all: conn.prepare(`SELECT * FROM ${t.name} ORDER BY pos, rowid`)
+      // mensagens usam o rowid (ordem de inserção, estável) para não precisar
+      // reescrever a posição de todo o histórico quando o canal é podado
+      all: conn.prepare(`SELECT * FROM ${t.name} ORDER BY ${t.name === 'mensagens' ? 'rowid' : 'pos, rowid'}`)
     };
   }
 
@@ -258,25 +265,115 @@ function createPersistence(ctx) {
 
   // ---------- gravação ----------
   let lastError = null;
-  function save(db) {
+  const tableByName = new Map(tables.map(t => [t.name, t]));
+  // marcações vindas do servidor: mensagem editada, reação, fixada...
+  const pendingMsgMarks = new Set();
+  // estado incremental das mensagens: evita re-serializar o histórico inteiro a cada gravação
+  const msgState = new Map();   // canal -> { ids: string[], idSet: Set }
+  const msgKeys = new Map();    // canal -> Set(chave já gravada)
+  let forceFullScan = true;
+
+  function markMessage(channelId, messageId) {
+    if (channelId === null || channelId === undefined) return;
+    if (messageId === null || messageId === undefined) return;
+    pendingMsgMarks.add(`${channelId}/${String(messageId)}`);
+  }
+
+  const deleteOp = (table, key) => () => {
+    stmts[table].del.run(key);
+    written.get(table).delete(key);
+  };
+
+  function rowOp(table, key, pos, value, cols) {
+    const cache = written.get(table);
+    const dados = JSON.stringify(value);
+    const colVals = stmts[table].cols.map(c => sqlVal(cols[c]));
+    const sig = pos + '|' + JSON.stringify(colVals) + '|' + dados;
+    if (cache.get(key) === sig) return null;
+    return () => {
+      stmts[table].upsert.run(key, pos, ...colVals, dados);
+      cache.set(key, sig);
+      if (table === 'usuarios') userCols.set(key, pick(cols, EDITABLE_USER_COLS));
+    };
+  }
+
+  // Só grava as mensagens novas/alteradas. O histórico parado não custa CPU.
+  function collectMessageOps(db, fullScan) {
+    const t = tableByName.get('mensagens');
+    const ops = [];
+    const src = db.messages || {};
+    for (const [canal, raw] of Object.entries(src)) {
+      const list = raw || [];
+      let keys = msgKeys.get(canal);
+      if (!keys) { keys = new Set(); msgKeys.set(canal, keys); }
+      const st = msgState.get(canal);
+      const ids = list.map(m => String(m.id));
+      const idSet = new Set(ids);
+      const writeIndexes = new Set();
+      const removed = new Set();
+
+      if (fullScan || forceFullScan || !st) {
+        for (let i = 0; i < list.length; i++) writeIndexes.add(i);
+        for (const key of keys) if (!idSet.has(key.slice(canal.length + 1))) removed.add(key);
+      } else {
+        const prevLen = st.ids.length;
+        // caso comum: nada mudou ou só chegaram mensagens no fim
+        if (prevLen <= ids.length && (prevLen === 0 || ids[prevLen - 1] === st.ids[prevLen - 1])) {
+          for (let i = prevLen; i < list.length; i++) writeIndexes.add(i);
+        } else {
+          // mudou no meio (edição estrutural, poda, apagamento): compara conjuntos de IDs
+          for (let i = 0; i < ids.length; i++) if (!st.idSet.has(ids[i])) writeIndexes.add(i);
+          for (const id of st.ids) if (!idSet.has(id)) removed.add(`${canal}/${id}`);
+        }
+      }
+
+      // linhas marcadas explicitamente (editar, reagir, fixar)
+      for (const key of pendingMsgMarks) {
+        if (!key.startsWith(canal + '/')) continue;
+        const id = key.slice(canal.length + 1);
+        const idx = ids.indexOf(id);
+        if (idx >= 0) writeIndexes.add(idx);
+        else removed.add(key);
+      }
+
+      for (const key of removed) { if (keys.has(key)) { ops.push(deleteOp('mensagens', key)); keys.delete(key); } }
+      for (const i of writeIndexes) {
+        const m = list[i];
+        if (!m || m.id === null || m.id === undefined) continue;
+        const key = `${canal}/${m.id}`;
+        const op = rowOp('mensagens', key, 0, m, t.row(m, canal));
+        if (op) ops.push(op);
+        keys.add(key);
+      }
+      for (const id of ids) keys.add(`${canal}/${id}`);
+      msgState.set(canal, { ids, idSet });
+    }
+    // canais que deixaram de existir
+    for (const [canal, keys] of [...msgKeys]) {
+      if (src[canal]) continue;
+      for (const key of keys) ops.push(deleteOp('mensagens', key));
+      msgKeys.delete(canal);
+      msgState.delete(canal);
+    }
+    pendingMsgMarks.clear();
+    return ops;
+  }
+
+  function save(db, opts = {}) {
+    const fullScan = !!opts.full;
     const ops = [];
     for (const t of tables) {
+      if (t.name === 'mensagens') { for (const op of collectMessageOps(db, fullScan)) ops.push(op); continue; }
       const cache = written.get(t.name);
       const seen = new Set();
       for (const [key, pos, value, cols] of entriesOf(t, db)) {
         seen.add(key);
-        const dados = JSON.stringify(value);
-        const colVals = stmts[t.name].cols.map(c => sqlVal(cols[c]));
-        const sig = pos + '|' + JSON.stringify(colVals) + '|' + dados;
-        if (cache.get(key) === sig) continue;
-        ops.push(() => {
-          stmts[t.name].upsert.run(key, pos, ...colVals, dados);
-          cache.set(key, sig);
-          if (t.name === 'usuarios') userCols.set(key, pick(cols, EDITABLE_USER_COLS));
-        });
+        const op = rowOp(t.name, key, pos, value, cols);
+        if (op) ops.push(op);
       }
-      for (const key of [...cache.keys()]) if (!seen.has(key)) ops.push(() => { stmts[t.name].del.run(key); cache.delete(key); });
+      for (const key of [...cache.keys()]) if (!seen.has(key)) ops.push(deleteOp(t.name, key));
     }
+    forceFullScan = false;
     if (!ops.length) return 0;
     conn.exec('BEGIN IMMEDIATE');
     try {
@@ -287,6 +384,10 @@ function createPersistence(ctx) {
       try { conn.exec('ROLLBACK'); } catch {}
       // o cache pode ter ficado adiantado: limpa para regravar tudo na próxima
       for (const c of written.values()) for (const k of c.keys()) c.set(k, null);
+      msgState.clear();
+      msgKeys.clear();
+      pendingMsgMarks.clear();
+      forceFullScan = true;
       lastError = err;
       throw err;
     }
@@ -360,7 +461,7 @@ function createPersistence(ctx) {
   return {
     driver, path: DB_PATH, dataDir: DATA_DIR, backupDir: BACKUP_DIR,
     keepBackups: KEEP_BACKUPS, backupMirror: BACKUP_MIRROR,
-    isEmpty, load, save, pollExternal, backup, listBackups, counts, close, integrity, checkpoint,
+    isEmpty, load, save, pollExternal, backup, listBackups, counts, close, integrity, checkpoint, markMessage,
     get lastError() { return lastError; }
   };
 }
@@ -403,11 +504,15 @@ function createJsonFallback() {
       const bad = JSON_FALLBACK + '.danificado-' + Date.now();
       try { fs.renameSync(JSON_FALLBACK, bad); } catch {}
       console.error(`[banco] O arquivo JSON estava ilegível (${err.message}). Cópia guardada em ${bad}.`);
-      for (const name of listDirBackups(BACKUP_DIR).filter(n => n.endsWith('.json'))) {
+      const candidates = [
+        ...listDirBackups(BACKUP_DIR).filter(n => n.endsWith('.json')).map(name => path.join(BACKUP_DIR, name)),
+        ...(BACKUP_MIRROR ? listDirBackups(BACKUP_MIRROR).filter(n => n.endsWith('.json')).map(name => path.join(BACKUP_MIRROR, name)) : [])
+      ];
+      for (const file of candidates) {
         try {
-          const value = JSON.parse(fs.readFileSync(path.join(BACKUP_DIR, name), 'utf-8'));
-          fs.copyFileSync(path.join(BACKUP_DIR, name), JSON_FALLBACK);
-          console.error(`[banco] Restaurado o backup ${name}.`);
+          const value = JSON.parse(fs.readFileSync(file, 'utf-8'));
+          fs.copyFileSync(file, JSON_FALLBACK);
+          console.error(`[banco] Restaurado o backup ${path.basename(file)} (${path.basename(path.dirname(file))}).`);
           return value;
         } catch {}
       }
@@ -452,7 +557,7 @@ function createJsonFallback() {
     driver: 'json', path: JSON_FALLBACK, dataDir: DATA_DIR, backupDir: BACKUP_DIR,
     keepBackups: KEEP_BACKUPS, backupMirror: BACKUP_MIRROR,
     load, save, backup, pollExternal: () => [], listBackups, counts: () => null,
-    integrity: () => true, checkpoint: () => true, close() {}
+    integrity: () => true, checkpoint: () => true, markMessage() {}, close() {}
   };
 }
 

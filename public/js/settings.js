@@ -143,8 +143,17 @@ function settingsSecurity(box) {
     <section class="set-sec">
       <h3>Códigos de recuperação</h3>
       <p class="muted">Servem para entrar se você esquecer a senha. Restam <b>${me.recoveryCodesLeft}</b> de 8. Gerar novos invalida os antigos.</p>
-      <div class="row gap"><input type="password" id="sec-codes-pw" placeholder="Senha atual" autocomplete="current-password" /><button class="btn" id="sec-codes">${icon('key-round', 16)} Gerar novos códigos</button></div>
+      <div class="row gap"><input type="password" id="sec-codes-pw" placeholder="Senha atual" autocomplete="current-password" /><button class="btn" id="sec-codes">${icon('lock', 16)} Gerar novos códigos</button></div>
       <div id="sec-codes-out"></div>
+    </section>
+    <section class="set-sec">
+      <div class="row between"><h3>Verificação em duas etapas</h3><span class="muted small">${me.totpEnabled ? 'Ativada' : 'Desativada'}</span></div>
+      <p class="muted">${me.totpEnabled ? `Restam <b>${me.totpCodesLeft}</b> códigos de recuperação 2FA. Eles entram no lugar do código do app se você perder o celular.` : 'Exige um código do seu celular além da senha. Funciona com Google Authenticator, Aegis, Authy ou 1Password.'}</p>
+      <div class="row gap">
+        ${me.totpEnabled
+          ? `<input type="password" id="totp-pw" placeholder="Senha atual" autocomplete="current-password" /><input id="totp-code" inputmode="text" maxlength="20" placeholder="Código 2FA" /><button class="btn" id="totp-newcodes">Novos códigos</button><button class="btn danger" id="totp-off">Desativar</button>`
+          : `<button class="btn primary" id="totp-start">${icon('lock', 16)} Ativar 2FA</button>`}
+      </div>
     </section>
     <section class="set-sec">
       <div class="row between"><h3>Aparelhos conectados</h3><button class="btn sm danger" id="sec-revoke-all">Desconectar todos os outros</button></div>
@@ -169,10 +178,55 @@ function settingsSecurity(box) {
     $('#sec-codes-out').innerHTML = `<div class="codes"><div class="code-grid">${res.codes.map(c => `<code>${esc(c)}</code>`).join('')}</div><button class="btn sm" id="sec-codes-dl">${icon('download', 15)} Baixar .txt</button></div>`;
     $('#sec-codes-dl').onclick = () => download(`discordgr-codigos-${me.id}.txt`, `DiscordGR — códigos de recuperação da conta #${me.id}\n\n${res.codes.join('\n')}`);
   };
+  if (me.totpEnabled) {
+    $('#totp-newcodes').onclick = async () => {
+      const res = await rpc('security:totp-codes', { password: $('#totp-pw').value, code: $('#totp-code').value });
+      if (!res.ok) return;
+      $('#totp-pw').value = ''; $('#totp-code').value = '';
+      showTotpCodes(res.codes);
+    };
+    $('#totp-off').onclick = async () => {
+      if (!await confirmDialog('Desativar 2FA', 'Sua conta ficará protegida somente pela senha.', { ok: 'Desativar', danger: true })) return;
+      const res = await rpc('security:totp-disable', { password: $('#totp-pw').value, code: $('#totp-code').value });
+      if (!res.ok) return;
+      toast(res.text); showSettingsTab('security');
+    };
+  } else $('#totp-start').onclick = async () => {
+    const res = await rpc('security:totp-start');
+    if (!res.ok) return;
+    openModal({
+      title: 'Ativar verificação em duas etapas', size: 'sm', dismissable: false,
+      body: `<p class="muted">Escaneie o código com o app de autenticação, ou digite a chave manualmente.</p>
+        <div class="secret-row"><code class="secret">${esc(res.secret)}</code><button class="btn sm" id="totp-copy">${icon('copy', 15)}</button></div>
+        <p class="muted small">Link para apps que importam: <code>${esc(res.uri)}</code></p>
+        <label class="field"><span>Código de 6 dígitos do app</span><input id="totp-verify" inputmode="numeric" maxlength="6" placeholder="000000" /></label>`,
+      onMount: (m) => { m.el.querySelector('#totp-copy').onclick = () => copyText(res.secret, 'Chave copiada.'); },
+      actions: [
+        { label: 'Cancelar' },
+        { label: 'Ativar', kind: 'primary', fn: async (m) => {
+          const r = await rpc('security:totp-enable', { code: m.el.querySelector('#totp-verify').value.trim() });
+          if (!r.ok) return false;
+          showTotpCodes(r.codes);
+          showSettingsTab('security');
+        } }
+      ]
+    });
+  };
   $('#sec-revoke-all').onclick = async () => {
     if (await confirmDialog('Desconectar aparelhos', 'Todos os outros aparelhos vão precisar entrar de novo.', { ok: 'Desconectar', danger: true })) { await rpc('security:revoke', { id: 'all' }); loadSessions(); }
   };
   loadSessions();
+}
+
+function showTotpCodes(codes) {
+  openModal({
+    title: 'Códigos de recuperação 2FA', size: 'sm', dismissable: false,
+    body: `<p class="muted">Guarde estes códigos em lugar seguro. Cada um funciona uma vez, no lugar do código do app.</p>
+      <div class="codes"><div class="code-grid">${codes.map(c => `<code>${esc(c)}</code>`).join('')}</div>
+      <button class="btn sm" id="totp-dl">${icon('download', 15)} Baixar .txt</button></div>`,
+    onMount: (m) => m.el.querySelector('#totp-dl').onclick = () => download(`discordgr-2fa-${S.me.id}.txt`, `DiscordGR — códigos 2FA da conta #${S.me.id}\n\n${codes.join('\n')}`),
+    actions: [{ label: 'Guardei', kind: 'primary' }]
+  });
 }
 
 async function loadSessions() {

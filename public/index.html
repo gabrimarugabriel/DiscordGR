@@ -30,6 +30,9 @@
         <label class="field"><span>Senha</span>
           <div class="pw-wrap"><input id="login-password" type="password" autocomplete="current-password" required /><button type="button" class="ghost-icon" data-toggle-pw="login-password" data-icon="eye" aria-label="Mostrar senha"></button></div>
         </label>
+        <label class="field hidden" id="login-totp-field"><span>Código de verificação (2FA)</span>
+          <input id="login-totp" inputmode="text" autocomplete="one-time-code" maxlength="20" placeholder="000000 ou código de recuperação" />
+        </label>
         <label class="check"><input id="login-remember" type="checkbox" checked /> Manter conectado neste computador</label>
         <button class="btn primary wide" type="submit">Entrar</button>
         <div class="auth-links">

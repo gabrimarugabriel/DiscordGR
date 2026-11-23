@@ -15,6 +15,7 @@
 | Baseline Git + `.gitignore` | raiz | Permite reverter qualquer mudança com segurança |
 
 Teste feito: servidor sobe no Node 26, SQLite WAL, cabeçalhos e health respondendo.
+Agora existe bateria versionada: `npm test` (persistência, integração HTTP/Socket/2FA e durabilidade).
 
 ## Fase 1.5 — durabilidade do banco (feita)
 
@@ -25,7 +26,7 @@ Teste feito: servidor sobe no Node 26, SQLite WAL, cabeçalhos e health responde
 | Backup a cada **2 horas** (configurável) | Antes era a cada 6 h; agora a perda máxima cai para 2 h |
 | **48 backups** mantidos (configurável) | Antes eram 20 |
 | Todo backup é **verificado** com `quick_check` | Backup corrompido é descartado e o anterior é preservado |
-| Restauração em cascata | Se o banco corromper, tenta os backups do mais novo ao mais antigo até achar um válido |
+| Restauração em cascata | Se o banco corromper, tenta os backups do mais novo ao mais antigo até achar um válido — inclusive no espelho, se os backups locais sumirem |
 | Espelho opcional em outro drive | `DISCORDGR_BACKUP_ESPELHO=D:\backups-discordgr` |
 | `quick_check` periódico (12 h) e checkpoint do WAL (30 min) | Detecta problema antes de virar perda de dados |
 | CLI de emergência | `npm run banco -- --backup` e `npm run banco -- --verificar` |
@@ -44,6 +45,48 @@ Testes executados:
 3. Banco corrompido de propósito (8 KB zerados) → restaurado do backup, conta intacta.
 4. `--verificar` retornou `ok`; `--backup` criou cópia verificada e espelhada.
 
+## Fase 2 — performance (feita)
+
+| Mudança | Resultado medido |
+|---|---|
+| Persistência incremental de mensagens (`markMessage`) | ~29 ms → ~4,5 ms por gravação com 10 mil mensagens (**6,4x mais rápido**); varredura completa a cada 2 min como rede de segurança |
+| Ordem de leitura por `rowid` | Poda de canal deixou de reescrever a posição de todo o histórico |
+| `compression` (gzip) em JS/CSS/HTML | Respostas >1 KB saem comprimidas (teste verifica `Content-Encoding: gzip`) |
+| SHA-256 do instalador em `/api/version` e `/download.sha256` | Quem atualiza consegue conferir o arquivo baixado |
+
+Edição, reação, fixação, tópico, apagamento, poda e remoção de canal são validados reabrindo o banco do disco.
+
+## Fase 3 — contas e segurança (feita)
+
+- **2FA TOTP (RFC 6238)** de ponta a ponta: ativar pelo app autenticador, 8 códigos de recuperação de uso único, desativar só com senha + código, login passa a exigir o 2º fator. O segredo **nunca** é enviado ao cliente (teste verifica).
+- Alerta no próprio app quando há acesso de novo IP/dispositivo.
+- CORS restrito: origem da própria página, `localhost` e o app Electron continuam funcionando; origens estranhas não recebem `Access-Control-Allow-Origin` e nem conectam no Socket.IO (`allowRequest`).
+- Instalador com hash SHA-256 publicado e exibido na barra de atualização.
+
+## Fase 4 — rede e voz (feita)
+
+- **HTTPS opcional embutido**: `DISCORDGR_HTTPS=1` cria certificado autoassinado válido por 2 anos, com SAN para `localhost`, IP da LAN e nome da máquina. O HTTP continua ligado para o Electron.
+- **Socket.IO no listener HTTPS** (`io.attach`): mesma lógica, mesma conta, sem duplicar código.
+- **STUN/TURN configurável**: `/api/voice` entrega credenciais TURN temporárias (modo `use-auth-secret` do coturn, HMAC-SHA1 com TTL) ou usuário/senha fixos. O cliente usa a lista enviada pelo servidor e só cai no STUN padrão se não receber nada.
+- `/api/health` agora informa `https` e `turn`.
+
+Variáveis novas:
+
+```bash
+DISCORDGR_ORIGENS="https://chat.exemplo.com"   # origens CORS/Socket além da própria página
+DISCORDGR_HTTPS=1                               # sobe HTTPS na porta 3443
+DISCORDGR_HTTPS_PORTA=3443
+DISCORDGR_TLS_CERT=C:\caminho\cert.pem          # opcional: usa certificado próprio
+DISCORDGR_TLS_KEY=C:\caminho\key.pem
+DISCORDGR_STUN="stun:stun.l.google.com:19302"   # substitui o padrão
+DISCORDGR_TURN_URLS="turn:voz.exemplo.com:3478"
+DISCORDGR_TURN_SECRET="segredo-do-coturn"        # recomendado: credencial temporária
+DISCORDGR_TURN_TTL=3600
+# ou, em vez de SECRET:
+DISCORDGR_TURN_USER="usuario"
+DISCORDGR_TURN_PASS="senha"
+```
+
 ## O que o app já faz bem (não mexer)
 
 - Senhas com `scrypt` + salt e comparação `timingSafeEqual` (`server/store.js`).
@@ -57,34 +100,36 @@ Testes executados:
 
 | # | Problema | Impacto | Correção |
 |---|---|---|---|
-| 1 | `save()` percorre e re-serializa **todas** as linhas do banco a cada gravação (`server/database.js`) | CPU cresce com o total de mensagens; cada mensagem enviada custa O(n) | Marcar linhas/canais sujos e gravar só o que mudou |
-| 2 | Não há HTTPS | Fora de `localhost`, o navegador bloqueia microfone/câmera (contexto seguro) | TLS embutido ou proxy (Caddy) |
-| 3 | Sem servidor TURN | Chamadas falham entre redes/NAT diferentes (só STUN) | `coturn` + configuração no cliente |
-| 4 | `server.js` com ~2.500 linhas | Difícil manter, testar e evoluir | Extrair módulos (auth, chat, voz, admin, loja) |
-| 5 | Sem testes automatizados | Qualquer mudança é roleta-russa | Smoke tests + CI |
+| 1 | ~~`save()` percorre e re-serializa todas as linhas~~ | **Resolvido:** incremental (~6x no teste) | `markMessage` + varredura periódica |
+| 2 | ~~Não há HTTPS~~ | **Resolvido:** listener TLS opcional | `DISCORDGR_HTTPS=1` |
+| 3 | ~~Sem servidor TURN~~ | **Resolvido no app:** configuração e credenciais entregues ao cliente | Falta subir `coturn` na sua máquina |
+| 4 | `server.js` com ~2.800 linhas | Difícil manter, testar e evoluir | Extrair módulos (auth, chat, voz, admin, loja) |
+| 5 | ~~Sem testes automatizados~~ | **Resolvido localmente:** `npm test` | Falta CI (GitHub Actions) |
 | 6 | Moderação lê até 150 MB em RAM de uma vez | Pico de memória por upload | Limite menor ou análise em streaming/worker |
-| 7 | `cors()` liberado para qualquer origem | Superfície desnecessária | Lista de origens permitidas |
-| 8 | Sem 2FA | Conta protegida só por senha | TOTP + códigos de recuperação |
-| 9 | Instalador baixado por HTTP sem integridade | Atualização pode ser adulterada | Publicar SHA-256 e verificar antes de instalar |
+| 7 | ~~`cors()` liberado para qualquer origem~~ | **Resolvido** | Lista de origens + `allowRequest` |
+| 8 | ~~Sem 2FA~~ | **Resolvido** | TOTP + códigos de recuperação |
+| 9 | Instalador sem integridade | **Parcial:** SHA-256 publicado e mostrado | Verificar automaticamente no instalador |
 | 10 | Busca só no cliente | Não acha mensagens fora da janela carregada | Índice de busca no servidor (SQLite FTS) |
 
 ## Roadmap
 
 ### Fase 2 — Performance
-- Persistência incremental (dirty tracking) no `database.js`.
-- Compressão gzip/brotli para JS/CSS/HTML.
-- Busca no servidor com FTS5 e paginação real.
-- Debounce de presença e broadcasts.
+- [x] Persistência incremental (dirty tracking) no `database.js`.
+- [x] Compressão gzip para JS/CSS/HTML.
+- [x] Hash do instalador publicado.
+- [ ] Busca no servidor com FTS5 e paginação real.
+- [ ] Debounce de presença e broadcasts.
 
 ### Fase 3 — Contas e segurança
-- 2FA (TOTP) com códigos de recuperação.
-- Alerta de novo login (IP/dispositivo) e histórico de sessões.
-- CORS restrito, limite HTTP global, verificação de integridade das atualizações.
+- [x] 2FA (TOTP) com códigos de recuperação.
+- [x] Alerta de novo login (IP/dispositivo) e histórico de sessões.
+- [x] CORS restrito no HTTP e no Socket.IO.
+- [ ] Verificação automática do SHA-256 pelo instalador.
 
 ### Fase 4 — Rede e chamadas
-- HTTPS com certificado local ou proxy.
-- TURN próprio para voz funcionar fora da LAN.
-- Métricas de qualidade (RTT, perda, jitter) na call.
+- [x] HTTPS com certificado local autoassinado (ou certificado próprio).
+- [x] Cliente pronto para TURN com credencial temporária (falta o servidor coturn).
+- [ ] Métricas de qualidade (RTT, perda, jitter) na call.
 
 ### Fase 5 — Produto
 - PWA instalável + layout mobile.
@@ -93,9 +138,23 @@ Testes executados:
 - Recursos que o Discord não tem: identidade por ID, moderação offline, temas por comunidade.
 
 ### Fase 6 — Engenharia
-- Modularizar `server.js`.
-- Testes de integração dos fluxos críticos (login, mensagem, permissões, upload).
-- Docker + CI + observabilidade.
+- [ ] Modularizar `server.js`.
+- [x] Testes de integração dos fluxos críticos (login, mensagem, 2FA, HTTPS, CORS, banco).
+- [ ] Docker + CI + observabilidade.
+
+## Como testar
+
+```bash
+npm test                 # bateria completa (usa pastas temporárias, não toca no banco real)
+npm run test:persistencia
+npm run test:integracao
+npm run test:durabilidade
+npm run banco -- --verificar
+npm run banco -- --backup
+```
+
+Os testes sobem o servidor em portas altas com `DISCORDGR_DADOS` temporário, matam o
+processo com `SIGKILL`, corrompem o arquivo de propósito e conferem a restauração pelo espelho.
 
 ## Como reverter
 

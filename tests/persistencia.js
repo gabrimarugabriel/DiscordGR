@@ -1,0 +1,96 @@
+// Teste de durabilidade e performance do banco (roda com `npm test`).
+// 1) mede save() incremental contra a varredura completa antiga;
+// 2) edita, reage, fixa, apaga, poda e remove canais;
+// 3) reabre o arquivo e confere que tudo chegou ao disco.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dgr-persist-'));
+process.env.DISCORDGR_DADOS = DIR;
+const database = require('../server/database');
+
+const ctx = { isAdmin: () => false, isBanned: () => false };
+const user = {
+  id: '1', displayName: 'Teste', createdAt: 1, lastSeen: 1, points: 2000, xp: 0,
+  inventory: [], equipped: {}, friends: [], incoming: [], outgoing: [], blocked: [], notes: {}, dms: [],
+  recoveryCodes: [], gr: { tier: 'none', expiresAt: 0, lifetime: false }, daily: { last: '', streak: 0 },
+  settings: { friendRequests: 'everyone' }, profileColors: null, ips: [], devices: [], globalMuteUntil: 0, notices: [],
+  password: { hash: 'a'.repeat(32) + ':' + 'b'.repeat(128), mode: 'fixed', expiresAt: 0, history: [], changedAt: 1 }
+};
+const TOTAL = 10000;
+const messages = Array.from({ length: TOTAL }, (_, i) => ({
+  id: 'm' + String(i).padStart(6, '0'), channelId: 'geral', authorId: '1', content: 'Mensagem ' + i,
+  attachments: [], reactions: {}, thread: [], createdAt: 1700000000000 + i
+}));
+const db = {
+  meta: { nextUserId: 2, createdAt: Date.now() }, users: { '1': user }, sessions: {},
+  messages: { geral: messages }, uploads: {}, servers: [], groups: [], reports: [],
+  platformBans: [], adminLog: [], shopItems: [], flags: []
+};
+
+let p = database.createPersistence(ctx);
+if (!p) throw new Error('SQLite indisponível neste Node.js');
+p.save(db);
+
+function measure(fn, n = 8) {
+  const t0 = process.hrtime.bigint();
+  for (let i = 0; i < n; i++) fn(i);
+  return Number(process.hrtime.bigint() - t0) / 1e6 / n;
+}
+const oldMs = measure(() => p.save(db, { full: true }));
+const newMs = measure((i) => {
+  db.messages.geral.push({ id: 'nova' + i, channelId: 'geral', authorId: '1', content: 'nova', createdAt: Date.now() });
+  p.save(db);
+});
+console.log(`  mensagens: ${TOTAL} | varredura antiga: ${oldMs.toFixed(1)} ms | incremental: ${newMs.toFixed(1)} ms (${(oldMs / Math.max(newMs, 0.01)).toFixed(1)}x)`);
+
+const tail = db.messages.geral.length;
+const ids = Object.fromEntries(Object.entries({ editada: tail - 5, reacao: tail - 4, fixada: tail - 3, topico: tail - 2, apagada: tail - 1 }).map(([k, i]) => [k, db.messages.geral[i].id]));
+for (const m of db.messages.geral) {
+  if (m.id === ids.editada) m.content = 'EDITADA';
+  if (m.id === ids.reacao) m.reactions = { '🔥': ['1'] };
+  if (m.id === ids.fixada) m.pinned = true;
+  if (m.id === ids.topico) m.thread = [{ id: 't1', authorId: '1', content: 'resposta', createdAt: 1 }];
+  if (Object.values(ids).includes(m.id)) p.markMessage('geral', m.id);
+}
+db.messages.geral.splice(db.messages.geral.findIndex(m => m.id === ids.apagada), 1);
+p.save(db);
+p.close();
+
+let checks = {};
+p = database.createPersistence(ctx);
+{
+  const list = p.load().db.messages.geral;
+  const byId = new Map(list.map(m => [m.id, m]));
+  checks = {
+    edicao: byId.get(ids.editada)?.content === 'EDITADA',
+    reacao: byId.get(ids.reacao)?.reactions?.['🔥']?.[0] === '1',
+    fixacao: byId.get(ids.fixada)?.pinned === true,
+    topico: byId.get(ids.topico)?.thread?.[0]?.content === 'resposta',
+    exclusao: !byId.has(ids.apagada)
+  };
+}
+db.messages.temp = [{ id: 'x1', authorId: '1', content: 'temporária', createdAt: 1 }];
+p.save(db);
+db.messages.geral = db.messages.geral.slice(-5000);
+delete db.messages.temp;
+p.save(db);
+p.close();
+
+p = database.createPersistence(ctx);
+{
+  const loaded = p.load().db;
+  const list = loaded.messages.geral;
+  Object.assign(checks, {
+    poda: list.length === 5000 && list.some(m => m.id === ids.editada),
+    canalRemovido: !loaded.messages.temp,
+    ordem: list.every((m, i) => i === 0 || m.id >= list[i - 1].id || m.id.startsWith('nova'))
+  });
+}
+p.close();
+
+const falhas = Object.entries(checks).filter(([, v]) => !v).map(([k]) => k);
+try { fs.rmSync(DIR, { recursive: true, force: true }); } catch {}
+if (falhas.length) { console.error('  FALHOU:', falhas.join(', ')); process.exit(1); }
+console.log('  persistência: OK (' + Object.keys(checks).length + ' verificações)');

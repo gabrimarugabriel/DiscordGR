@@ -13,6 +13,7 @@ function bootApp(data) {
   S.games = data.games;
   S.fileLimitMB = data.me.fileLimitMB || data.fileLimitMB || 500;
   S.installer = data.installer;
+  S.installerHash = data.installerHash;
   // sistema de atualização: guarda a versão com que esta tela foi carregada
   if (!S.loadedVersion) S.loadedVersion = data.appVersion;
   else if (data.appVersion !== S.loadedVersion) updateAvailable();
@@ -21,6 +22,8 @@ function bootApp(data) {
   renderAnnouncement();
   (data.notices || []).forEach(showNotice);
   S.voiceStates = data.voiceStates || {};
+  S.iceServers = data.voice?.iceServers || null;
+  refreshIceServers();
   S.ready = true;
   $('#auth').classList.add('hidden');
   $('#app').classList.remove('hidden');
@@ -574,9 +577,10 @@ function checkShellVersion(minShell) {
   const bar = document.createElement('div');
   bar.id = 'shell-bar';
   bar.className = 'update-bar shell';
-  bar.innerHTML = `${icon('download', 16)}<span>Tem uma versão nova do aplicativo para instalar.</span>${S.installer ? `<a class="btn sm primary" href="${esc(S.serverUrl + S.installer)}" target="_blank" rel="noopener">Baixar instalador</a>` : ''}<button class="ghost-icon xs" id="shell-close">${icon('x', 14)}</button>`;
+  bar.innerHTML = `${icon('download', 16)}<span>Tem uma versão nova do aplicativo para instalar.${S.installerHash ? ` <span class="muted small">SHA-256: <code>${esc(S.installerHash.slice(0, 16))}…</code> <button class="link" id="shell-hash">copiar</button></span>` : ''}</span>${S.installer ? `<a class="btn sm primary" href="${esc(S.serverUrl + S.installer)}" target="_blank" rel="noopener">Baixar instalador</a>` : ''}<button class="ghost-icon xs" id="shell-close">${icon('x', 14)}</button>`;
   document.body.appendChild(bar);
   $('#shell-close').onclick = () => bar.remove();
+  if (S.installerHash && $('#shell-hash')) $('#shell-hash').onclick = () => copyText(S.installerHash, 'SHA-256 copiado. Confira no arquivo baixado com: certutil -hashfile instalador.exe SHA256');
 }
 
 // ---------------- comunicados e avisos da equipe ----------------

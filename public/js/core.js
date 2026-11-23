@@ -34,6 +34,7 @@ const S = {
   channelCache: new Map(),   // channelId -> {list, hasMore}
   unread: new Map(),         // channelId -> {count, mention, serverId}
   voiceStates: {},           // channelId -> [{socketId, uid, muted, deafened, streaming}]
+  iceServers: null,          // STUN/TURN enviados pelo servidor (voz fora da LAN)
   typing: new Map(),         // uid -> timeout
   ready: false
 };

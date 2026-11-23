@@ -8,3 +8,4 @@ db.json
 *.db-shm
 .env
 MIGRACAO-IDS.txt
+.modelos/

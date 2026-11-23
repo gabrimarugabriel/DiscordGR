@@ -1,10 +1,12 @@
 // DiscordGR — servidor (Express + Socket.IO)
 const express = require('express');
 const http = require('http');
+const https = require('https');
+const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const cors = require('cors');
+const compression = require('compression');
 const { Server } = require('socket.io');
 
 const store = require('./server/store');
@@ -54,13 +56,19 @@ function bootDatabase() {
 const { db, migrated, persist, importedFrom, pendingCols } = bootDatabase();
 
 let saveTimer = null, saveFailing = false, retryTimer = null;
+let lastFullScan = 0;
+const FULL_SCAN_EVERY = 2 * 60000;
 function writeNow() {
   clearTimeout(saveTimer);
   saveTimer = null;
   clearTimeout(retryTimer);
   retryTimer = null;
   try {
-    persist.save(db);
+    // de tempo em tempo, uma varredura completa serve de rede de segurança:
+    // se algum ponto do app esquecer de avisar sobre uma mudança, ela ainda vai para o disco
+    const full = Date.now() - lastFullScan > FULL_SCAN_EVERY;
+    persist.save(db, { full });
+    if (full) lastFullScan = Date.now();
     if (saveFailing) console.log('[banco] Gravação voltou ao normal.');
     saveFailing = false;
     return true;
@@ -115,6 +123,10 @@ const STATUSES = ['online', 'idle', 'dnd', 'invisible'];
 const PAGE = 50;
 // backup automático do banco: de quanto em quanto tempo (padrão: 2 h)
 const BACKUP_HOURS = Math.max(1, Number(process.env.DISCORDGR_BACKUP_HORAS) || 2);
+// HTTPS opcional na LAN: DISCORDGR_HTTPS=1 gera um certificado autoassinado
+const HTTPS_PORT = Number(process.env.DISCORDGR_HTTPS_PORTA) || 3443;
+const HTTPS_ENABLED = process.env.DISCORDGR_HTTPS === '1' || !!(process.env.DISCORDGR_TLS_CERT && process.env.DISCORDGR_TLS_KEY);
+let httpsListenerEnabled = false;
 
 // ====================== HTTP ======================
 const app = express();
@@ -142,7 +154,34 @@ app.use((req, res, next) => {
   ].join('; '));
   next();
 });
-app.use(cors());
+// Origens extras liberadas (a própria origem da página e o app Electron são sempre aceitos).
+// Ex.: DISCORDGR_ORIGENS="https://chat.exemplo.com,http://192.168.0.10:3000"
+const ALLOWED_ORIGINS = String(process.env.DISCORDGR_ORIGENS || '').split(',').map(s => s.trim()).filter(Boolean);
+function originAllowed(origin, host) {
+  if (!origin || origin === 'null' || origin.startsWith('file://')) return true;
+  if (ALLOWED_ORIGINS.includes(origin)) return true;
+  try {
+    const u = new URL(origin);
+    if (host && u.host === host) return true;                       // mesma origem (inclusive IP na LAN)
+    if (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '::1') return true;
+  } catch {}
+  return false;
+}
+// gzip/brotli: o JS, o CSS e o HTML saem até ~75% menores (importante em 4G/LAN fraca)
+app.use(compression({ threshold: 1024 }));
+// CORS restrito: a página servida pelo próprio servidor e o app Electron funcionam,
+// origens desconhecidas não recebem permissão.
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && originAllowed(origin, req.headers.host)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.status(204).end();
+  }
+  next();
+});
 app.use(express.json({ limit: '200kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/node_modules/socket.io-client/dist', express.static(path.join(__dirname, 'node_modules/socket.io-client/dist')));
@@ -280,17 +319,67 @@ function computeVersion() {
   return h.digest('hex').slice(0, 10);
 }
 let APP_VERSION = computeVersion();
+let hashCache = { key: null, hash: null };
+// SHA-256 do instalador: quem baixa pode conferir se o arquivo não foi trocado
+function installerHash() {
+  const name = latestInstaller();
+  if (!name) return null;
+  try {
+    const file = path.join(__dirname, 'dist', name);
+    const st = fs.statSync(file);
+    const key = `${name}:${st.size}:${st.mtimeMs}`;
+    if (hashCache.key === key) return hashCache.hash;
+    const h = crypto.createHash('sha256');
+    const fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(1024 * 1024);
+    try { let n; while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) h.update(buf.subarray(0, n)); }
+    finally { fs.closeSync(fd); }
+    hashCache = { key, hash: h.digest('hex') };
+    return hashCache.hash;
+  } catch { return null; }
+}
 function latestInstaller() {
   try {
     const dir = path.join(__dirname, 'dist');
     return fs.readdirSync(dir).filter(n => /setup.*\.exe$/i.test(n)).map(n => ({ n, t: fs.statSync(path.join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t)[0]?.n || null;
   } catch { return null; }
 }
-app.get('/api/version', (req, res) => res.json({ version: APP_VERSION, minShell: MIN_SHELL_VERSION, installer: latestInstaller() ? '/download' : null }));
+app.get('/api/version', (req, res) => res.json({ version: APP_VERSION, minShell: MIN_SHELL_VERSION, installer: latestInstaller() ? '/download' : null, installerHash: installerHash() }));
+app.get('/download.sha256', (req, res) => {
+  const hash = installerHash();
+  if (!hash) return res.status(404).send('Nenhum instalador gerado ainda.');
+  res.type('text/plain').send(`${hash}  ${latestInstaller()}\n`);
+});
 app.get('/download', (req, res) => {
   const name = latestInstaller();
   if (!name) return res.status(404).send('Nenhum instalador gerado ainda. Rode "npm run build" no PC do servidor.');
   res.download(path.join(__dirname, 'dist', name), name);
+});
+
+// ---------- voz: STUN/TURN (sem TURN, chamadas entre redes diferentes falham) ----------
+const DEFAULT_STUN = 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302';
+const STUN_URLS = String(process.env.DISCORDGR_STUN ?? DEFAULT_STUN).split(',').map(s => s.trim()).filter(Boolean);
+const TURN_URLS = String(process.env.DISCORDGR_TURN_URLS || '').split(',').map(s => s.trim()).filter(Boolean);
+function iceServersFor(uid = 'anon') {
+  const out = STUN_URLS.map(urls => ({ urls }));
+  if (!TURN_URLS.length) return out;
+  const secret = process.env.DISCORDGR_TURN_SECRET;
+  if (secret) {
+    // modo use-auth-secret do coturn: usuário e senha valem só por pouco tempo, por conta
+    const ttl = Math.max(60, Number(process.env.DISCORDGR_TURN_TTL) || 3600);
+    const username = `${Math.floor(Date.now() / 1000) + ttl}:${uid}`;
+    const credential = crypto.createHmac('sha1', secret).update(username).digest('base64');
+    out.push({ urls: TURN_URLS, username, credential, credentialType: 'password' });
+  } else if (process.env.DISCORDGR_TURN_USER && process.env.DISCORDGR_TURN_PASS) {
+    out.push({ urls: TURN_URLS, username: process.env.DISCORDGR_TURN_USER, credential: process.env.DISCORDGR_TURN_PASS, credentialType: 'password' });
+  } else out.push({ urls: TURN_URLS });
+  return out;
+}
+app.get('/api/voice', (req, res) => {
+  const u = sessionUser(req.query.t) || userFromBearer(req);
+  res.setHeader('Cache-Control', 'no-store');
+  if (!u) return res.status(401).json({ error: 'Sessão inválida.' });
+  res.json({ iceServers: iceServersFor(u.id) });
 });
 
 app.get('/api/health', (req, res) => res.json({
@@ -298,7 +387,9 @@ app.get('/api/health', (req, res) => res.json({
   name: 'DiscordGR',
   version: APP_VERSION,
   uptime: Math.round(process.uptime()),
-  online: presence.size
+  online: presence.size,
+  https: httpsListenerEnabled,
+  turn: TURN_URLS.length > 0
 }));
 
 app.use((err, req, res, next) => {
@@ -308,7 +399,12 @@ app.use((err, req, res, next) => {
 
 const server = http.createServer(app);
 server.requestTimeout = 0; // uploads grandes podem demorar
-const io = new Server(server, { cors: { origin: '*' }, maxHttpBufferSize: 8e6 });
+const io = new Server(server, {
+  maxHttpBufferSize: 8e6,
+  // reconectar não serve para driblar a origem: a checagem vale por conexão
+  allowRequest: (req, cb) => cb(null, originAllowed(req.headers.origin, req.headers.host)),
+  cors: { origin: (origin, cb) => cb(null, originAllowed(origin, null)), methods: ['GET', 'POST'] }
+});
 
 // quando os arquivos do app mudam, avisa todo mundo que tem atualização
 try {
@@ -358,6 +454,55 @@ function globalRateOk(key, limitPer10s) {
 }
 const fmtNumBR = (n) => Number(n || 0).toLocaleString('pt-BR');
 const msgId = () => `${now()}${crypto.randomBytes(3).toString('hex')}`;
+
+// ====================== 2FA (TOTP — RFC 6238) ======================
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function base32Encode(buffer) {
+  let bits = '', out = '';
+  for (const b of buffer) bits += b.toString(2).padStart(8, '0');
+  for (let i = 0; i < bits.length; i += 5) out += B32[parseInt(bits.slice(i, i + 5).padEnd(5, '0'), 2)];
+  return out;
+}
+function base32Decode(text) {
+  const clean = String(text || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = '';
+  for (const c of clean) bits += B32.indexOf(c).toString(2).padStart(5, '0');
+  const out = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) out.push(parseInt(bits.slice(i, i + 8), 2));
+  return Buffer.from(out);
+}
+function equalText(a, b) {
+  const aa = Buffer.from(String(a)), bb = Buffer.from(String(b));
+  return aa.length === bb.length && crypto.timingSafeEqual(aa, bb);
+}
+function verifyTotp(secret, input, window = 1) {
+  const code = String(input || '').replace(/\D/g, '');
+  if (!/^\d{6}$/.test(code) || !secret) return false;
+  const key = base32Decode(secret);
+  const step = Math.floor(Date.now() / 30000);
+  for (let d = -window; d <= window; d++) {
+    if (step + d < 0) continue;
+    const buf = Buffer.alloc(8);
+    buf.writeBigUInt64BE(BigInt(step + d));
+    const h = crypto.createHmac('sha1', key).update(buf).digest();
+    const off = h[h.length - 1] & 15;
+    const candidate = String((h.readUInt32BE(off) & 0x7fffffff) % 1000000).padStart(6, '0');
+    if (equalText(candidate, code)) return true;
+  }
+  return false;
+}
+function issue2faCodes(u) {
+  const codes = store.generateRecoveryCodes(8);
+  u.totp.codes = codes.map(c => ({ hash: store.sha256(c.replace('-', '')), used: false }));
+  return codes;
+}
+function use2faCode(u, input) {
+  const code = String(input || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const entry = code && (u.totp?.codes || []).find(c => !c.used && c.hash === store.sha256(code));
+  if (!entry) return false;
+  entry.used = true;
+  return true;
+}
 
 function grTier(u) {
   if (!u || !u.gr) return 'none';
@@ -426,6 +571,8 @@ function privateUser(u) {
     globalMuteUntil: u.globalMuteUntil || 0,
     password: { mode: u.password?.mode || 'fixed', expiresAt: u.password?.expiresAt || 0 },
     recoveryCodesLeft: (u.recoveryCodes || []).filter(c => !c.used).length,
+    totpEnabled: !!(u.totp && u.totp.enabled),
+    totpCodesLeft: ((u.totp && u.totp.codes) || []).filter(c => !c.used).length,
     legacyUsername: u.legacyUsername || null
   };
 }
@@ -947,6 +1094,7 @@ io.on('connection', (socket) => {
       appVersion: APP_VERSION,
       minShell: MIN_SHELL_VERSION,
       installer: latestInstaller() ? '/download' : null,
+      installerHash: installerHash(),
       announcement: db.meta.announcement,
       notices,
       me: privateUser(db.users[uid]),
@@ -957,7 +1105,8 @@ io.on('connection', (socket) => {
       shop: shopPayload(),
       permissions: ALL_PERMISSIONS,
       games: GAMES,
-      fileLimitMB: fileLimitMB(u)
+      fileLimitMB: fileLimitMB(u),
+      voice: { iceServers: iceServersFor(u.id) }
     };
   }
 
@@ -1064,6 +1213,18 @@ io.on('connection', (socket) => {
       return fail('ID ou senha incorretos.');
     }
     loginAttempts.delete(attemptKey(idText));
+    // 2FA: a senha sozinha não basta quando a conta tem verificação em duas etapas
+    if (u.totp?.enabled) {
+      if (!data.totp && !data.recoveryCode) return { ok: false, needsTotp: true, error: 'Esta conta usa verificação em duas etapas. Digite o código do app (ou um código de recuperação).' };
+      const okCode = (data.totp && (verifyTotp(u.totp.secret, data.totp) || use2faCode(u, data.totp))) ||
+        (data.recoveryCode && use2faCode(u, data.recoveryCode));
+      if (!okCode) { registerFail(idText); return fail('Código de verificação inválido.'); }
+    }
+    if ((device && !(u.devices || []).includes(device)) || (ip && !(u.ips || []).includes(ip))) {
+      const onde = shellVersion ? `app ${shellVersion}` : 'navegador';
+      u.notices = (u.notices || []).slice(-19);
+      u.notices.push({ text: `Novo acesso à sua conta (${onde}, ${ip}). Se não foi você, troque a senha em Configurações › Conta e segurança.`, from: 'Segurança', createdAt: now() });
+    }
     const banned = banCheck(u.id);
     if (banned) return banned;
     if (u.password.mode === 'temp' && u.password.expiresAt && u.password.expiresAt < now()) {
@@ -1148,6 +1309,47 @@ io.on('connection', (socket) => {
     const codes = issueRecoveryCodes(me);
     scheduleSave();
     pushMe(me.id);
+    return ok({ codes });
+  }, { limit: 5, flush: true });
+
+  // ---------------- 2FA ----------------
+  on('security:totp-start', (data, me) => {
+    if (me.totp?.enabled) return fail('A verificação em duas etapas já está ativada.');
+    const secret = me.totp?.secret || base32Encode(crypto.randomBytes(20));
+    me.totp = { secret, enabled: false, codes: me.totp?.codes || [] };
+    scheduleSave();
+    return ok({
+      secret,
+      uri: `otpauth://totp/DiscordGR%3A${encodeURIComponent(me.id)}?secret=${secret}&issuer=DiscordGR&algorithm=SHA1&digits=6&period=30`
+    });
+  }, { limit: 5, flush: true });
+
+  on('security:totp-enable', (data, me) => {
+    if (me.totp?.enabled) return fail('A verificação já está ativada.');
+    if (!me.totp?.secret) return fail('Comece a configuração primeiro.');
+    if (!verifyTotp(me.totp.secret, data.code)) return fail('Código incorreto. Confira a hora do aparelho e tente de novo.');
+    me.totp.enabled = true;
+    const codes = issue2faCodes(me);
+    scheduleSave(); pushMe(me.id);
+    return ok({ codes });
+  }, { limit: 5, flush: true });
+
+  on('security:totp-disable', (data, me) => {
+    if (!me.totp?.enabled) return fail('A verificação não está ativada.');
+    if (!store.verifyPassword(str(data.password, 200), me.password.hash)) return fail('Senha incorreta.');
+    if (!verifyTotp(me.totp.secret, data.code) && !use2faCode(me, data.code)) return fail('Código de verificação inválido.');
+    me.totp.enabled = false;
+    me.totp.codes = [];
+    scheduleSave(); pushMe(me.id);
+    return ok({ text: 'Verificação em duas etapas desativada.' });
+  }, { limit: 5, flush: true });
+
+  on('security:totp-codes', (data, me) => {
+    if (!me.totp?.enabled) return fail('Ative a verificação em duas etapas primeiro.');
+    if (!store.verifyPassword(str(data.password, 200), me.password.hash)) return fail('Senha incorreta.');
+    if (!verifyTotp(me.totp.secret, data.code) && !use2faCode(me, data.code)) return fail('Código de verificação inválido.');
+    const codes = issue2faCodes(me);
+    scheduleSave();
     return ok({ codes });
   }, { limit: 5, flush: true });
 
@@ -1512,6 +1714,7 @@ io.on('connection', (socket) => {
     if (!content && !msg.attachments?.length) return fail('A mensagem não pode ficar vazia.');
     msg.content = content;
     msg.editedAt = now();
+    persist.markMessage(ctx.id, msg.id);
     scheduleSave();
     updated(ctx, msg);
   });
@@ -1539,6 +1742,7 @@ io.on('connection', (socket) => {
     const list = msg.reactions[emoji] || [];
     msg.reactions[emoji] = list.includes(me.id) ? list.filter(x => x !== me.id) : [...list, me.id];
     if (!msg.reactions[emoji].length) delete msg.reactions[emoji];
+    persist.markMessage(ctx.id, msg.id);
     scheduleSave();
     updated(ctx, msg);
   }, { limit: 30 });
@@ -1548,6 +1752,7 @@ io.on('connection', (socket) => {
     if (!msg) return fail('Mensagem não encontrada.');
     if (ctx.kind === 'server' && !hasPerm(ctx.srv, me.id, 'MANAGE_MESSAGES')) return fail('Você precisa da permissão "Gerenciar mensagens" para fixar.');
     msg.pinned = !msg.pinned;
+    persist.markMessage(ctx.id, msg.id);
     scheduleSave();
     updated(ctx, msg);
     if (msg.pinned) systemMessage(ctx, `**${me.displayName}** fixou uma mensagem.`);
@@ -1563,6 +1768,7 @@ io.on('connection', (socket) => {
     if (!msg.thread) msg.thread = [];
     if (msg.thread.length >= 500) return fail('Este tópico atingiu o limite de respostas.');
     msg.thread.push({ id: msgId(), authorId: me.id, content, createdAt: now() });
+    persist.markMessage(ctx.id, msg.id);
     scheduleSave();
     updated(ctx, msg);
   }, { limit: 20 });
@@ -1579,6 +1785,7 @@ io.on('connection', (socket) => {
       msg.poll.options.forEach(o => { o.votes = o.votes.filter(x => x !== me.id); });
       if (!had) opt.votes.push(me.id);
     }
+    persist.markMessage(ctx.id, msg.id);
     scheduleSave();
     updated(ctx, msg);
   });
@@ -2540,6 +2747,54 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) { try { process.o
 process.on('exit', () => { if (!closing) { try { persist.save(db); } catch {} } });
 process.on('uncaughtException', (err) => console.error('[erro não tratado]', err));
 
+// ====================== HTTPS OPCIONAL (voz no navegador fora de localhost) ======================
+// O navegador só libera microfone/câmera em contexto seguro. Em localhost o HTTP já serve;
+// para acessar pelo IP da LAN, ligue DISCORDGR_HTTPS=1 (ou informe seu próprio certificado).
+async function tlsOptions() {
+  const certFile = process.env.DISCORDGR_TLS_CERT;
+  const keyFile = process.env.DISCORDGR_TLS_KEY;
+  if (certFile && keyFile) return { cert: fs.readFileSync(certFile), key: fs.readFileSync(keyFile) };
+  const dir = path.join(database.DATA_DIR, 'tls');
+  const certPath = path.join(dir, 'cert.pem');
+  const keyPath = path.join(dir, 'key.pem');
+  if (fs.existsSync(certPath) && fs.existsSync(keyPath)) return { cert: fs.readFileSync(certPath), key: fs.readFileSync(keyPath) };
+  const selfsigned = require('selfsigned');
+  const altNames = [{ type: 2, value: 'localhost' }, { type: 7, ip: '127.0.0.1' }, { type: 7, ip: '::1' }];
+  const host = os.hostname();
+  if (host) altNames.push({ type: 2, value: host });
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const n of list || []) if (!n.internal && (n.family === 'IPv4' || String(n.family) === 'IPv4')) altNames.push({ type: 7, ip: n.address });
+  }
+  const pems = await selfsigned.generate([{ name: 'commonName', value: 'localhost' }], {
+    days: 730, keySize: 2048, algorithm: 'sha256',
+    extensions: [{ name: 'subjectAltName', altNames }]
+  });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(certPath, pems.cert);
+  fs.writeFileSync(keyPath, pems.private, { mode: 0o600 });
+  console.log(`[https] certificado autoassinado criado em ${dir} (válido por 2 anos)`);
+  return { cert: pems.cert, key: pems.private };
+}
+
+async function startHttps() {
+  if (!HTTPS_ENABLED) return;
+  try {
+    const tls = await tlsOptions();
+    const httpsServer = https.createServer(tls, app);
+    httpsServer.requestTimeout = 0;
+    io.attach(httpsServer, { maxHttpBufferSize: 8e6 });
+    httpsServer.on('error', (err) => console.error('[https] erro:', err.message));
+    httpsServer.listen(HTTPS_PORT, '0.0.0.0', () => {
+      httpsListenerEnabled = true;
+      console.log(`DiscordGR também em https://localhost:${HTTPS_PORT}`);
+      const ips = [];
+      for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (!n.internal && (n.family === 'IPv4' || String(n.family) === 'IPv4')) ips.push(n.address);
+      if (ips.length) console.log(`  Na LAN: ${ips.map(ip => `https://${ip}:${HTTPS_PORT}`).join(' · ')}`);
+      if (!process.env.DISCORDGR_TLS_CERT) console.log('  Certificado autoassinado: o navegador vai avisar na 1ª visita. Clique em "Avançar" para confiar.');
+    });
+  } catch (e) { console.error('[https] não foi possível ativar:', e.message); }
+}
+
 const PORT = Number(process.env.PORT) || 3000;
 server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') console.error(`A porta ${PORT} já está em uso. Feche o outro servidor ou use outra porta (PORT=3001).`);
@@ -2554,3 +2809,4 @@ server.listen(PORT, '0.0.0.0', () => {
   if (info.counts) console.log(`  ${info.counts.usuarios} contas, ${info.counts.servidores} servidores, ${info.counts.mensagens} mensagens. Backups em ${info.backupDir}`);
   console.log(`Token para bots: ${BOT_TOKEN}`);
 });
+startHttps();
