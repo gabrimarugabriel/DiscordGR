@@ -479,7 +479,7 @@ async function admPlatform(body) {
           ${res.database.counts ? `<span>Guardado</span><b>${fmtNum(res.database.counts.usuarios)} contas · ${fmtNum(res.database.counts.mensagens)} mensagens · ${fmtNum(res.database.counts.sessoes)} sessões</b>` : ''}
           <span>Backups</span><b>${res.database.backups} ${res.database.lastBackup ? `· último: ${esc(res.database.lastBackup)}` : ''}</b>
         </div>
-        ${res.database.driver === 'json' ? '<p class="muted small err-text">O Node.js do servidor é antigo e não tem SQLite. Instale o Node 22 ou mais novo (ou rode "npm install") e reinicie o servidor.</p>' : '<p class="muted small">Backup automático ao ligar o servidor e a cada 6 horas (guarda os 20 mais recentes).</p>'}
+        ${res.database.driver === 'json' ? '<p class="muted small err-text">O Node.js do servidor é antigo e não tem SQLite. Instale o Node 22 ou mais novo (ou rode "npm install") e reinicie o servidor.</p>' : `<p class="muted small">Backup automático ao ligar o servidor e a cada ${res.database.backupHours || 2} horas (guarda os ${res.database.keepBackups || 48} mais recentes). Cada backup passa por checagem de integridade antes de ser aceito.${res.database.backupMirror ? ` Espelho em <code>${esc(res.database.backupMirror)}</code>.` : ''}</p>`}
         <div class="row end"><button class="btn" id="db-backup" ${S.me.isFixedAdmin ? '' : 'disabled'}>${icon('download', 15)} Fazer backup agora</button></div>
       </article>
       <article class="adm-card">

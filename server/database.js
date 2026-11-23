@@ -24,7 +24,9 @@ const DATA_DIR = defaultDataDir();
 const DB_PATH = path.join(DATA_DIR, 'discordgr.db');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const JSON_FALLBACK = path.join(DATA_DIR, 'db.json');
-const KEEP_BACKUPS = 20;
+const KEEP_BACKUPS = Math.max(5, Number(process.env.DISCORDGR_BACKUPS) || 48);
+// cópia extra dos backups em outra pasta/drive (opcional): DISCORDGR_BACKUP_ESPELHO
+const BACKUP_MIRROR = process.env.DISCORDGR_BACKUP_ESPELHO ? path.resolve(process.env.DISCORDGR_BACKUP_ESPELHO) : null;
 
 // ---------- driver ----------
 function loadDriver() {
@@ -37,14 +39,14 @@ function loadDriver() {
   };
   try {
     const { DatabaseSync } = require('node:sqlite');
-    return { name: 'node:sqlite', open: (file) => new DatabaseSync(file) };
+    return { name: 'node:sqlite', open: (file, opts) => opts ? new DatabaseSync(file, opts) : new DatabaseSync(file) };
   } catch { /* Node antigo */ } finally {
     setTimeout(() => { process.emitWarning = origEmit; }, 0);
   }
   // 2) pacote better-sqlite3 (instalado pelo npm install)
   try {
     const Better = require('better-sqlite3');
-    return { name: 'better-sqlite3', open: (file) => new Better(file) };
+    return { name: 'better-sqlite3', open: (file, opts) => opts ? new Better(file, opts) : new Better(file) };
   } catch { /* não instalado */ }
   return null;
 }
@@ -131,6 +133,25 @@ function entriesOf(t, db) {
   return out;
 }
 
+// Abre um arquivo só para validar (não altera o banco em uso).
+function verifyDbFile(openDb, file) {
+  if (!file || !fs.existsSync(file)) return false;
+  let c = null;
+  try {
+    c = openDb(file, { readOnly: true });
+    const r = c.prepare('PRAGMA quick_check').get();
+    return !!r && String(Object.values(r)[0]).toLowerCase() === 'ok';
+  } catch {
+    return false;
+  } finally {
+    try { c && c.close(); } catch {}
+  }
+}
+
+function listDirBackups(dir) {
+  try { return fs.readdirSync(dir).filter(n => /^discordgr-.*\.(db|json)$/.test(n)).sort().reverse(); } catch { return []; }
+}
+
 // ======================================================================
 function openDatabase() {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
@@ -148,30 +169,36 @@ function openDatabase() {
     tryOpen();
   } catch (err) {
     try { conn && conn.close(); } catch {}
-    // banco danificado: guarda o arquivo e volta o backup mais recente
     const bad = DB_PATH + '.danificado-' + Date.now();
     try { fs.renameSync(DB_PATH, bad); } catch {}
     for (const ext of ['-wal', '-shm']) try { fs.renameSync(DB_PATH + ext, bad + ext); } catch {}
-    const last = listBackups()[0];
     console.error(`[banco] O banco estava danificado (${err.message}). Cópia guardada em ${bad}.`);
-    if (last) {
-      fs.copyFileSync(path.join(BACKUP_DIR, last), DB_PATH);
-      console.error(`[banco] Restaurado o backup ${last}.`);
+    // tenta os backups do mais novo para o mais antigo, validando cada um antes de restaurar
+    let restored = null;
+    for (const name of listDirBackups(BACKUP_DIR).filter(n => n.endsWith('.db'))) {
+      const src = path.join(BACKUP_DIR, name);
+      if (!verifyDbFile(driver.open, src)) {
+        console.error(`[banco] O backup ${name} também está inválido. Tentando o anterior.`);
+        continue;
+      }
+      try { fs.copyFileSync(src, DB_PATH); restored = name; break; } catch (e) { console.error(`[banco] Não deu para restaurar ${name}: ${e.message}`); }
     }
+    if (restored) console.error(`[banco] Restaurado o backup ${restored}.`);
+    else console.error('[banco] Nenhum backup válido encontrado — o servidor vai começar com um banco vazio.');
     tryOpen();
   }
-  return { conn, driver: driver.name };
+  return { conn, driver: driver.name, openDb: driver.open };
 }
 
 function listBackups() {
-  try { return fs.readdirSync(BACKUP_DIR).filter(n => /^discordgr-.*\.(db|json)$/.test(n)).sort().reverse(); } catch { return []; }
+  return listDirBackups(BACKUP_DIR);
 }
 
 // Cria o objeto de persistência. ctx = { isAdmin(uid), isBanned(uid) }
 function createPersistence(ctx) {
   const opened = openDatabase();
   if (!opened) return null;
-  const { conn, driver } = opened;
+  const { conn, driver, openDb } = opened;
   const tables = buildTables(ctx);
 
   // cria/atualiza tabelas
@@ -293,9 +320,34 @@ function createPersistence(ctx) {
     const d = new Date();
     const name = `discordgr-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}-${reason}.db`;
     const file = path.join(BACKUP_DIR, name);
+    try { conn.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch {}
     conn.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+    // backup só vale se abrir e passar no quick_check
+    if (!verifyDbFile(openDb, file)) {
+      try { fs.unlinkSync(file); } catch {}
+      throw new Error('o backup saiu corrompido');
+    }
+    // espelho opcional em outra pasta/drive (protege contra falha do disco principal)
+    if (BACKUP_MIRROR) {
+      try {
+        fs.mkdirSync(BACKUP_MIRROR, { recursive: true });
+        fs.copyFileSync(file, path.join(BACKUP_MIRROR, name));
+        for (const old of listDirBackups(BACKUP_MIRROR).slice(KEEP_BACKUPS)) try { fs.unlinkSync(path.join(BACKUP_MIRROR, old)); } catch {}
+      } catch (e) { console.error('[banco] espelho do backup falhou:', e.message); }
+    }
     for (const old of listBackups().slice(KEEP_BACKUPS)) try { fs.unlinkSync(path.join(BACKUP_DIR, old)); } catch {}
     return name;
+  }
+
+  // checagem de integridade do banco em uso (chamada periodicamente)
+  function integrity() {
+    try {
+      const r = conn.prepare('PRAGMA quick_check').get();
+      return !!r && String(Object.values(r)[0]).toLowerCase() === 'ok';
+    } catch { return false; }
+  }
+  function checkpoint() {
+    try { conn.exec('PRAGMA wal_checkpoint(TRUNCATE)'); return true; } catch { return false; }
   }
 
   function counts() {
@@ -307,7 +359,8 @@ function createPersistence(ctx) {
 
   return {
     driver, path: DB_PATH, dataDir: DATA_DIR, backupDir: BACKUP_DIR,
-    isEmpty, load, save, pollExternal, backup, listBackups, counts, close,
+    keepBackups: KEEP_BACKUPS, backupMirror: BACKUP_MIRROR,
+    isEmpty, load, save, pollExternal, backup, listBackups, counts, close, integrity, checkpoint,
     get lastError() { return lastError; }
   };
 }
@@ -344,7 +397,23 @@ function createJsonFallback() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   function load() {
     if (!fs.existsSync(JSON_FALLBACK)) return null;
-    return JSON.parse(fs.readFileSync(JSON_FALLBACK, 'utf-8'));
+    try {
+      return JSON.parse(fs.readFileSync(JSON_FALLBACK, 'utf-8'));
+    } catch (err) {
+      const bad = JSON_FALLBACK + '.danificado-' + Date.now();
+      try { fs.renameSync(JSON_FALLBACK, bad); } catch {}
+      console.error(`[banco] O arquivo JSON estava ilegível (${err.message}). Cópia guardada em ${bad}.`);
+      for (const name of listDirBackups(BACKUP_DIR).filter(n => n.endsWith('.json'))) {
+        try {
+          const value = JSON.parse(fs.readFileSync(path.join(BACKUP_DIR, name), 'utf-8'));
+          fs.copyFileSync(path.join(BACKUP_DIR, name), JSON_FALLBACK);
+          console.error(`[banco] Restaurado o backup ${name}.`);
+          return value;
+        } catch {}
+      }
+      console.error('[banco] Nenhum backup JSON válido encontrado.');
+      return null;
+    }
   }
   function save(db) {
     const tmp = JSON_FALLBACK + '.tmp';
@@ -362,10 +431,29 @@ function createJsonFallback() {
     if (!fs.existsSync(JSON_FALLBACK)) return null;
     const d = new Date();
     const name = `discordgr-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${reason}.json`;
-    fs.copyFileSync(JSON_FALLBACK, path.join(BACKUP_DIR, name));
+    const file = path.join(BACKUP_DIR, name);
+    fs.copyFileSync(JSON_FALLBACK, file);
+    try { JSON.parse(fs.readFileSync(file, 'utf-8')); }
+    catch {
+      try { fs.unlinkSync(file); } catch {}
+      throw new Error('o backup saiu corrompido');
+    }
+    if (BACKUP_MIRROR) {
+      try {
+        fs.mkdirSync(BACKUP_MIRROR, { recursive: true });
+        fs.copyFileSync(file, path.join(BACKUP_MIRROR, name));
+        for (const old of listDirBackups(BACKUP_MIRROR).slice(KEEP_BACKUPS)) try { fs.unlinkSync(path.join(BACKUP_MIRROR, old)); } catch {}
+      } catch (e) { console.error('[banco] espelho do backup falhou:', e.message); }
+    }
+    for (const old of listBackups().slice(KEEP_BACKUPS)) try { fs.unlinkSync(path.join(BACKUP_DIR, old)); } catch {}
     return name;
   }
-  return { driver: 'json', path: JSON_FALLBACK, dataDir: DATA_DIR, backupDir: BACKUP_DIR, load, save, backup, pollExternal: () => [], listBackups, counts: () => null, close() {} };
+  return {
+    driver: 'json', path: JSON_FALLBACK, dataDir: DATA_DIR, backupDir: BACKUP_DIR,
+    keepBackups: KEEP_BACKUPS, backupMirror: BACKUP_MIRROR,
+    load, save, backup, pollExternal: () => [], listBackups, counts: () => null,
+    integrity: () => true, checkpoint: () => true, close() {}
+  };
 }
 
 module.exports = { DATA_DIR, DB_PATH, BACKUP_DIR, ROOT, createPersistence, createJsonFallback, applyUserColumns, loadDriver, fmtDate, parseDate, grActive };

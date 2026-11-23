@@ -53,19 +53,29 @@ function bootDatabase() {
 
 const { db, migrated, persist, importedFrom, pendingCols } = bootDatabase();
 
-let saveTimer = null, saveFailing = false;
+let saveTimer = null, saveFailing = false, retryTimer = null;
 function writeNow() {
   clearTimeout(saveTimer);
   saveTimer = null;
+  clearTimeout(retryTimer);
+  retryTimer = null;
   try {
     persist.save(db);
     if (saveFailing) console.log('[banco] Gravação voltou ao normal.');
     saveFailing = false;
+    return true;
   } catch (err) {
     if (!saveFailing) console.error('[banco] FALHA AO GRAVAR:', err.message, '— tentando de novo em 3 s.');
     saveFailing = true;
-    setTimeout(scheduleSave, 3000);
+    retryTimer = setTimeout(writeNow, 3000);
+    return false;
   }
+}
+// Grava imediatamente operações críticas (conta, senha, compras) antes de responder ao cliente.
+function flushNow(label = 'crítico') {
+  const okSave = writeNow();
+  if (!okSave) console.error(`[banco] Não foi possível gravar a operação (${label}). Uma nova tentativa será feita em 3 s.`);
+  return okSave;
 }
 function scheduleSave() {
   if (saveTimer) return;
@@ -103,6 +113,8 @@ const MIN_SHELL_VERSION = '3.1.0';
 const GAMES = ['Valorant', 'Counter-Strike 2', 'League of Legends', 'Minecraft', 'Fortnite', 'Roblox', 'EA FC', 'Spotify'];
 const STATUSES = ['online', 'idle', 'dnd', 'invisible'];
 const PAGE = 50;
+// backup automático do banco: de quanto em quanto tempo (padrão: 2 h)
+const BACKUP_HOURS = Math.max(1, Number(process.env.DISCORDGR_BACKUP_HORAS) || 2);
 
 // ====================== HTTP ======================
 const app = express();
@@ -880,7 +892,7 @@ io.on('connection', (socket) => {
 
   // Todo evento passa por aqui: valida payload, exige login e captura erros
   // (na versão antiga um payload vazio derrubava o servidor inteiro).
-  function on(event, handler, { auth = true, limit = 20 } = {}) {
+  function on(event, handler, { auth = true, limit = 20, flush = false } = {}) {
     socket.on(event, async (payload, ack) => {
       const reply = typeof ack === 'function' ? ack : () => {};
       try {
@@ -893,6 +905,7 @@ io.on('connection', (socket) => {
         const rateKey = auth ? `u:${me.id}:${event}` : `ip:${ip}:${event}`;
         if (!globalRateOk(rateKey, Math.max(limit * 3, 30))) return reply({ ok: false, error: 'Calma! Você está fazendo isso rápido demais.' });
         const res = await handler(data, me);
+        if (flush && (res === undefined || res.ok !== false)) flushNow(event);
         reply(res === undefined ? { ok: true } : res);
       } catch (err) {
         console.error(`[socket:${event}]`, err);
@@ -1016,7 +1029,20 @@ io.on('connection', (socket) => {
     const codes = issueRecoveryCodes(u);
     db.users[id] = u;
     const token = createSession(id);
-    scheduleSave();
+    const tokenKey = store.sha256(token);
+    // conta precisa estar no disco antes de o cliente receber o token: nada de conta "fantasma"
+    if (!flushNow('auth:register')) {
+      delete db.users[id];
+      delete db.sessions[tokenKey];
+      if (db.meta.nextUserId === Number(id) + 1) db.meta.nextUserId = Number(id);
+      const main = findServer('srv-geral');
+      if (main) {
+        delete main.members[id];
+        if (main.ownerId === id) main.ownerId = null;
+        main.auditLog = (main.auditLog || []).filter(a => a.actorId !== id);
+      }
+      return fail('Não foi possível gravar sua conta agora. Tente de novo em instantes.');
+    }
     io.emit('profile:update', publicProfile(u));
     return ok({ id, token, tempPassword: pw.tempPassword, passwordExpiresAt: u.password.expiresAt, recoveryCodes: codes, isCreator: u.isCreator });
   }, { auth: false, limit: 5 });
@@ -1047,7 +1073,7 @@ io.on('connection', (socket) => {
     }
     scheduleSave();
     return ok({ token: createSession(u.id), id: u.id });
-  }, { auth: false, limit: 10 });
+  }, { auth: false, limit: 10, flush: true });
 
   on('auth:change-expired', (data) => {
     const key = str(data.ticket, 64);
@@ -1062,7 +1088,7 @@ io.on('connection', (socket) => {
     const token = createSession(u.id);
     scheduleSave();
     return ok({ token, id: u.id, tempPassword: pw.tempPassword, passwordExpiresAt: u.password.expiresAt });
-  }, { auth: false, limit: 5 });
+  }, { auth: false, limit: 5, flush: true });
 
   on('auth:recover', (data) => {
     const idText = str(data.id, 20);
@@ -1081,7 +1107,7 @@ io.on('connection', (socket) => {
     const token = createSession(u.id);
     scheduleSave();
     return ok({ token, id: u.id, tempPassword: pw.tempPassword, passwordExpiresAt: u.password.expiresAt, codesLeft: u.recoveryCodes.filter(c => !c.used).length });
-  }, { auth: false, limit: 5 });
+  }, { auth: false, limit: 5, flush: true });
 
   on('auth:resume', (data) => {
     const key = store.sha256(str(data.token, 100));
@@ -1115,7 +1141,7 @@ io.on('connection', (socket) => {
     scheduleSave();
     pushMe(me.id);
     return ok({ tempPassword: pw.tempPassword, passwordExpiresAt: me.password.expiresAt });
-  }, { limit: 5 });
+  }, { limit: 5, flush: true });
 
   on('security:recovery-codes', (data, me) => {
     if (!store.verifyPassword(str(data.current, 200), me.password.hash)) return fail('Senha atual incorreta.');
@@ -1123,7 +1149,7 @@ io.on('connection', (socket) => {
     scheduleSave();
     pushMe(me.id);
     return ok({ codes });
-  }, { limit: 5 });
+  }, { limit: 5, flush: true });
 
   on('security:sessions', (data, me) => ok({
     sessions: Object.entries(db.sessions).filter(([, s]) => s.uid === me.id).map(([k, s]) => ({
@@ -1211,7 +1237,7 @@ io.on('connection', (socket) => {
     scheduleSave();
     pushMe(me.id);
     return ok({ added, streak: me.daily.streak });
-  }, { limit: 5 });
+  }, { limit: 5, flush: true });
 
   // ---------------- AMIGOS (por ID) ----------------
   on('friends:lookup', (data, me) => {
@@ -1617,7 +1643,7 @@ io.on('connection', (socket) => {
     if (item.category !== 'sound') me.equipped[item.category] = item.id;
     scheduleSave(); pushMe(me.id); pushProfile(me.id);
     return ok({ text: `${item.name} comprado${item.category !== 'sound' ? ' e equipado' : ''}.` });
-  }, { limit: 10 });
+  }, { limit: 10, flush: true });
 
   on('shop:equip', (data, me) => {
     const item = findItem(data.itemId);
@@ -1643,7 +1669,7 @@ io.on('connection', (socket) => {
     scheduleSave(); pushMe(me.id); pushMe(to);
     emitToUser(to, 'app:notify', { text: `${me.displayName} te deu de presente: ${item.name}!` });
     return ok({ text: `Presente enviado para ${friend.displayName}.` });
-  }, { limit: 5 });
+  }, { limit: 5, flush: true });
 
   on('gr:buy', (data, me) => {
     const tier = catalog.GR_TIERS[data.tier];
@@ -1664,7 +1690,7 @@ io.on('connection', (socket) => {
     pushMe(me.id); pushMe(targetId); pushProfile(targetId);
     if (targetId !== me.id) emitToUser(targetId, 'app:notify', { text: `${me.displayName} te deu ${tier.name} por 30 dias!` });
     return ok({ text: targetId === me.id ? `${tier.name} ativo até ${new Date(target.gr.expiresAt).toLocaleDateString('pt-BR')}.` : `Você deu ${tier.name} para ${target.displayName}.` });
-  }, { limit: 5 });
+  }, { limit: 5, flush: true });
 
   // ---------------- SERVIDORES ----------------
   on('server:create', (data, me) => {
@@ -2033,7 +2059,7 @@ io.on('connection', (socket) => {
     on(event, (data, me) => {
       if (!isPlatformAdmin(me.id)) return fail('Só a equipe do DiscordGR pode fazer isso.');
       return handler(data, me);
-    }, { limit: 40, ...opts });
+    }, { limit: 40, flush: true, ...opts });
   }
   // alvo válido? (ninguém mexe no #1; só o #1 mexe em outros ADMs)
   function adminTarget(data, me, { allowSelf = true } = {}) {
@@ -2446,7 +2472,7 @@ function dbInfo() {
   const backups = persist.listBackups();
   let counts = null;
   try { counts = persist.counts(); } catch {}
-  return { driver: persist.driver, path: persist.path, dataDir: persist.dataDir, backupDir: persist.backupDir, backups: backups.length, lastBackup: backups[0] || null, counts, saving: !saveFailing };
+  return { driver: persist.driver, path: persist.path, dataDir: persist.dataDir, backupDir: persist.backupDir, backups: backups.length, lastBackup: backups[0] || null, counts, saving: !saveFailing, keepBackups: persist.keepBackups, backupMirror: persist.backupMirror, backupHours: BACKUP_HOURS };
 }
 
 // aplica no servidor o que foi mudado direto no arquivo (colunas da tabela "usuarios")
@@ -2476,7 +2502,17 @@ if (importedFrom) {
 }
 try { persist.backup('inicio'); } catch (e) { console.error('[banco] backup falhou:', e.message); }
 setInterval(scheduleSave, 15000);                                            // garante que nada fica sem gravar
-setInterval(() => { try { persist.backup('auto'); } catch (e) { console.error('[banco] backup falhou:', e.message); } }, 6 * 3600000);
+setInterval(() => { try { persist.backup('auto'); } catch (e) { console.error('[banco] backup falhou:', e.message); } }, BACKUP_HOURS * 3600000);
+// checkpoints periódicos do WAL mantêm o arquivo enxuto e a recuperação rápida
+setInterval(() => { try { persist.checkpoint?.(); } catch {} }, 30 * 60000);
+// checagem de integridade do banco em uso (avisa antes de virar problema)
+setInterval(() => {
+  try {
+    if (persist.integrity && !persist.integrity()) {
+      console.error('[banco] ATENÇÃO: a checagem de integridade (quick_check) falhou. Faça um backup e verifique o disco.');
+    }
+  } catch (e) { console.error('[banco] checagem de integridade:', e.message); }
+}, 12 * 3600000);
 // limpeza periódica: sessões vencidas, tickets, tentativas antigas e contadores de ritmo
 setInterval(() => {
   const t = now();

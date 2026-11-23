@@ -16,6 +16,34 @@
 
 Teste feito: servidor sobe no Node 26, SQLite WAL, cabeçalhos e health respondendo.
 
+## Fase 1.5 — durabilidade do banco (feita)
+
+| Mudança | Efeito |
+|---|---|
+| Gravação **imediata** de operações críticas | Registro, login, troca/recuperação de senha, códigos, compras, GR, recompensa diária e ações de ADM são gravados **antes** de responder ao cliente |
+| Registro atômico | Se o disco não aceitar a gravação, a conta é desfeita e o cliente recebe erro — nunca existe conta "fantasma" |
+| Backup a cada **2 horas** (configurável) | Antes era a cada 6 h; agora a perda máxima cai para 2 h |
+| **48 backups** mantidos (configurável) | Antes eram 20 |
+| Todo backup é **verificado** com `quick_check` | Backup corrompido é descartado e o anterior é preservado |
+| Restauração em cascata | Se o banco corromper, tenta os backups do mais novo ao mais antigo até achar um válido |
+| Espelho opcional em outro drive | `DISCORDGR_BACKUP_ESPELHO=D:\backups-discordgr` |
+| `quick_check` periódico (12 h) e checkpoint do WAL (30 min) | Detecta problema antes de virar perda de dados |
+| CLI de emergência | `npm run banco -- --backup` e `npm run banco -- --verificar` |
+
+Configuração por variável de ambiente:
+
+```bash
+DISCORDGR_BACKUP_HORAS=2          # frequência do backup automático
+DISCORDGR_BACKUPS=48              # quantos backups manter
+DISCORDGR_BACKUP_ESPELHO=D:\backups-discordgr   # cópia em outro disco
+```
+
+Testes executados:
+1. Registro via socket → conta já visível no SQLite **com o servidor ainda ligado**.
+2. Servidor derrubado e subido de novo → login com a mesma conta funcionou.
+3. Banco corrompido de propósito (8 KB zerados) → restaurado do backup, conta intacta.
+4. `--verificar` retornou `ok`; `--backup` criou cópia verificada e espelhada.
+
 ## O que o app já faz bem (não mexer)
 
 - Senhas com `scrypt` + salt e comparação `timingSafeEqual` (`server/store.js`).
