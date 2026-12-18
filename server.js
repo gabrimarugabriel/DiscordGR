@@ -1,0 +1,3103 @@
+// Zênite GR — servidor (Express + Socket.IO)
+const express = require('express');
+const http = require('http');
+const https = require('https');
+const os = require('os');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const compression = require('compression');
+const { Server } = require('socket.io');
+
+const store = require('./server/store');
+const catalog = require('./server/catalog');
+const moderation = require('./server/moderation');
+const pix = require('./server/pix');
+
+const database = require('./server/database');
+
+// ====================== BANCO DE DADOS ======================
+// As contas ficam num banco SQLite numa pasta fixa do PC (fora da pasta do projeto),
+// então atualizar/substituir os arquivos do Zênite GR não apaga ninguém.
+const persistCtx = {
+  isAdmin: (uid) => { try { return isPlatformAdmin(uid); } catch { return false; } },
+  isBanned: (uid) => { try { return !!activeBan({ uid }); } catch { return false; } }
+};
+
+function bootDatabase() {
+  const projectJson = path.join(__dirname, 'db.json');
+  let persist = database.createPersistence(persistCtx);
+  let loaded = null, from = null, pendingCols = [];
+  if (persist) {
+    if (persist.isEmpty()) {
+      // primeira vez com o banco novo: importa o db.json antigo, se existir
+      for (const file of [path.join(database.DATA_DIR, 'db.json'), projectJson]) {
+        loaded = store.loadJsonFile(file);
+        if (loaded) { from = file; break; }
+      }
+    } else {
+      const r = persist.load();
+      loaded = { db: store.normalize(r.db), migrated: null };
+      if (!loaded.db.version) loaded.db.version = store.DB_VERSION;
+      pendingCols = r.userColumns;
+    }
+  } else {
+    persist = database.createJsonFallback();
+    const raw = persist.load();
+    if (raw) loaded = store.parseRawDB(raw, persist.path);
+    else { loaded = store.loadJsonFile(projectJson); if (loaded) from = projectJson; }
+    console.warn('[banco] AVISO: SQLite indisponível neste Node. Usando arquivo JSON em ' + persist.path +
+      '. Atualize o Node.js para a versão 22 ou mais nova (ou rode "npm install") para usar o banco de dados.');
+  }
+  if (!loaded) loaded = { db: store.normalize(store.freshDB()), migrated: null };
+  loaded.db.version = store.DB_VERSION;
+  return { db: loaded.db, migrated: loaded.migrated, persist, importedFrom: from, pendingCols };
+}
+
+const { db, migrated, persist, importedFrom, pendingCols } = bootDatabase();
+
+let saveTimer = null, saveFailing = false, retryTimer = null;
+let lastFullScan = 0;
+const FULL_SCAN_EVERY = 2 * 60000;
+
+// Idempotência de envio: se o acknowledgment se perder, o cliente reenvia com o
+// MESMO clientNonce e recebe a mensagem original em vez de criar uma duplicata.
+const sendNonces = new Map();
+const SEND_NONCE_TTL = 5 * 60000;
+function replaySend(uid, nonce) {
+  if (!nonce) return null;
+  const key = `${uid}|${nonce}`;
+  const hit = sendNonces.get(key);
+  if (!hit) return null;
+  if (now() - hit.at > SEND_NONCE_TTL) { sendNonces.delete(key); return null; }
+  return hit;
+}
+function rememberSend(uid, nonce, id) {
+  if (!nonce) return;
+  sendNonces.set(`${uid}|${nonce}`, { id, at: now() });
+}
+function writeNow() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  clearTimeout(retryTimer);
+  retryTimer = null;
+  try {
+    // de tempo em tempo, uma varredura completa serve de rede de segurança:
+    // se algum ponto do app esquecer de avisar sobre uma mudança, ela ainda vai para o disco
+    const full = Date.now() - lastFullScan > FULL_SCAN_EVERY;
+    persist.save(db, { full });
+    if (full) lastFullScan = Date.now();
+    if (saveFailing) console.log('[banco] Gravação voltou ao normal.');
+    saveFailing = false;
+    return true;
+  } catch (err) {
+    if (!saveFailing) console.error('[banco] FALHA AO GRAVAR:', err.message, '— tentando de novo em 3 s.');
+    saveFailing = true;
+    retryTimer = setTimeout(writeNow, 3000);
+    return false;
+  }
+}
+// Grava imediatamente operações críticas (conta, senha, compras) antes de responder ao cliente.
+function flushNow(label = 'crítico') {
+  const okSave = writeNow();
+  if (!okSave) console.error(`[banco] Não foi possível gravar a operação (${label}). Uma nova tentativa será feita em 3 s.`);
+  return okSave;
+}
+function scheduleSave() {
+  if (saveTimer) return;
+  saveTimer = setTimeout(writeNow, 300);
+}
+
+if (migrated) {
+  const lines = [
+    'Zênite GR — migração para contas por ID',
+    'Cada conta antiga recebeu um ID. Entre usando o ID e a senha de antes.',
+    'Contas que não tinham senha receberam uma senha temporária (válida por 3 dias).',
+    ''
+  ];
+  for (const r of migrated) {
+    lines.push(`#${r.id}  ${r.displayName} (antigo @${r.uname})${r.tempPassword ? `  senha temporária: ${r.tempPassword}` : ''}`);
+  }
+  fs.writeFileSync(path.join(__dirname, 'MIGRACAO-IDS.txt'), lines.join('\n'));
+  console.log('\n' + lines.join('\n') + '\n(Esta lista também foi salva em MIGRACAO-IDS.txt)\n');
+}
+
+// ====================== CONSTANTES ======================
+const ALL_PERMISSIONS = [
+  'ADMINISTRATOR', 'MANAGE_SERVER', 'MANAGE_CHANNELS', 'MANAGE_ROLES', 'MANAGE_MESSAGES',
+  'SEND_MESSAGES', 'MENTION_EVERYONE', 'CONNECT_VOICE', 'STREAM_SCREEN',
+  'KICK_MEMBERS', 'BAN_MEMBERS', 'TIMEOUT_MEMBERS', 'CREATE_INVITE'
+];
+const SYSTEM_ID = '0';
+const SESSION_TTL = 30 * 86400000;
+const TEMP_PASSWORD_TTL = 7 * 86400000;
+// ADMs da plataforma (painel ADM). Dá para mudar com a variável ADMIN_IDS=1,2,3
+// ADMs fixos da plataforma (não podem ser removidos). Outros podem ser promovidos pelo painel.
+const FIXED_ADMINS = String(process.env.ADMIN_IDS || '1,2,3').split(',').map(x => x.trim()).filter(Boolean);
+if (!Array.isArray(db.meta.extraAdmins)) db.meta.extraAdmins = [];
+const MIN_SHELL_VERSION = '3.1.0';
+const GAMES = ['Valorant', 'Counter-Strike 2', 'League of Legends', 'Minecraft', 'Fortnite', 'Roblox', 'EA FC', 'Spotify'];
+const STATUSES = ['online', 'idle', 'dnd', 'invisible'];
+const PAGE = 50;
+// backup automático do banco: de quanto em quanto tempo (padrão: 2 h)
+const BACKUP_HOURS = Math.max(1, Number(process.env.DISCORDGR_BACKUP_HORAS) || 2);
+// Hospedagens que jogam o disco fora no restart: o app avisa o ADM a baixar um backup.
+const EPHEMERAL_HOST = !!(process.env.RENDER || process.env.FLY_APP_NAME || process.env.RAILWAY);
+// HTTPS opcional na LAN: DISCORDGR_HTTPS=1 gera um certificado autoassinado
+const HTTPS_PORT = Number(process.env.DISCORDGR_HTTPS_PORTA) || 3443;
+const HTTPS_ENABLED = process.env.DISCORDGR_HTTPS === '1' || !!(process.env.DISCORDGR_TLS_CERT && process.env.DISCORDGR_TLS_KEY);
+let httpsListenerEnabled = false;
+
+// ====================== HTTP ======================
+const app = express();
+app.disable('x-powered-by');
+// Atrás do proxy do Render/Railway/Fly, o IP real vem em X-Forwarded-For.
+// Sem isso, todo mundo compartilha o IP do proxy (rate-limit e banimentos por IP errados).
+if (EPHEMERAL_HOST) app.set('trust proxy', 1);
+// Cabeçalhos de segurança para todas as respostas (HTML, API e anexos).
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=()');
+  const cspHost = String(req.headers.host || '').replace(/[^A-Za-z0-9.:[\]-]/g, '');
+  res.setHeader('Content-Security-Policy', [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "media-src 'self' data: blob:",
+    "font-src 'self'",
+    `connect-src 'self' http://localhost:* https://localhost:* http://127.0.0.1:* https://127.0.0.1:* ws://localhost:* wss://localhost:* ws://127.0.0.1:* wss://127.0.0.1:*${cspHost ? ` ws://${cspHost} wss://${cspHost}` : ''}`,
+    "frame-src https://www.youtube.com https://www.youtube-nocookie.com",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'"
+  ].join('; '));
+  next();
+});
+// Origens extras liberadas (a própria origem da página e o app Electron são sempre aceitos).
+// Ex.: DISCORDGR_ORIGENS="https://chat.exemplo.com,http://192.168.0.10:3000"
+const ALLOWED_ORIGINS = String(process.env.DISCORDGR_ORIGENS || '').split(',').map(s => s.trim()).filter(Boolean);
+function originAllowed(origin, host) {
+  if (!origin || origin === 'null' || origin.startsWith('file://')) return true;
+  if (ALLOWED_ORIGINS.includes(origin)) return true;
+  try {
+    const u = new URL(origin);
+    if (host && u.host === host) return true;                       // mesma origem (inclusive IP na LAN)
+    if (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '::1') return true;
+  } catch {}
+  return false;
+}
+// gzip/brotli: o JS, o CSS e o HTML saem até ~75% menores (importante em 4G/LAN fraca)
+app.use(compression({ threshold: 1024 }));
+// CORS restrito: a página servida pelo próprio servidor e o app Electron funcionam,
+// origens desconhecidas não recebem permissão.
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && originAllowed(origin, req.headers.host)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.status(204).end();
+  }
+  next();
+});
+app.use(express.json({ limit: '200kb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+app.use('/node_modules/socket.io-client/dist', express.static(path.join(__dirname, 'node_modules/socket.io-client/dist')));
+
+function sessionUser(token) {
+  const s = db.sessions[store.sha256(String(token || ''))];
+  if (!s || s.expiresAt < Date.now() || !db.users[s.uid]) return null;
+  return db.users[s.uid];
+}
+function userFromBearer(req) {
+  const h = String(req.headers.authorization || '');
+  return sessionUser(h.startsWith('Bearer ') ? h.slice(7) : '');
+}
+const normIp = (ip) => String(ip || '').replace(/^::ffff:/, '');
+const isFixedAdmin = (uid) => FIXED_ADMINS.includes(String(uid));
+const isPlatformAdmin = (uid) => isFixedAdmin(uid) || db.meta.extraAdmins.includes(String(uid));
+const platformAdmins = () => [...new Set([...FIXED_ADMINS, ...db.meta.extraAdmins])];
+// limite por arquivo: definido pelo plano; ADMs da plataforma ficam no teto máximo
+const MAX_FILE_LIMIT_MB = Math.max(...Object.values(catalog.GR_TIERS).map(t => t.uploadMB));
+function fileLimitMB(u) {
+  if (isPlatformAdmin(u.id)) return MAX_FILE_LIMIT_MB;
+  const tier = grTier(u);
+  if (tier === 'none') return catalog.FILE_LIMIT_MB;
+  const configured = Number(catalog.GR_TIERS[tier]?.uploadMB);
+  // plano sem uploadMB configurado cai no menor limite pago (seguro)
+  return Number.isFinite(configured) ? configured : catalog.FILE_LIMIT_GR_MB;
+}
+const fmtLimit = (mb) => (mb >= 1024 ? `${(mb / 1024).toLocaleString('pt-BR')} GB` : `${mb} MB`);
+// espaço livre no disco dos anexos — evita encher o servidor e derrubar tudo
+function freeDiskBytes() {
+  try { const s = fs.statfsSync(store.UPLOAD_DIR); return Number(s.bavail) * Number(s.bsize); } catch { return null; }
+}
+const GB = 1024 * 1024 * 1024;
+
+// Upload de anexos: grava direto no disco (suporta arquivos de vários GB sem encher a memória)
+const uploadWindow = new Map(); // uid -> {start, bytes}
+const uploadKeys = new Map();   // uid|Idempotency-Key -> {id, at}
+const UPLOAD_KEY_TTL = 10 * 60000;
+app.post('/api/upload', (req, res) => {
+  const u = userFromBearer(req);
+  if (!u) return res.status(401).json({ error: 'Sessão inválida. Entre novamente.' });
+  const ban = activeBan({ uid: u.id, ip: normIp(req.ip || req.socket.remoteAddress) });
+  if (ban) return res.status(403).json({ error: banMessage(ban), banned: true });
+  // retry depois de uma resposta perdida devolve o MESMO anexo, sem criar órfão no disco
+  const idem = String(req.headers['idempotency-key'] || '').slice(0, 120);
+  if (idem) {
+    const key = `${u.id}|${idem}`;
+    const hit = uploadKeys.get(key);
+    if (hit && Date.now() - hit.at < UPLOAD_KEY_TTL && db.uploads[hit.id]) {
+      const meta = db.uploads[hit.id];
+      req.resume();
+      return res.json({ id: hit.id, name: meta.name, type: meta.mime, size: meta.size, duplicate: true });
+    }
+    if (hit) uploadKeys.delete(key);
+  }
+  const limitMB = fileLimitMB(u);
+  const limit = limitMB * 1024 * 1024;
+  const declared = Number(req.headers['content-length'] || 0);
+  // responde primeiro e só depois fecha a conexão (senão o app não recebe o aviso)
+  const tooBig = () => {
+    if (res.headersSent) return;
+    res.on('finish', () => setTimeout(() => req.destroy(), 50));
+    res.status(413).set('Connection', 'close').json({ error: `O limite é ${fmtLimit(limitMB)} por arquivo${limitMB < MAX_FILE_LIMIT_MB ? ` (com GR Ultra são ${fmtLimit(MAX_FILE_LIMIT_MB)})` : ''}.` });
+  };
+  if (declared > limit) { req.resume(); return tooBig(); }
+  // não aceita o envio se o disco não tem folga para o arquivo (2 GB de margem)
+  const free = freeDiskBytes();
+  if (free !== null && free < 2 * GB + Math.min(declared || 0, limit)) {
+    return res.status(507).json({ error: 'O servidor está sem espaço em disco para receber este arquivo. Avise um ADM.' });
+  }
+  // anti-abuso: até 4x o limite por hora
+  const t = Date.now();
+  const w = uploadWindow.get(u.id) || { start: t, bytes: 0 };
+  if (t - w.start > 3600000) { w.start = t; w.bytes = 0; }
+  if (w.bytes + declared > limit * 4) return res.status(429).json({ error: 'Você enviou muitos arquivos na última hora. Aguarde um pouco.' });
+
+  let name = 'arquivo';
+  try { name = decodeURIComponent(String(req.query.name || 'arquivo')); } catch {}
+  name = name.replace(/[\\/:*?"<>|\r\n]/g, '_').slice(0, 120) || 'arquivo';
+  const mime = String(req.query.type || 'application/octet-stream').toLowerCase().slice(0, 100);
+  const id = crypto.randomBytes(12).toString('hex');
+  const file = path.join(store.UPLOAD_DIR, id);
+  const out = fs.createWriteStream(file);
+  let bytes = 0, failed = false;
+  const cleanup = () => { failed = true; out.destroy(); fs.unlink(file, () => {}); };
+  req.on('data', (chunk) => {
+    bytes += chunk.length;
+    if (bytes > limit && !failed) { req.unpipe(out); cleanup(); req.resume(); tooBig(); }
+  });
+  req.on('aborted', cleanup);
+  req.on('error', cleanup);
+  out.on('error', (err) => { if (!failed) { cleanup(); console.error('[upload]', err.message); res.status(500).json({ error: 'Falha ao gravar o arquivo no servidor.' }); } });
+  req.pipe(out);
+  out.on('finish', async () => {
+    if (failed) return;
+    if (bytes === 0) { fs.unlink(file, () => {}); return res.status(400).json({ error: 'Arquivo vazio.' }); }
+    w.bytes += bytes;
+    uploadWindow.set(u.id, w);
+    // moderação automática de imagens: o arquivo é lido do disco pelo sharp (sem
+    // carregar o anexo inteiro na RAM do servidor) e os modelos só sobem se preciso
+    if (moderation.isImage(mime) && bytes <= 150 * 1024 * 1024) {
+      const verdict = await checkImage(u, file, { kind: 'anexo', name, file, mime });
+      if (verdict) return res.status(403).json(verdict);
+    }
+    db.uploads[id] = { ownerId: u.id, mime, name, size: bytes, createdAt: Date.now() };
+    if (idem) uploadKeys.set(`${u.id}|${idem}`, { id, at: Date.now() });
+    scheduleSave();
+    res.json({ id, name, type: mime, size: bytes });
+  });
+});
+
+app.get('/uploads/:id', (req, res) => {
+  const id = String(req.params.id);
+  const meta = db.uploads[id];
+  if (!/^[0-9a-f]{24}$/.test(id) || !meta) return res.status(404).end();
+  const file = path.join(store.UPLOAD_DIR, id);
+  if (!fs.existsSync(file)) return res.status(404).end();
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  if (store.ALLOWED_INLINE.test(meta.mime)) {
+    res.setHeader('Content-Type', meta.mime);
+  } else {
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(meta.name)}`);
+  }
+  res.sendFile(file);
+});
+
+// Baixar o banco pelo painel ADM. Em hospedagens com disco volátil (Render e
+// afins) os backups do servidor desaparecem no restart: este endpoint deixa a
+// pessoa guardar uma cópia verificada fora do servidor, sem shell e sem token na URL.
+app.get('/api/admin/backup', (req, res) => {
+  const u = userFromBearer(req);
+  if (!u || !isFixedAdmin(u.id)) return res.status(403).json({ error: 'Só os ADMs fixos podem baixar backups.' });
+  // VACUUM INTO é caro: evita que um ADM (ou um script) gere backups em loop.
+  if (!cooldown(`backup:${u.id}`, 20000)) return res.status(429).json({ error: 'Aguarde alguns segundos antes de baixar outro backup.' });
+  try {
+    writeNow();
+    const name = persist.backup('download');
+    if (!name) return res.status(500).json({ error: 'O modo JSON não conseguiu gerar um backup.' });
+    const file = path.join(persist.backupDir, name);
+    if (!fs.existsSync(file)) return res.status(500).json({ error: 'O backup não foi encontrado no disco.' });
+    adminLog(u.id, 'Baixou um backup do banco de dados');
+    res.setHeader('Cache-Control', 'no-store');
+    res.download(file, name, (err) => { if (err && !res.headersSent) res.status(500).json({ error: 'Falha ao enviar o backup.' }); });
+  } catch (e) {
+    if (!res.headersSent) res.status(500).json({ error: 'Não foi possível gerar o backup: ' + e.message });
+  }
+});
+
+// prova guardada pela moderação automática (só ADMs)
+app.get('/api/admin/evidence/:id', (req, res) => {
+  //Bearer é o preferido; ?t= continua funcionando para clientes antigos.
+  const u = sessionUser(req.query.t) || userFromBearer(req);
+  if (!u || !isPlatformAdmin(u.id)) return res.status(403).end();
+  const flag = db.flags.find(f => f.id === String(req.params.id));
+  const file = flag && path.join(QUARANTINE_DIR, flag.id);
+  if (!file || !fs.existsSync(file)) return res.status(404).end();
+  res.setHeader('Content-Type', flag.mime || 'image/jpeg');
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(file);
+});
+
+// ---------- versão do app (sistema de atualização) ----------
+const PUBLIC_DIR = path.join(__dirname, 'public');
+function computeVersion() {
+  const h = crypto.createHash('sha1');
+  const walk = (dir, base = '') => {
+    for (const name of fs.readdirSync(dir).sort()) {
+      const full = path.join(dir, name);
+      const st = fs.statSync(full);
+      if (st.isDirectory()) walk(full, base + name + '/');
+      else h.update(`${base}${name}:${st.size}:${Math.floor(st.mtimeMs)}|`);
+    }
+  };
+  try { walk(PUBLIC_DIR); } catch {}
+  for (const f of ['server.js', 'server/catalog.js', 'server/store.js', 'server/moderation.js', 'server/pix.js']) {
+    try { const st = fs.statSync(path.join(__dirname, f)); h.update(`${f}:${st.size}:${Math.floor(st.mtimeMs)}|`); } catch {}
+  }
+  return h.digest('hex').slice(0, 10);
+}
+let APP_VERSION = computeVersion();
+let hashCache = { key: null, hash: null };
+// SHA-256 do instalador: quem baixa pode conferir se o arquivo não foi trocado
+function installerHash() {
+  const name = latestInstaller();
+  if (!name) return null;
+  try {
+    const file = path.join(__dirname, 'dist', name);
+    const st = fs.statSync(file);
+    const key = `${name}:${st.size}:${st.mtimeMs}`;
+    if (hashCache.key === key) return hashCache.hash;
+    const h = crypto.createHash('sha256');
+    const fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(1024 * 1024);
+    try { let n; while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) h.update(buf.subarray(0, n)); }
+    finally { fs.closeSync(fd); }
+    hashCache = { key, hash: h.digest('hex') };
+    return hashCache.hash;
+  } catch { return null; }
+}
+function latestInstaller() {
+  try {
+    const dir = path.join(__dirname, 'dist');
+    return fs.readdirSync(dir).filter(n => /setup.*\.exe$/i.test(n)).map(n => ({ n, t: fs.statSync(path.join(dir, n)).mtimeMs })).sort((a, b) => b.t - a.t)[0]?.n || null;
+  } catch { return null; }
+}
+app.get('/api/version', (req, res) => res.json({ version: APP_VERSION, release: 'beta', minShell: MIN_SHELL_VERSION, installer: latestInstaller() ? '/download' : null, installerHash: installerHash() }));
+app.get('/download.sha256', (req, res) => {
+  const hash = installerHash();
+  if (!hash) return res.status(404).send('Nenhum instalador gerado ainda.');
+  res.type('text/plain').send(`${hash}  ${latestInstaller()}\n`);
+});
+app.get('/download', (req, res) => {
+  const name = latestInstaller();
+  if (!name) return res.status(404).send('Nenhum instalador gerado ainda. Rode "npm run build" no PC do servidor.');
+  res.download(path.join(__dirname, 'dist', name), name);
+});
+
+// ---------- voz: STUN/TURN (sem TURN, chamadas entre redes diferentes falham) ----------
+const DEFAULT_STUN = 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302';
+const STUN_URLS = String(process.env.DISCORDGR_STUN ?? DEFAULT_STUN).split(',').map(s => s.trim()).filter(Boolean);
+const TURN_URLS = String(process.env.DISCORDGR_TURN_URLS || '').split(',').map(s => s.trim()).filter(Boolean);
+function iceServersFor(uid = 'anon') {
+  const out = STUN_URLS.map(urls => ({ urls }));
+  if (!TURN_URLS.length) return out;
+  const secret = process.env.DISCORDGR_TURN_SECRET;
+  if (secret) {
+    // modo use-auth-secret do coturn: usuário e senha valem só por pouco tempo, por conta
+    const ttl = Math.max(60, Number(process.env.DISCORDGR_TURN_TTL) || 3600);
+    const username = `${Math.floor(Date.now() / 1000) + ttl}:${uid}`;
+    const credential = crypto.createHmac('sha1', secret).update(username).digest('base64');
+    out.push({ urls: TURN_URLS, username, credential, credentialType: 'password' });
+  } else if (process.env.DISCORDGR_TURN_USER && process.env.DISCORDGR_TURN_PASS) {
+    out.push({ urls: TURN_URLS, username: process.env.DISCORDGR_TURN_USER, credential: process.env.DISCORDGR_TURN_PASS, credentialType: 'password' });
+  } else out.push({ urls: TURN_URLS });
+  return out;
+}
+app.get('/api/voice', (req, res) => {
+  const u = sessionUser(req.query.t) || userFromBearer(req);
+  res.setHeader('Cache-Control', 'no-store');
+  if (!u) return res.status(401).json({ error: 'Sessão inválida.' });
+  // campos novos e aditivos: clientes antigos leem só iceServers.
+  res.json({ iceServers: iceServersFor(u.id), stream: tierInfo(u).stream, capabilitiesVersion: 2 });
+});
+
+app.get('/api/health', (req, res) => res.json({
+  ok: true,
+  name: 'Zênite GR',
+  version: APP_VERSION,
+  uptime: Math.round(process.uptime()),
+  online: presence.size,
+  https: httpsListenerEnabled,
+  turn: TURN_URLS.length > 0,
+  // campos novos (os antigos continuam iguais): ajudam o app a diferenciar
+  // "servidor fora" de "disco/DB com problema".
+  saving: !saveFailing,
+  ws: io.engine.clientsCount,
+  db: persist.driver || 'json',
+  ephemeral: EPHEMERAL_HOST
+}));
+
+app.use((err, req, res, next) => {
+  console.error('[http]', err);
+  if (!res.headersSent) res.status(500).json({ error: 'Erro interno.' });
+});
+
+const server = http.createServer(app);
+server.requestTimeout = 0; // uploads grandes podem demorar
+const io = new Server(server, {
+  maxHttpBufferSize: 8e6,
+  // reconectar não serve para driblar a origem: a checagem vale por conexão
+  allowRequest: (req, cb) => cb(null, originAllowed(req.headers.origin, req.headers.host)),
+  cors: { origin: (origin, cb) => cb(null, originAllowed(origin, null)), methods: ['GET', 'POST'] }
+});
+
+// quando os arquivos do app mudam, avisa todo mundo que tem atualização
+try {
+  let t = null;
+  fs.watch(PUBLIC_DIR, { recursive: true }, () => {
+    clearTimeout(t);
+    t = setTimeout(() => {
+      const v = computeVersion();
+      if (v !== APP_VERSION) {
+        APP_VERSION = v;
+        console.log(`[atualização] nova versão do app: ${v}. Avisando quem está online.`);
+        io.emit('app:version', { version: v });
+      }
+    }, 1500);
+  });
+} catch (err) { console.warn('[atualização] não foi possível observar a pasta public:', err.message); }
+
+// ====================== ESTADO EM MEMÓRIA ======================
+const presence = new Map();       // uid -> Set(socketId)
+const idleUsers = new Set();      // ausentes automaticamente
+const voiceRooms = new Map();     // channelId -> Map(socketId -> {uid, muted, deafened, streaming, streamId})
+const cooldowns = new Map();
+const loginAttempts = new Map();  // chave -> {fails, until}
+const expiredTickets = new Map(); // ticket -> {uid, exp}
+const globalRates = new Map();    // "u:id|evento" -> {start, count} — sobrevive a reconexões
+
+// ====================== HELPERS ======================
+const now = () => Date.now();
+const str = (v, max = 200) => (typeof v === 'string' ? v : v == null ? '' : String(v)).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').slice(0, max);
+const cleanName = (v, max = 32) => str(v, max * 2).replace(/\s+/g, ' ').trim().slice(0, max);
+const parseId = (v) => { const m = /^#?\s*(\d{1,9})$/.exec(String(v ?? '').trim()); return m ? String(Number(m[1])) : null; };
+const isHex = (c) => /^#[0-9a-f]{6}$/i.test(String(c));
+function cooldown(key, ms) {
+  const last = cooldowns.get(key) || 0;
+  if (now() - last < ms) return false;
+  cooldowns.set(key, now());
+  return true;
+}
+// limite global por conta/IP: o mapa por socket era zerado ao reconectar
+function globalRateOk(key, limitPer10s) {
+  const t = now();
+  const r = globalRates.get(key) || { start: t, count: 0 };
+  if (t - r.start > 10000) { r.start = t; r.count = 0; }
+  r.count++;
+  globalRates.set(key, r);
+  return r.count <= limitPer10s;
+}
+const fmtNumBR = (n) => Number(n || 0).toLocaleString('pt-BR');
+const msgId = () => `${now()}${crypto.randomBytes(3).toString('hex')}`;
+
+// ====================== 2FA (TOTP — RFC 6238) ======================
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function base32Encode(buffer) {
+  let bits = '', out = '';
+  for (const b of buffer) bits += b.toString(2).padStart(8, '0');
+  for (let i = 0; i < bits.length; i += 5) out += B32[parseInt(bits.slice(i, i + 5).padEnd(5, '0'), 2)];
+  return out;
+}
+function base32Decode(text) {
+  const clean = String(text || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = '';
+  for (const c of clean) bits += B32.indexOf(c).toString(2).padStart(5, '0');
+  const out = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) out.push(parseInt(bits.slice(i, i + 8), 2));
+  return Buffer.from(out);
+}
+function equalText(a, b) {
+  const aa = Buffer.from(String(a)), bb = Buffer.from(String(b));
+  return aa.length === bb.length && crypto.timingSafeEqual(aa, bb);
+}
+function verifyTotp(secret, input, window = 1) {
+  const code = String(input || '').replace(/\D/g, '');
+  if (!/^\d{6}$/.test(code) || !secret) return false;
+  const key = base32Decode(secret);
+  const step = Math.floor(Date.now() / 30000);
+  for (let d = -window; d <= window; d++) {
+    if (step + d < 0) continue;
+    const buf = Buffer.alloc(8);
+    buf.writeBigUInt64BE(BigInt(step + d));
+    const h = crypto.createHmac('sha1', key).update(buf).digest();
+    const off = h[h.length - 1] & 15;
+    const candidate = String((h.readUInt32BE(off) & 0x7fffffff) % 1000000).padStart(6, '0');
+    if (equalText(candidate, code)) return true;
+  }
+  return false;
+}
+function issue2faCodes(u) {
+  const codes = store.generateRecoveryCodes(8);
+  u.totp.codes = codes.map(c => ({ hash: store.sha256(c.replace('-', '')), used: false }));
+  return codes;
+}
+function use2faCode(u, input) {
+  const code = String(input || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const entry = code && (u.totp?.codes || []).find(c => !c.used && c.hash === store.sha256(code));
+  if (!entry) return false;
+  entry.used = true;
+  return true;
+}
+
+function grTier(u) {
+  if (!u || !u.gr) return 'none';
+  if (u.gr.lifetime) return u.gr.tier || 'plus';
+  return u.gr.expiresAt > now() ? u.gr.tier : 'none';
+}
+const tierInfo = (u) => catalog.GR_TIERS[grTier(u)] || catalog.GR_TIERS.none;
+const grantTierBonus = catalog.grantTierBonus;
+
+// Ativação de GR usada tanto na compra com cristais quanto na aprovação de um Pix.
+// O gr:buy continua com exatamente as mesmas validações, débito, bônus e mensagens de antes.
+function activateGR(buyer, target, tier, { chargePoints = true } = {}) {
+  const err = (error) => ({ ok: false, error });
+  if (!tier || tier.id === 'none') return err('Plano inválido.');
+  if (target.gr.lifetime) return err(target.id === buyer.id ? 'Você já tem GR vitalício.' : `${target.displayName} já tem GR vitalício.`);
+  const current = grTier(target);
+  const rank = Object.fromEntries(catalog.GR_TIER_ORDER.map((id, i) => [id, i]));
+  if ((rank[current] ?? 0) > (rank[tier.id] ?? 0)) return err('Já existe um plano GR maior ativo. Ele precisa acabar antes.');
+  if (chargePoints) {
+    if (buyer.points < tier.price) return err(`Faltam ${(tier.price - buyer.points).toLocaleString('pt-BR')} cristais.`);
+    buyer.points -= tier.price;
+  }
+  const start = current === 'none' ? now() : target.gr.expiresAt;
+  const prevBonusTier = target.gr.bonusTier;
+  target.gr = { tier: tier.id, expiresAt: start + catalog.GR_DURATION_MS, lifetime: false };
+  // o marcador de bônus já concedido viaja com a assinatura: renovar o mesmo
+  // plano não paga o bônus de cristais de novo (subir de plano paga o do novo)
+  if (prevBonusTier) target.gr.bonusTier = prevBonusTier;
+  const bonus = grantTierBonus(target, tier);
+  if (bonus) emitToUser(target.id, 'app:notify', { text: `Você recebeu ${bonus.toLocaleString('pt-BR')} GR de bônus do ${tier.name}!` });
+  scheduleSave();
+  pushMe(buyer.id); pushMe(target.id); pushProfile(target.id);
+  if (target.id !== buyer.id) emitToUser(target.id, 'app:notify', { text: `${buyer.displayName} te deu ${tier.name} por 30 dias!` });
+  const date = new Date(target.gr.expiresAt).toLocaleDateString('pt-BR');
+  const text = target.id === buyer.id
+    ? `${tier.name} ativo até ${date}.${bonus ? ` +${bonus.toLocaleString('pt-BR')} GR de bônus!` : ''}`
+    : `Você deu ${tier.name} para ${target.displayName}.`;
+  return { ok: true, text, bonus };
+}
+
+const levelFromXp = (xp) => Math.floor(Math.sqrt((xp || 0) / 40)) + 1;
+const isOnline = (uid) => presence.has(uid) && presence.get(uid).size > 0;
+
+function visibleStatus(u) {
+  if (!isOnline(u.id) || u.status === 'invisible') return 'offline';
+  if (u.status === 'online' && idleUsers.has(u.id)) return 'idle';
+  return u.status;
+}
+
+function publicProfile(u) {
+  if (!u) return null;
+  return {
+    id: u.id,
+    displayName: u.displayName,
+    avatar: u.avatar || '',
+    banner: u.banner || '',
+    about: u.about || '',
+    status: visibleStatus(u),
+    customStatus: u.customStatus || '',
+    richPresence: u.richPresence || null,
+    equipped: u.equipped,
+    gr: grTier(u),
+    isCreator: !!u.isCreator,
+    level: levelFromXp(u.xp),
+    createdAt: u.createdAt || 0,
+    profileColors: tierInfo(u).customTheme ? u.profileColors : null
+  };
+}
+
+const systemProfile = () => ({ id: SYSTEM_ID, displayName: 'Sistema', avatar: '', banner: '', about: 'Mensagens automáticas do Zênite GR.', status: 'online', customStatus: '', equipped: {}, gr: 'none', isCreator: false, level: 0, isSystem: true });
+
+function allProfiles() {
+  const map = { [SYSTEM_ID]: systemProfile() };
+  for (const u of Object.values(db.users)) map[u.id] = publicProfile(u);
+  return map;
+}
+
+function privateUser(u) {
+  return {
+    ...publicProfile(u),
+    status: u.status,
+    points: u.points,
+    xp: u.xp,
+    inventory: u.inventory,
+    friends: u.friends,
+    incoming: u.incoming,
+    outgoing: u.outgoing,
+    blocked: u.blocked,
+    notes: u.notes,
+    dms: u.dms,
+    daily: u.daily,
+    settings: u.settings,
+    profileColors: u.profileColors,
+    grInfo: { tier: grTier(u), expiresAt: u.gr.expiresAt, lifetime: !!u.gr.lifetime },
+    limits: tierInfo(u),
+    fileLimitMB: fileLimitMB(u),
+    isPlatformAdmin: isPlatformAdmin(u.id),
+    isFixedAdmin: isFixedAdmin(u.id),
+    globalMuteUntil: u.globalMuteUntil || 0,
+    password: { mode: u.password?.mode || 'fixed', expiresAt: u.password?.expiresAt || 0 },
+    recoveryCodesLeft: (u.recoveryCodes || []).filter(c => !c.used).length,
+    totpEnabled: !!(u.totp && u.totp.enabled),
+    totpCodesLeft: ((u.totp && u.totp.codes) || []).filter(c => !c.used).length,
+    legacyUsername: u.legacyUsername || null
+  };
+}
+
+const emitToUser = (uid, event, payload) => io.to(`user:${uid}`).emit(event, payload);
+function pushMe(uid) { const u = db.users[uid]; if (u) emitToUser(uid, 'me:update', privateUser(u)); }
+function pushProfile(uid) { const u = db.users[uid]; if (u) io.emit('profile:update', publicProfile(u)); }
+
+// Liga/desliga o painel ADM de alguém na hora (sem precisar sair e entrar)
+function applyAdminChange(uid, byName = null) {
+  const admin = isPlatformAdmin(uid);
+  for (const sid of presence.get(uid) || []) {
+    const sock = io.sockets.sockets.get(sid);
+    if (sock) admin ? sock.join('platform-admins') : sock.leave('platform-admins');
+  }
+  pushMe(uid);
+  pushProfile(uid);
+  const notice = { text: admin ? 'Você agora é ADM do Zênite GR. A aba "ADM" (com o losango) apareceu na barra lateral.' : 'Você não é mais ADM do Zênite GR.', from: byName || 'Equipe', createdAt: now() };
+  if (isOnline(uid)) emitToUser(uid, 'app:notice', notice);
+  else if (db.users[uid]) db.users[uid].notices.push(notice);
+}
+
+// ====================== BANIMENTOS DA PLATAFORMA ======================
+const QUARANTINE_DIR = path.join(store.UPLOAD_DIR, 'quarentena');
+if (!fs.existsSync(QUARANTINE_DIR)) fs.mkdirSync(QUARANTINE_DIR, { recursive: true });
+const LOOPBACK_IPS = new Set(['127.0.0.1', '::1', 'localhost', 'local', '']);
+
+function banIsActive(b) { return b.active && (!b.expiresAt || b.expiresAt > now()); }
+
+function activeBan({ uid, ip, device }) {
+  return db.platformBans.find(b => banIsActive(b) && (
+    (b.account && uid && b.uid === uid) ||
+    (b.ip && ip && b.ip === ip) ||
+    (b.device && device && b.device === device)
+  )) || null;
+}
+
+function banMessage(b) {
+  const why = b.reason ? ` Motivo: ${b.reason}` : '';
+  return b.expiresAt
+    ? `Você está banido do Zênite GR até ${new Date(b.expiresAt).toLocaleString('pt-BR')}.${why}`
+    : `Você foi banido permanentemente do Zênite GR.${why}`;
+}
+const banPublic = (b) => ({ message: banMessage(b), expiresAt: b.expiresAt, reason: b.reason, auto: !!b.auto });
+
+// IPs e seriais de ADMs nunca entram num banimento (evita trancar a própria equipe)
+function protectedIdentity(kind, value) {
+  if (!value) return true;
+  if (kind === 'ip' && LOOPBACK_IPS.has(value)) return true;
+  return platformAdmins().some(a => db.users[a] && (kind === 'ip' ? db.users[a].ips : db.users[a].devices).includes(value));
+}
+
+function kickBanned(ban) {
+  if (ban.account && ban.uid) for (const [k, s] of Object.entries(db.sessions)) if (s.uid === ban.uid) delete db.sessions[k];
+  for (const sock of io.sockets.sockets.values()) {
+    const d = sock.data;
+    if ((ban.account && ban.uid && d.uid === ban.uid) || (ban.ip && d.ip === ban.ip) || (ban.device && d.device === ban.device)) {
+      sock.emit('auth:banned', banPublic(ban));
+      setTimeout(() => sock.disconnect(true), 100);
+    }
+  }
+}
+
+function createPlatformBan({ uid = null, ip = null, device = null, scope = { account: true }, minutes = null, reason = '', byId, auto = false, flagId = null }) {
+  const u = uid ? db.users[uid] : null;
+  if (scope.ip && !ip && u) ip = u.ips[0] || null;
+  if (scope.device && !device && u) device = u.devices[0] || null;
+  if (ip && protectedIdentity('ip', ip)) ip = null;
+  if (device && protectedIdentity('device', device)) device = null;
+  const ban = {
+    id: store.newId('ban'), uid: u ? u.id : null, account: !!(scope.account && u),
+    ip: scope.ip ? ip : null, device: scope.device ? device : null,
+    reason: str(reason, 200), byId, auto, flagId, createdAt: now(),
+    expiresAt: minutes ? now() + minutes * 60000 : null, active: true
+  };
+  db.platformBans.unshift(ban);
+  db.platformBans = db.platformBans.slice(0, 2000);
+  kickBanned(ban);
+  scheduleSave();
+  return ban;
+}
+
+function adminLog(actorId, action, targetId = null) {
+  db.adminLog.unshift({ id: msgId(), actorId, action: str(action, 240), targetId, createdAt: now() });
+  db.adminLog = db.adminLog.slice(0, 1000);
+}
+
+// Moderação automática: retorna null se a imagem passou, ou a resposta de erro.
+// source pode ser um Buffer (avatar/banner/ícone) ou o caminho de um arquivo (anexo).
+async function checkImage(u, source, { kind = 'imagem', file = null, mime = 'image/jpeg' } = {}) {
+  if (isPlatformAdmin(u.id)) return null;
+  const r = await moderation.scanImage(source, db.meta.automod);
+  if (r.verdict === 'ok') return null;
+  const flag = {
+    id: store.newId('flag'), uid: u.id, verdict: r.verdict, kind, mime, action: r.action,
+    scores: { sexual: r.scores?.sexual ?? null, gore: r.scores?.gore ?? null }, createdAt: now(), banId: null
+  };
+  const quarantine = path.join(QUARANTINE_DIR, flag.id);
+  try {
+    if (Buffer.isBuffer(source)) fs.writeFileSync(quarantine, source);
+    else if (source) fs.copyFileSync(source, quarantine);
+  } catch (err) { console.error('[moderação] não foi possível guardar a evidência:', err.message); }
+  if (file) fs.unlink(file, () => {});
+  db.flags.unshift(flag);
+  db.flags = db.flags.slice(0, 500);
+  const what = r.verdict === 'sexual' ? 'conteúdo sexual' : 'violência gráfica (gore)';
+  for (const a of platformAdmins()) emitToUser(a, 'admin:flag', { text: `Moderação automática bloqueou ${what} de ${u.displayName} #${u.id}.` });
+  if (r.action === 'ban') {
+    const ban = createPlatformBan({ uid: u.id, scope: { account: true, device: true }, reason: `Moderação automática: ${what}`, byId: 'auto', auto: true, flagId: flag.id });
+    flag.banId = ban.id;
+    adminLog('auto', `Baniu ${u.displayName} #${u.id} automaticamente (${what})`, u.id);
+    scheduleSave();
+    return { error: `Imagem bloqueada pela moderação automática (${what}). Sua conta foi banida.`, banned: true };
+  }
+  adminLog('auto', `Bloqueou uma imagem de ${u.displayName} #${u.id} (${what})`, u.id);
+  scheduleSave();
+  return { error: `Imagem bloqueada pela moderação automática (${what}).` };
+}
+
+// ====================== CATÁLOGO DA LOJA (itens fixos + itens criados pelos ADMs) ======================
+function allItems() {
+  const hidden = new Set(db.meta.hiddenItems);
+  return [
+    ...catalog.SHOP_ITEMS.map(i => ({ ...i, builtIn: true, hidden: hidden.has(i.id) })),
+    ...db.shopItems.map(i => ({ ...i, builtIn: false }))
+  ];
+}
+const findItem = (id) => allItems().find(i => i.id === id) || null;
+function shopPayload() {
+  const items = allItems();
+  const feat = catalog.featuredItems();
+  return {
+    items, bundles: catalog.BUNDLES, categories: catalog.CATEGORIES, rarities: catalog.RARITIES,
+    featured: { ...feat, items: feat.items.filter(id => !items.find(i => i.id === id)?.hidden) }, grTiers: catalog.GR_TIERS
+  };
+}
+const pushCatalog = () => io.emit('shop:catalog', shopPayload());
+
+// ====================== SERVIDORES / PERMISSÕES ======================
+const findServer = (id) => db.servers.find(s => s.id === id);
+const roleIndex = (srv, rid) => srv.roles.findIndex(r => r.id === rid);
+
+function getPerms(srv, uid) {
+  if (!srv || !uid) return new Set();
+  if (srv.ownerId === uid) return new Set(ALL_PERMISSIONS);
+  const mine = srv.members[uid];
+  if (!mine) return new Set();
+  const perms = new Set();
+  for (const r of srv.roles) if (r.id === 'role-everyone' || mine.includes(r.id)) r.permissions.forEach(p => perms.add(p));
+  return perms.has('ADMINISTRATOR') ? new Set(ALL_PERMISSIONS) : perms;
+}
+const hasPerm = (srv, uid, perm) => getPerms(srv, uid).has(perm);
+function topRolePos(srv, uid) {
+  if (srv.ownerId === uid) return Infinity;
+  let top = 0;
+  for (const rid of (srv.members[uid] || [])) top = Math.max(top, roleIndex(srv, rid));
+  return top;
+}
+// hierarquia: só age sobre quem está abaixo (antes um moderador podia expulsar o admin)
+function outranks(srv, actor, target) {
+  if (target === srv.ownerId || actor === target) return false;
+  return topRolePos(srv, actor) > topRolePos(srv, target);
+}
+function canManageRole(srv, uid, roleId) {
+  if (roleId === 'role-everyone') return hasPerm(srv, uid, 'ADMINISTRATOR');
+  const idx = roleIndex(srv, roleId);
+  return idx >= 0 && hasPerm(srv, uid, 'MANAGE_ROLES') && topRolePos(srv, uid) > idx;
+}
+
+function canViewChannel(srv, ch, uid) {
+  if (!srv.members[uid]) return false;
+  if (!ch.isPrivate) return true;
+  if (hasPerm(srv, uid, 'ADMINISTRATOR')) return true;
+  const mine = srv.members[uid] || [];
+  return (ch.allowedRoles || []).some(r => mine.includes(r));
+}
+
+const isTimedOut = (srv, uid) => (srv.timeouts?.[uid] || 0) > now();
+
+function serverView(srv, uid) {
+  const perms = getPerms(srv, uid);
+  const admin = perms.has('ADMINISTRATOR');
+  const mod = admin || perms.has('BAN_MEMBERS') || perms.has('KICK_MEMBERS');
+  return {
+    id: srv.id,
+    name: srv.name,
+    icon: srv.icon || '',
+    ownerId: srv.ownerId,
+    roles: srv.roles,
+    members: srv.members,
+    timeouts: srv.timeouts,
+    channels: srv.channels.filter(ch => canViewChannel(srv, ch, uid)),
+    myPerms: Array.from(perms),
+    bans: perms.has('BAN_MEMBERS') ? srv.bans : [],
+    auditLog: (admin || perms.has('MANAGE_SERVER')) ? srv.auditLog.slice(0, 80) : [],
+    invites: (perms.has('MANAGE_SERVER') || perms.has('CREATE_INVITE')) ? srv.invites : [],
+    reports: mod ? db.reports.filter(r => r.serverId === srv.id).slice(0, 80) : []
+  };
+}
+
+const serversFor = (uid) => db.servers.filter(s => s.members[uid] && !s.bans.includes(uid)).map(s => serverView(s, uid));
+
+function syncServerRooms(uid) {
+  for (const sid of (presence.get(uid) || [])) {
+    const sock = io.sockets.sockets.get(sid);
+    if (!sock) continue;
+    for (const srv of db.servers) {
+      const room = `server:${srv.id}`;
+      if (srv.members[uid] && !sock.rooms.has(room)) sock.join(room);
+      if (!srv.members[uid] && sock.rooms.has(room)) sock.leave(room);
+    }
+    for (const room of sock.rooms) {
+      if (room.startsWith('server:') && !findServer(room.slice(7))) sock.leave(room);
+    }
+  }
+}
+
+function pushServer(srv, extraUids = []) {
+  const uids = new Set([...Object.keys(srv.members), ...extraUids]);
+  const exists = db.servers.includes(srv);
+  for (const uid of uids) {
+    if (!isOnline(uid)) continue;
+    if (exists && srv.members[uid]) emitToUser(uid, 'server:update', serverView(srv, uid));
+    else emitToUser(uid, 'server:removed', { serverId: srv.id });
+    syncServerRooms(uid);
+  }
+}
+
+function addAudit(srv, actorId, action) {
+  srv.auditLog.unshift({ id: msgId(), actorId, actorName: db.users[actorId]?.displayName || 'Sistema', action: str(action, 200), createdAt: now() });
+  srv.auditLog = srv.auditLog.slice(0, 120);
+}
+
+const sharesServer = (a, b) => db.servers.some(s => s.members[a] && s.members[b]);
+
+function addMember(srv, uid) {
+  if (srv.members[uid]) return false;
+  srv.members[uid] = ['role-everyone'];
+  return true;
+}
+
+// ====================== CANAIS ======================
+function resolveChannel(channelId) {
+  const id = str(channelId, 120);
+  if (id.startsWith('dm:')) {
+    const parts = id.split(':').slice(1);
+    if (parts.length !== 2 || !parts.every(p => db.users[p]) || parts[0] === parts[1]) return null;
+    if ([...parts].sort((a, b) => a - b).join(':') !== parts.join(':')) return null;
+    return { kind: 'dm', id, members: parts };
+  }
+  if (id.startsWith('gdm-')) {
+    const g = db.groups.find(x => x.id === id);
+    return g ? { kind: 'group', id, group: g, members: g.members } : null;
+  }
+  for (const srv of db.servers) {
+    const ch = srv.channels.find(c => c.id === id);
+    if (ch) return { kind: 'server', id, srv, ch };
+  }
+  return null;
+}
+
+function canRead(uid, ctx) {
+  if (!ctx) return false;
+  if (ctx.kind === 'server') return ctx.ch.type !== 'voice' && canViewChannel(ctx.srv, ctx.ch, uid);
+  return ctx.members.includes(uid);
+}
+
+function writeError(uid, ctx) {
+  if (!canRead(uid, ctx)) return 'Você não tem acesso a este canal.';
+  const mu = db.users[uid]?.globalMuteUntil || 0;
+  if (mu > now()) return `Você foi silenciado pela equipe do Zênite GR até ${new Date(mu).toLocaleString('pt-BR')}.`;
+  if (ctx.kind === 'server') {
+    if (!hasPerm(ctx.srv, uid, 'SEND_MESSAGES')) return 'Sem permissão para enviar mensagens aqui.';
+    if (isTimedOut(ctx.srv, uid)) return 'Você está de castigo neste servidor e não pode enviar mensagens agora.';
+    if (ctx.ch.type === 'announcement' && !hasPerm(ctx.srv, uid, 'MANAGE_CHANNELS')) return 'Só a moderação pode postar em canais de anúncio.';
+  }
+  if (ctx.kind === 'dm') {
+    const other = ctx.members.find(m => m !== uid);
+    const me = db.users[uid], them = db.users[other];
+    if (me.blocked.includes(other)) return 'Você bloqueou esta pessoa. Desbloqueie para conversar.';
+    if (them.blocked.includes(uid)) return 'Não é possível enviar mensagens para esta pessoa.';
+    if (!me.friends.includes(other) && !sharesServer(uid, other)) return 'Vocês precisam ser amigos ou estar no mesmo servidor.';
+  }
+  return null;
+}
+
+function recipientsOf(ctx) {
+  if (ctx.kind === 'server') return Object.keys(ctx.srv.members).filter(uid => canViewChannel(ctx.srv, ctx.ch, uid));
+  return ctx.members;
+}
+
+function deliver(ctx, event, payload) {
+  if (ctx.kind === 'server' && !ctx.ch.isPrivate) io.to(`server:${ctx.srv.id}`).emit(event, payload);
+  else for (const uid of recipientsOf(ctx)) emitToUser(uid, event, payload);
+}
+
+function systemMessage(ctx, content) {
+  if (!ctx) return;
+  const msg = { id: msgId(), channelId: ctx.id, authorId: SYSTEM_ID, isSystem: true, content, attachments: [], reactions: {}, thread: [], createdAt: now() };
+  if (!db.messages[ctx.id]) db.messages[ctx.id] = [];
+  db.messages[ctx.id].push(msg);
+  deliver(ctx, 'message:new', { channelId: ctx.id, serverId: ctx.srv?.id || null, message: msg });
+}
+
+const findMessage = (channelId, messageId) => (db.messages[channelId] || []).find(m => m.id === String(messageId)) || null;
+
+function attachmentsFrom(uid, list) {
+  const out = [];
+  for (const a of (Array.isArray(list) ? list.slice(0, 10) : [])) {
+    const id = str(a?.id, 40);
+    const meta = db.uploads[id];
+    if (!meta || meta.ownerId !== uid) continue;
+    out.push({ id, name: meta.name, type: meta.mime, size: meta.size, isSpoiler: !!a.isSpoiler, isVoice: !!a.isVoice });
+  }
+  return out;
+}
+
+function trimChannel(channelId) {
+  const list = db.messages[channelId];
+  if (list && list.length > 5000) db.messages[channelId] = list.slice(-5000);
+}
+
+// ====================== ECONOMIA ======================
+function addPoints(u, base, reason) {
+  const add = Math.round(base * tierInfo(u).multiplier);
+  u.points = (u.points || 0) + add;
+  emitToUser(u.id, 'wallet:update', { points: u.points, added: add, reason });
+  return add;
+}
+
+function itemPrice(u, item) {
+  let price = item.price;
+  const feat = catalog.featuredItems();
+  if (feat.items.includes(item.id)) price = Math.round(price * (1 - feat.discount));
+  return Math.round(price * (1 - tierInfo(u).discount));
+}
+
+function bundlePrice(u, bundle) {
+  const total = bundle.items.map(findItem).filter(Boolean).reduce((a, i) => a + i.price, 0);
+  return Math.round(total * (1 - bundle.discount) * (1 - tierInfo(u).discount));
+}
+
+const todayKey = () => new Date().toISOString().slice(0, 10);
+
+setInterval(() => {
+  let changed = false;
+  // +20 cristais por minuto online (com multiplicador do GR); quem está ausente não ganha
+  for (const uid of presence.keys()) {
+    const u = db.users[uid];
+    if (!u || idleUsers.has(uid)) continue;
+    addPoints(u, 20, 'online');
+    changed = true;
+  }
+  for (const srv of db.servers) {
+    for (const [uid, until] of Object.entries(srv.timeouts || {})) {
+      if (until <= now()) { delete srv.timeouts[uid]; changed = true; pushServer(srv); }
+    }
+  }
+  for (const u of Object.values(db.users)) {
+    if (!u.gr.lifetime && u.gr.tier !== 'none' && u.gr.expiresAt <= now()) {
+      u.gr = { tier: 'none', expiresAt: 0, lifetime: false };
+      changed = true;
+      pushMe(u.id); pushProfile(u.id);
+      emitToUser(u.id, 'app:notify', { text: 'Seu GR expirou. Renove na aba GR quando quiser.' });
+    }
+  }
+  for (const [k, s] of Object.entries(db.sessions)) if (s.expiresAt < now()) { delete db.sessions[k]; changed = true; }
+  for (const [k, t] of expiredTickets) if (t.exp < now()) expiredTickets.delete(k);
+  if (changed) scheduleSave();
+}, 60000);
+
+// ====================== VOZ ======================
+function voiceStateList(channelId) {
+  const room = voiceRooms.get(channelId);
+  return room ? Array.from(room.entries()).map(([socketId, s]) => ({ socketId, uid: s.uid, muted: s.muted, deafened: s.deafened, streaming: s.streaming })) : [];
+}
+
+function broadcastVoice(channelId) {
+  const ctx = resolveChannel(channelId);
+  if (ctx && ctx.kind === 'server') deliver(ctx, 'voice:state', { channelId, serverId: ctx.srv.id, users: voiceStateList(channelId) });
+}
+
+function leaveVoice(socket) {
+  for (const [channelId, room] of voiceRooms) {
+    if (!room.has(socket.id)) continue;
+    room.delete(socket.id);
+    socket.leave(`voice:${channelId}`);
+    socket.to(`voice:${channelId}`).emit('voice:peer-left', { socketId: socket.id });
+    socket.emit('voice:left', { channelId });
+    if (room.size === 0) voiceRooms.delete(channelId);
+    broadcastVoice(channelId);
+  }
+}
+
+function voiceRoomOf(socketId) {
+  for (const [channelId, room] of voiceRooms) if (room.has(socketId)) return { channelId, room };
+  return null;
+}
+
+function voiceStatesForUser(uid) {
+  const out = {};
+  for (const channelId of voiceRooms.keys()) {
+    const ctx = resolveChannel(channelId);
+    if (ctx && ctx.kind === 'server' && canViewChannel(ctx.srv, ctx.ch, uid)) out[channelId] = voiceStateList(channelId);
+  }
+  return out;
+}
+
+function removeFromServerVoice(srv, uid) {
+  const ids = new Set(srv.channels.filter(c => c.type === 'voice').map(c => c.id));
+  for (const [chId, room] of voiceRooms) {
+    if (!ids.has(chId)) continue;
+    for (const [sid, st] of Array.from(room)) {
+      if (st.uid === uid) { const s = io.sockets.sockets.get(sid); if (s) leaveVoice(s); }
+    }
+  }
+}
+
+// ====================== BOTS (agora exigem token) ======================
+const BOT_TOKEN = process.env.BOT_TOKEN || db.meta.botToken;
+const botNamespace = io.of('/bots');
+botNamespace.use((sock, next) => (sock.handshake.auth?.token === BOT_TOKEN ? next() : next(new Error('Token de bot inválido'))));
+botNamespace.on('connection', (botSocket) => {
+  const botName = cleanName(botSocket.handshake.auth?.botName || 'Bot', 24) || 'Bot';
+  botSocket.on('message:send', (payload) => {
+    try {
+      if (!cooldown(`bot:${botSocket.id}`, 500)) return;
+      const ctx = resolveChannel(payload?.channelId);
+      if (!ctx || ctx.kind !== 'server' || ctx.ch.isPrivate || ctx.ch.type === 'voice') return;
+      const content = str(payload?.content, 2000).trim();
+      if (!content) return;
+      const msg = { id: msgId(), channelId: ctx.id, authorId: SYSTEM_ID, botName, isBot: true, content, attachments: [], reactions: {}, thread: [], createdAt: now() };
+      if (!db.messages[ctx.id]) db.messages[ctx.id] = [];
+      db.messages[ctx.id].push(msg);
+      scheduleSave();
+      deliver(ctx, 'message:new', { channelId: ctx.id, serverId: ctx.srv.id, message: msg });
+    } catch (e) { console.error('[bot]', e); }
+  });
+});
+
+// ====================== SOCKETS ======================
+io.on('connection', (socket) => {
+  // No Render o handshake chega pelo proxy; o IP do cliente está no X-Forwarded-For.
+  const forwarded = EPHEMERAL_HOST ? String(socket.handshake.headers['x-forwarded-for'] || '').split(',')[0].trim() : '';
+  const ip = normIp(forwarded) || normIp(socket.handshake.address) || 'local';
+  const ua = str(socket.handshake.headers['user-agent'], 200);
+  // "serial" do aparelho: no app é derivado do ID da máquina; no navegador é um ID salvo localmente
+  const device = /^[a-z0-9-]{8,80}$/i.test(String(socket.handshake.auth?.device || '')) ? String(socket.handshake.auth.device) : null;
+  const shellVersion = str(socket.handshake.auth?.shell, 20) || null;
+  socket.data.ip = ip;
+  socket.data.device = device;
+  // app 3.0 (instalado antes da atualização automática) não manda "device": não tem painel ADM nem as
+  // correções novas. Se já existe um instalador novo para baixar, pede para atualizar.
+  const outdatedApp = !device;
+  const outdatedCheck = () => {
+    if (!outdatedApp || !latestInstaller()) return null;
+    const host = str(socket.handshake.headers.host, 120) || `localhost:${PORT}`;
+    console.log(`[app antigo] Um app desatualizado tentou entrar (${ip}). Ele precisa instalar o novo: http://${host}/download`);
+    return { ok: false, error: `Seu app Zênite GR está desatualizado. Baixe a versão nova em http://${host}/download, instale e entre de novo (sua conta continua a mesma).` };
+  };
+  const banCheck = (uid) => { const old = outdatedCheck(); if (old) return old; const b = activeBan({ uid, ip, device }); return b ? { ok: false, error: banMessage(b), banned: banPublic(b) } : null; };
+  const rate = new Map();
+  const rateOk = (event, limitPer10s) => {
+    const t = now();
+    const r = rate.get(event) || { start: t, count: 0 };
+    if (t - r.start > 10000) { r.start = t; r.count = 0; }
+    r.count++;
+    rate.set(event, r);
+    return r.count <= limitPer10s;
+  };
+
+  // Todo evento passa por aqui: valida payload, exige login e captura erros
+  // (na versão antiga um payload vazio derrubava o servidor inteiro).
+  function on(event, handler, { auth = true, limit = 20, flush = false } = {}) {
+    socket.on(event, async (payload, ack) => {
+      const reply = typeof ack === 'function' ? ack : () => {};
+      try {
+        if (auth && !socket.data.uid) return reply({ ok: false, error: 'Entre na sua conta primeiro.' });
+        if (!rateOk(event, limit)) return reply({ ok: false, error: 'Calma! Você está fazendo isso rápido demais.' });
+        const data = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+        const me = socket.data.uid ? db.users[socket.data.uid] : null;
+        if (auth && !me) return reply({ ok: false, error: 'Conta não encontrada.' });
+        // ritmo global: reconectar não zera mais o limite (por conta logada ou por IP)
+        const rateKey = auth ? `u:${me.id}:${event}` : `ip:${ip}:${event}`;
+        if (!globalRateOk(rateKey, Math.max(limit * 3, 30))) return reply({ ok: false, error: 'Calma! Você está fazendo isso rápido demais.' });
+        const res = await handler(data, me);
+        if (flush && (res === undefined || res.ok !== false)) flushNow(event);
+        reply(res === undefined ? { ok: true } : res);
+      } catch (err) {
+        console.error(`[socket:${event}]`, err);
+        reply({ ok: false, error: 'Erro interno no servidor.' });
+      }
+    });
+  }
+  const fail = (error) => ({ ok: false, error });
+  const ok = (extra = {}) => ({ ok: true, ...extra });
+
+  // ---------------- AUTENTICAÇÃO ----------------
+  function createSession(uid) {
+    const token = crypto.randomBytes(32).toString('hex');
+    db.sessions[store.sha256(token)] = { uid, createdAt: now(), lastSeen: now(), expiresAt: now() + SESSION_TTL, device: ua, ip };
+    return token;
+  }
+
+  function attach(uid, sessionKey) {
+    if (socket.data.uid !== uid) {
+      socket.data.uid = uid;
+      socket.join(`user:${uid}`);
+      if (!presence.has(uid)) presence.set(uid, new Set());
+    }
+    socket.data.sessionKey = sessionKey;
+    const wasOnline = presence.get(uid).size > 0;
+    presence.get(uid).add(socket.id);
+    const main = findServer('srv-geral');
+    if (main && !main.bans.includes(uid) && addMember(main, uid)) { addAudit(main, uid, 'Entrou no servidor'); pushServer(main); }
+    syncServerRooms(uid);
+    if (!wasOnline) pushProfile(uid);
+    const u = db.users[uid];
+    u.lastSeen = now();
+    u.ips = [ip, ...u.ips.filter(x => x !== ip)].slice(0, 10);
+    if (device) u.devices = [device, ...u.devices.filter(x => x !== device)].slice(0, 10);
+    if (isPlatformAdmin(uid)) socket.join('platform-admins');
+    const notices = u.notices.splice(0);
+    scheduleSave();
+    return {
+      appVersion: APP_VERSION,
+      minShell: MIN_SHELL_VERSION,
+      installer: latestInstaller() ? '/download' : null,
+      installerHash: installerHash(),
+      announcement: db.meta.announcement,
+      notices,
+      me: privateUser(db.users[uid]),
+      profiles: allProfiles(),
+      servers: serversFor(uid),
+      groups: db.groups.filter(g => g.members.includes(uid)),
+      voiceStates: voiceStatesForUser(uid),
+      shop: shopPayload(),
+      permissions: ALL_PERMISSIONS,
+      games: GAMES,
+      fileLimitMB: fileLimitMB(u),
+      voice: { iceServers: iceServersFor(u.id) }
+    };
+  }
+
+  const attemptKey = (id) => `${ip}|${id}`;
+  function checkLock(id) {
+    const a = loginAttempts.get(attemptKey(id));
+    return a && a.until > now() ? `Muitas tentativas. Tente de novo em ${Math.ceil((a.until - now()) / 60000)} min.` : null;
+  }
+  function registerFail(id) {
+    const k = attemptKey(id);
+    const a = loginAttempts.get(k) || { fails: 0, until: 0 };
+    a.fails++;
+    if (a.fails >= 5) { a.until = now() + 5 * 60000; a.fails = 0; }
+    loginAttempts.set(k, a);
+  }
+
+  function passwordPolicy(pw) {
+    if (typeof pw !== 'string' || pw.length < 8) return 'A senha precisa ter pelo menos 8 caracteres.';
+    if (pw.length > 128) return 'A senha pode ter no máximo 128 caracteres.';
+    if (!/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) return 'Use letras e números na senha.';
+    return null;
+  }
+
+  // senha fixa (escolhida) ou temporária (gerada, expira em 7 dias); nunca repete senhas antigas
+  function setPassword(u, mode, newPassword) {
+    let plain = newPassword;
+    if (mode === 'temp') plain = store.generateTempPassword();
+    else {
+      const err = passwordPolicy(newPassword);
+      if (err) return { error: err };
+    }
+    const history = [u.password?.hash, ...(u.password?.history || [])].filter(Boolean);
+    if (history.some(h => store.verifyPassword(plain, h))) return { error: 'Escolha uma senha que você ainda não usou nesta conta.' };
+    u.password = {
+      hash: store.hashPassword(plain),
+      mode: mode === 'temp' ? 'temp' : 'fixed',
+      expiresAt: mode === 'temp' ? now() + TEMP_PASSWORD_TTL : 0,
+      history: history.slice(0, 5),
+      changedAt: now()
+    };
+    return { tempPassword: mode === 'temp' ? plain : null };
+  }
+
+  function issueRecoveryCodes(u) {
+    const codes = store.generateRecoveryCodes(8);
+    u.recoveryCodes = codes.map(c => ({ hash: store.sha256(c.replace('-', '')), used: false }));
+    return codes;
+  }
+
+  on('auth:register', (data) => {
+    const banned = banCheck(null);
+    if (banned) return banned;
+    if (!cooldown(`register:${ip}`, 8000)) return fail('Aguarde alguns segundos antes de criar outra conta.');
+    const displayName = cleanName(data.displayName);
+    if (displayName.length < 2) return fail('Escolha um nome com pelo menos 2 caracteres.');
+    const mode = data.passwordMode === 'temp' ? 'temp' : 'fixed';
+    const id = String(db.meta.nextUserId);
+    const u = { id, ...store.defaultUserFields(), displayName, createdAt: now(), isCreator: id === '1' };
+    const pw = setPassword(u, mode, data.password);
+    if (pw.error) { cooldowns.delete(`register:${ip}`); return fail(pw.error); }
+    db.meta.nextUserId++;
+    if (u.isCreator) {
+      u.gr = { tier: 'plus', expiresAt: 0, lifetime: true };
+      u.inventory.push('badge-crown');
+      u.equipped.badge = 'badge-crown';
+      const main = findServer('srv-geral');
+      if (main && !main.ownerId) { main.ownerId = id; main.members[id] = ['role-everyone', 'role-admin']; addAudit(main, id, 'Criou a comunidade'); }
+    }
+    const codes = issueRecoveryCodes(u);
+    db.users[id] = u;
+    const token = createSession(id);
+    const tokenKey = store.sha256(token);
+    // conta precisa estar no disco antes de o cliente receber o token: nada de conta "fantasma"
+    if (!flushNow('auth:register')) {
+      delete db.users[id];
+      delete db.sessions[tokenKey];
+      if (db.meta.nextUserId === Number(id) + 1) db.meta.nextUserId = Number(id);
+      const main = findServer('srv-geral');
+      if (main) {
+        delete main.members[id];
+        if (main.ownerId === id) main.ownerId = null;
+        main.auditLog = (main.auditLog || []).filter(a => a.actorId !== id);
+      }
+      return fail('Não foi possível gravar sua conta agora. Tente de novo em instantes.');
+    }
+    io.emit('profile:update', publicProfile(u));
+    return ok({ id, token, tempPassword: pw.tempPassword, passwordExpiresAt: u.password.expiresAt, recoveryCodes: codes, isCreator: u.isCreator });
+  }, { auth: false, limit: 5 });
+
+  function findLoginUser(identifier) {
+    const id = parseId(identifier);
+    if (id && db.users[id]) return db.users[id];
+    const legacy = str(identifier, 60).trim().replace(/^@/, '').toLowerCase();
+    return legacy ? Object.values(db.users).find(u => u.legacyUsername && u.legacyUsername.toLowerCase() === legacy) || null : null;
+  }
+
+  on('auth:login', (data) => {
+    const idText = str(data.id, 60).trim();
+    const lock = checkLock(idText);
+    if (lock) return fail(lock);
+    const u = findLoginUser(idText);
+    if (!u || !store.verifyPassword(str(data.password, 200), u.password?.hash)) {
+      registerFail(idText);
+      return fail('ID ou senha incorretos.');
+    }
+    loginAttempts.delete(attemptKey(idText));
+    // 2FA: a senha sozinha não basta quando a conta tem verificação em duas etapas
+    if (u.totp?.enabled) {
+      if (!data.totp && !data.recoveryCode) return { ok: false, needsTotp: true, error: 'Esta conta usa verificação em duas etapas. Digite o código do app (ou um código de recuperação).' };
+      const okCode = (data.totp && (verifyTotp(u.totp.secret, data.totp) || use2faCode(u, data.totp))) ||
+        (data.recoveryCode && use2faCode(u, data.recoveryCode));
+      if (!okCode) { registerFail(idText); return fail('Código de verificação inválido.'); }
+    }
+    if ((device && !(u.devices || []).includes(device)) || (ip && !(u.ips || []).includes(ip))) {
+      const onde = shellVersion ? `app ${shellVersion}` : 'navegador';
+      u.notices = (u.notices || []).slice(-19);
+      u.notices.push({ text: `Novo acesso à sua conta (${onde}, ${ip}). Se não foi você, troque a senha em Configurações › Conta e segurança.`, from: 'Segurança', createdAt: now() });
+    }
+    const banned = banCheck(u.id);
+    if (banned) return banned;
+    if (u.password.mode === 'temp' && u.password.expiresAt && u.password.expiresAt < now()) {
+      const ticket = crypto.randomBytes(16).toString('hex');
+      expiredTickets.set(ticket, { uid: u.id, exp: now() + 10 * 60000 });
+      return ok({ passwordExpired: true, ticket, id: u.id });
+    }
+    scheduleSave();
+    return ok({ token: createSession(u.id), id: u.id });
+  }, { auth: false, limit: 10, flush: true });
+
+  on('auth:change-expired', (data) => {
+    const key = str(data.ticket, 64);
+    const t = expiredTickets.get(key);
+    if (!t || t.exp < now()) return fail('Este pedido expirou. Entre de novo.');
+    const u = db.users[t.uid];
+    const banned = banCheck(u.id);
+    if (banned) return banned;
+    const pw = setPassword(u, data.mode === 'temp' ? 'temp' : 'fixed', data.newPassword);
+    if (pw.error) return fail(pw.error);
+    expiredTickets.delete(key);
+    const token = createSession(u.id);
+    scheduleSave();
+    return ok({ token, id: u.id, tempPassword: pw.tempPassword, passwordExpiresAt: u.password.expiresAt });
+  }, { auth: false, limit: 5, flush: true });
+
+  on('auth:recover', (data) => {
+    const idText = str(data.id, 20);
+    const lock = checkLock('rec:' + idText);
+    if (lock) return fail(lock);
+    const u = db.users[parseId(idText)];
+    const code = str(data.code, 20).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const entry = u && (u.recoveryCodes || []).find(c => !c.used && c.hash === store.sha256(code));
+    { const banned = entry ? banCheck(u.id) : outdatedCheck(); if (banned) return banned; }
+    if (!entry) { registerFail('rec:' + idText); return fail('ID ou código de recuperação inválido.'); }
+    const pw = setPassword(u, data.mode === 'temp' ? 'temp' : 'fixed', data.newPassword);
+    if (pw.error) return fail(pw.error);
+    entry.used = true;
+    for (const [k, s] of Object.entries(db.sessions)) if (s.uid === u.id) delete db.sessions[k];
+    for (const sid of (presence.get(u.id) || [])) { const s = io.sockets.sockets.get(sid); if (s) { s.emit('auth:revoked'); s.disconnect(true); } }
+    const token = createSession(u.id);
+    scheduleSave();
+    return ok({ token, id: u.id, tempPassword: pw.tempPassword, passwordExpiresAt: u.password.expiresAt, codesLeft: u.recoveryCodes.filter(c => !c.used).length });
+  }, { auth: false, limit: 5, flush: true });
+
+  on('auth:resume', (data) => {
+    const key = store.sha256(str(data.token, 100));
+    const s = db.sessions[key];
+    if (!s || s.expiresAt < now() || !db.users[s.uid]) { if (s) delete db.sessions[key]; return fail('Sua sessão expirou. Entre novamente.'); }
+    if (socket.data.uid && socket.data.uid !== s.uid) return fail('Esta conexão já está em uso por outra conta.');
+    const banned = banCheck(s.uid);
+    if (banned) return banned;
+    s.lastSeen = now();
+    s.shell = shellVersion;
+    s.expiresAt = now() + SESSION_TTL;
+    s.device = ua;
+    return ok(attach(s.uid, key));
+  }, { auth: false, limit: 10 });
+
+  on('auth:logout', () => {
+    if (socket.data.sessionKey) delete db.sessions[socket.data.sessionKey];
+    scheduleSave();
+    setTimeout(() => socket.disconnect(true), 50);
+  });
+
+  // ---------------- SEGURANÇA ----------------
+  on('security:change-password', (data, me) => {
+    if (!store.verifyPassword(str(data.current, 200), me.password.hash)) return fail('Senha atual incorreta.');
+    const pw = setPassword(me, data.mode === 'temp' ? 'temp' : 'fixed', data.newPassword);
+    if (pw.error) return fail(pw.error);
+    if (data.logoutOthers) {
+      for (const [k, s] of Object.entries(db.sessions)) if (s.uid === me.id && k !== socket.data.sessionKey) delete db.sessions[k];
+      kickRevokedSockets(me.id);
+    }
+    scheduleSave();
+    pushMe(me.id);
+    return ok({ tempPassword: pw.tempPassword, passwordExpiresAt: me.password.expiresAt });
+  }, { limit: 5, flush: true });
+
+  on('security:recovery-codes', (data, me) => {
+    if (!store.verifyPassword(str(data.current, 200), me.password.hash)) return fail('Senha atual incorreta.');
+    const codes = issueRecoveryCodes(me);
+    scheduleSave();
+    pushMe(me.id);
+    return ok({ codes });
+  }, { limit: 5, flush: true });
+
+  // ---------------- 2FA ----------------
+  on('security:totp-start', (data, me) => {
+    if (me.totp?.enabled) return fail('A verificação em duas etapas já está ativada.');
+    const secret = me.totp?.secret || base32Encode(crypto.randomBytes(20));
+    me.totp = { secret, enabled: false, codes: me.totp?.codes || [] };
+    scheduleSave();
+    return ok({
+      secret,
+      uri: `otpauth://totp/DiscordGR%3A${encodeURIComponent(me.id)}?secret=${secret}&issuer=DiscordGR&algorithm=SHA1&digits=6&period=30`
+    });
+  }, { limit: 5, flush: true });
+
+  on('security:totp-enable', (data, me) => {
+    if (me.totp?.enabled) return fail('A verificação já está ativada.');
+    if (!me.totp?.secret) return fail('Comece a configuração primeiro.');
+    if (!verifyTotp(me.totp.secret, data.code)) return fail('Código incorreto. Confira a hora do aparelho e tente de novo.');
+    me.totp.enabled = true;
+    const codes = issue2faCodes(me);
+    scheduleSave(); pushMe(me.id);
+    return ok({ codes });
+  }, { limit: 5, flush: true });
+
+  on('security:totp-disable', (data, me) => {
+    if (!me.totp?.enabled) return fail('A verificação não está ativada.');
+    if (!store.verifyPassword(str(data.password, 200), me.password.hash)) return fail('Senha incorreta.');
+    if (!verifyTotp(me.totp.secret, data.code) && !use2faCode(me, data.code)) return fail('Código de verificação inválido.');
+    me.totp.enabled = false;
+    me.totp.codes = [];
+    scheduleSave(); pushMe(me.id);
+    return ok({ text: 'Verificação em duas etapas desativada.' });
+  }, { limit: 5, flush: true });
+
+  on('security:totp-codes', (data, me) => {
+    if (!me.totp?.enabled) return fail('Ative a verificação em duas etapas primeiro.');
+    if (!store.verifyPassword(str(data.password, 200), me.password.hash)) return fail('Senha incorreta.');
+    if (!verifyTotp(me.totp.secret, data.code) && !use2faCode(me, data.code)) return fail('Código de verificação inválido.');
+    const codes = issue2faCodes(me);
+    scheduleSave();
+    return ok({ codes });
+  }, { limit: 5, flush: true });
+
+  on('security:sessions', (data, me) => ok({
+    sessions: Object.entries(db.sessions).filter(([, s]) => s.uid === me.id).map(([k, s]) => ({
+      id: k.slice(0, 12), device: s.device, ip: s.ip, createdAt: s.createdAt, lastSeen: s.lastSeen, current: k === socket.data.sessionKey
+    })).sort((a, b) => b.lastSeen - a.lastSeen)
+  }));
+
+  function kickRevokedSockets(uid) {
+    for (const sid of Array.from(presence.get(uid) || [])) {
+      const sock = io.sockets.sockets.get(sid);
+      if (sock && !db.sessions[sock.data.sessionKey]) { sock.emit('auth:revoked'); sock.disconnect(true); }
+    }
+  }
+
+  on('security:revoke', (data, me) => {
+    const target = str(data.id, 20);
+    if (!target) return fail('Sessão inválida.');
+    for (const [k, s] of Object.entries(db.sessions)) {
+      if (s.uid !== me.id || k === socket.data.sessionKey) continue;
+      if (target === 'all' || k.startsWith(target)) delete db.sessions[k];
+    }
+    kickRevokedSockets(me.id);
+    scheduleSave();
+  });
+
+  // ---------------- PERFIL ----------------
+  on('profile:update', async (data, me) => {
+    if (data.displayName !== undefined) {
+      const n = cleanName(data.displayName);
+      if (n.length < 2) return fail('O nome precisa ter pelo menos 2 caracteres.');
+      me.displayName = n;
+    }
+    if (data.about !== undefined) me.about = str(data.about, 190);
+    if (data.status !== undefined && STATUSES.includes(data.status)) me.status = data.status;
+    if (data.customStatus !== undefined) me.customStatus = str(data.customStatus, 60).trim();
+    if (data.richPresence !== undefined) {
+      const game = str(data.richPresence?.game, 40).trim();
+      me.richPresence = game ? { game, startedAt: me.richPresence?.game === game ? me.richPresence.startedAt : now() } : null;
+    }
+    if (data.friendRequests !== undefined && ['everyone', 'mutual', 'none'].includes(data.friendRequests)) me.settings.friendRequests = data.friendRequests;
+    if (data.profileColors !== undefined) {
+      if (data.profileColors === null) me.profileColors = null;
+      else if (tierInfo(me).customTheme && Array.isArray(data.profileColors) && data.profileColors.length === 2 && data.profileColors.every(isHex)) me.profileColors = data.profileColors;
+    }
+    for (const field of ['avatar', 'banner']) {
+      if (data[field] === undefined || data[field] === null) continue;
+      if (data[field] === '') { me[field] = ''; continue; }
+      const parsed = store.dataUrlToBuffer(data[field]);
+      if (!parsed) return fail('Imagem inválida. Use PNG, JPG, GIF ou WEBP.');
+      if (parsed.mime === 'image/gif' && !tierInfo(me).animatedAvatar) return fail('Avatar e banner animados são um benefício do GR.');
+      if (parsed.buffer.length > 2.5 * 1024 * 1024) return fail('Imagem muito grande (máx. 2,5 MB).');
+      const blocked = await checkImage(me, parsed.buffer, { kind: field === 'avatar' ? 'avatar' : 'banner', mime: parsed.mime });
+      if (blocked) return { ok: false, ...blocked };
+      me[field] = `/uploads/${store.saveUploadBuffer(db, me.id, parsed.buffer, parsed.mime, field)}`;
+    }
+    scheduleSave();
+    pushMe(me.id);
+    pushProfile(me.id);
+  }, { limit: 10 });
+
+  on('presence:idle', (data, me) => {
+    const before = idleUsers.has(me.id);
+    if (data.idle) idleUsers.add(me.id); else idleUsers.delete(me.id);
+    if (before !== idleUsers.has(me.id)) pushProfile(me.id);
+  });
+
+  on('user:note', (data, me) => {
+    const t = parseId(data.targetId);
+    if (!t || !db.users[t]) return fail('Usuário não encontrado.');
+    const note = str(data.note, 200).trim();
+    if (note) me.notes[t] = note; else delete me.notes[t];
+    scheduleSave();
+    pushMe(me.id);
+  });
+
+  on('daily:claim', (data, me) => {
+    const today = todayKey();
+    if (me.daily.last === today) return fail('Você já pegou a recompensa de hoje. Volte amanhã!');
+    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    me.daily.streak = me.daily.last === yesterday ? Math.min((me.daily.streak || 0) + 1, 7) : 1;
+    me.daily.last = today;
+    const t = tierInfo(me);
+    const base = (300 + (me.daily.streak - 1) * 120) * t.dailyMultiplier / t.multiplier;
+    const added = addPoints(me, base, 'daily');
+    scheduleSave();
+    pushMe(me.id);
+    return ok({ added, streak: me.daily.streak });
+  }, { limit: 5, flush: true });
+
+  // ---------------- AMIGOS (por ID) ----------------
+  on('friends:lookup', (data, me) => {
+    const id = parseId(data.id);
+    if (!id || !db.users[id]) return fail('Nenhuma conta com esse ID.');
+    if (id === me.id) return fail('Esse é o seu próprio ID.');
+    return ok({ profile: publicProfile(db.users[id]) });
+  }, { limit: 30 });
+
+  function acceptFriend(me, fromId) {
+    const other = db.users[fromId];
+    if (!other || !me.incoming.includes(fromId)) return fail('Pedido não encontrado.');
+    me.incoming = me.incoming.filter(x => x !== fromId);
+    other.outgoing = other.outgoing.filter(x => x !== me.id);
+    if (!me.friends.includes(fromId)) me.friends.push(fromId);
+    if (!other.friends.includes(me.id)) other.friends.push(me.id);
+    scheduleSave();
+    pushMe(me.id); pushMe(fromId);
+    emitToUser(fromId, 'app:notify', { text: `${me.displayName} aceitou seu pedido de amizade.` });
+    return ok({ text: `Agora você e ${other.displayName} são amigos.` });
+  }
+
+  on('friends:request', (data, me) => {
+    const id = parseId(data.id);
+    const target = id && db.users[id];
+    if (!target) return fail('Nenhuma conta com esse ID.');
+    if (id === me.id) return fail('Você não pode adicionar a si mesmo.');
+    if (me.friends.includes(id)) return fail('Vocês já são amigos.');
+    if (me.blocked.includes(id)) return fail('Desbloqueie esta pessoa antes de enviar um pedido.');
+    if (target.blocked.includes(me.id)) return fail('Não foi possível enviar o pedido.');
+    if (me.incoming.includes(id)) return acceptFriend(me, id); // ela já tinha pedido: vira amizade
+    if (target.settings.friendRequests === 'none') return fail('Esta pessoa não está aceitando pedidos de amizade.');
+    if (target.settings.friendRequests === 'mutual' && !sharesServer(me.id, id)) return fail('Esta pessoa só aceita pedidos de quem está em um servidor em comum.');
+    if (me.outgoing.includes(id)) return fail('Pedido já enviado. Aguarde a resposta.');
+    if (me.outgoing.length >= 100) return fail('Você tem pedidos pendentes demais.');
+    me.outgoing.push(id);
+    target.incoming.push(me.id);
+    scheduleSave();
+    pushMe(me.id); pushMe(id);
+    emitToUser(id, 'friends:incoming', { fromId: me.id });
+    return ok({ text: `Pedido enviado para ${target.displayName} #${id}.` });
+  }, { limit: 10 });
+
+  on('friends:accept', (data, me) => acceptFriend(me, parseId(data.id)));
+
+  on('friends:decline', (data, me) => {
+    const id = parseId(data.id);
+    me.incoming = me.incoming.filter(x => x !== id);
+    if (db.users[id]) db.users[id].outgoing = db.users[id].outgoing.filter(x => x !== me.id);
+    scheduleSave(); pushMe(me.id); if (db.users[id]) pushMe(id);
+  });
+
+  on('friends:cancel', (data, me) => {
+    const id = parseId(data.id);
+    me.outgoing = me.outgoing.filter(x => x !== id);
+    if (db.users[id]) db.users[id].incoming = db.users[id].incoming.filter(x => x !== me.id);
+    scheduleSave(); pushMe(me.id); if (db.users[id]) pushMe(id);
+  });
+
+  on('friends:remove', (data, me) => {
+    const id = parseId(data.id);
+    me.friends = me.friends.filter(x => x !== id);
+    if (db.users[id]) db.users[id].friends = db.users[id].friends.filter(x => x !== me.id);
+    scheduleSave(); pushMe(me.id); if (db.users[id]) pushMe(id);
+  });
+
+  on('user:block', (data, me) => {
+    const id = parseId(data.id);
+    if (!id || !db.users[id] || id === me.id) return fail('Usuário inválido.');
+    const other = db.users[id];
+    if (me.blocked.includes(id)) {
+      me.blocked = me.blocked.filter(x => x !== id);
+    } else {
+      me.blocked.push(id);
+      me.friends = me.friends.filter(x => x !== id);
+      other.friends = other.friends.filter(x => x !== me.id);
+      me.incoming = me.incoming.filter(x => x !== id);
+      me.outgoing = me.outgoing.filter(x => x !== id);
+      other.incoming = other.incoming.filter(x => x !== me.id);
+      other.outgoing = other.outgoing.filter(x => x !== me.id);
+      pushMe(id);
+    }
+    scheduleSave();
+    pushMe(me.id);
+  });
+
+  // ---------------- DMs E GRUPOS ----------------
+  on('dm:open', (data, me) => {
+    const id = parseId(data.id);
+    if (!id || !db.users[id] || id === me.id) return fail('Usuário inválido.');
+    const channelId = 'dm:' + [me.id, id].sort((a, b) => a - b).join(':');
+    const err = writeError(me.id, resolveChannel(channelId));
+    if (err && !(db.messages[channelId] || []).length) return fail(err);
+    if (!me.dms.includes(id)) { me.dms.unshift(id); scheduleSave(); pushMe(me.id); }
+    return ok({ channelId });
+  });
+
+  on('dm:close', (data, me) => {
+    const id = parseId(data.id);
+    me.dms = me.dms.filter(x => x !== id);
+    scheduleSave(); pushMe(me.id);
+  });
+
+  const pushGroups = (uids) => { for (const uid of uids) emitToUser(uid, 'groups:update', db.groups.filter(g => g.members.includes(uid))); };
+
+  on('group:create', (data, me) => {
+    const name = cleanName(data.name, 40);
+    if (!name) return fail('Dê um nome ao grupo.');
+    const members = Array.from(new Set((Array.isArray(data.members) ? data.members : []).map(parseId)))
+      .filter(id => id && me.friends.includes(id)).slice(0, 9);
+    if (!members.length) return fail('Escolha pelo menos um amigo.');
+    const group = { id: store.newId('gdm'), name, ownerId: me.id, members: [me.id, ...members], createdAt: now() };
+    db.groups.push(group);
+    scheduleSave();
+    pushGroups(group.members);
+    systemMessage(resolveChannel(group.id), `**${me.displayName}** criou o grupo.`);
+    return ok({ groupId: group.id });
+  }, { limit: 5 });
+
+  on('group:leave', (data, me) => {
+    const g = db.groups.find(x => x.id === str(data.groupId, 60));
+    if (!g || !g.members.includes(me.id)) return fail('Grupo não encontrado.');
+    const before = [...g.members];
+    g.members = g.members.filter(x => x !== me.id);
+    if (!g.members.length) { db.groups = db.groups.filter(x => x !== g); delete db.messages[g.id]; }
+    else {
+      if (g.ownerId === me.id) g.ownerId = g.members[0];
+      systemMessage(resolveChannel(g.id), `**${me.displayName}** saiu do grupo.`);
+    }
+    scheduleSave();
+    pushGroups(before);
+  });
+
+  on('group:add', (data, me) => {
+    const g = db.groups.find(x => x.id === str(data.groupId, 60));
+    const id = parseId(data.id);
+    if (!g || !g.members.includes(me.id)) return fail('Grupo não encontrado.');
+    if (!id || !me.friends.includes(id)) return fail('Você só pode adicionar amigos.');
+    if (g.members.includes(id)) return fail('Essa pessoa já está no grupo.');
+    if (g.members.length >= 10) return fail('Grupos têm no máximo 10 pessoas.');
+    g.members.push(id);
+    scheduleSave();
+    pushGroups(g.members);
+    systemMessage(resolveChannel(g.id), `**${me.displayName}** adicionou **${db.users[id].displayName}**.`);
+  });
+
+  on('group:rename', (data, me) => {
+    const g = db.groups.find(x => x.id === str(data.groupId, 60));
+    const name = cleanName(data.name, 40);
+    if (!g || !g.members.includes(me.id) || !name) return fail('Não foi possível renomear.');
+    g.name = name;
+    scheduleSave();
+    pushGroups(g.members);
+  });
+
+  // ---------------- CANAIS: HISTÓRICO, DIGITANDO, BUSCA ----------------
+  on('channel:open', (data, me) => {
+    const ctx = resolveChannel(data.channelId);
+    if (!canRead(me.id, ctx)) return fail('Você não tem acesso a este canal.');
+    for (const room of socket.rooms) if (room.startsWith('channel:')) socket.leave(room);
+    socket.join(`channel:${ctx.id}`);
+    const list = db.messages[ctx.id] || [];
+    return ok({ channelId: ctx.id, messages: list.slice(-PAGE), hasMore: list.length > PAGE });
+  }, { limit: 40 });
+
+  on('channel:history', (data, me) => {
+    const ctx = resolveChannel(data.channelId);
+    if (!canRead(me.id, ctx)) return fail('Você não tem acesso a este canal.');
+    const list = db.messages[ctx.id] || [];
+    const idx = list.findIndex(m => m.id === str(data.before, 40));
+    const end = idx < 0 ? 0 : idx;
+    return ok({ messages: list.slice(Math.max(0, end - PAGE), end), hasMore: end - PAGE > 0 });
+  }, { limit: 30 });
+
+  on('typing', (data, me) => {
+    const ctx = resolveChannel(data.channelId);
+    if (!canRead(me.id, ctx)) return;
+    socket.to(`channel:${ctx.id}`).emit('typing', { channelId: ctx.id, uid: me.id, on: !!data.on });
+  }, { limit: 30 });
+
+  on('message:search', (data, me) => {
+    const ctx = resolveChannel(data.channelId);
+    if (!canRead(me.id, ctx)) return fail('Você não tem acesso a este canal.');
+    const q = str(data.query, 80).trim();
+    if (q.length < 2) return ok({ results: [] });
+    // o índice do SQLite alcança mensagens que o navegador nunca carregou;
+    // a varredura da memória continua como rede de segurança (ex.: modo JSON)
+    const indexed = persist.searchMessages?.(ctx.id, q, 40) || [];
+    const lower = q.toLowerCase();
+    const results = indexed.length
+      ? indexed
+      : (db.messages[ctx.id] || []).filter(m => (m.content || '').toLowerCase().includes(lower)).slice(-40).reverse();
+    return ok({ results });
+  }, { limit: 10 });
+
+  // abre uma janela ao redor de uma mensagem encontrada na busca (pode estar fora do histórico carregado)
+  on('message:context', (data, me) => {
+    const ctx = resolveChannel(data.channelId);
+    if (!canRead(me.id, ctx)) return fail('Você não tem acesso a este canal.');
+    const list = db.messages[ctx.id] || [];
+    const idx = list.findIndex(m => m.id === str(data.id, 40));
+    if (idx < 0) return fail('Mensagem não encontrada.');
+    const start = Math.max(0, idx - 20);
+    const end = Math.min(list.length, idx + 21);
+    return ok({ messages: list.slice(start, end), hasBefore: start > 0, hasAfter: end < list.length });
+  }, { limit: 20 });
+
+  // ---------------- MENSAGENS ----------------
+  on('message:send', (data, me) => {
+    const nonce = str(data.clientNonce, 80);
+    const replay = replaySend(me.id, nonce);
+    if (replay) return ok({ id: replay.id, duplicate: true });
+    const ctx = resolveChannel(data.channelId);
+    const err = writeError(me.id, ctx);
+    if (err) return fail(err);
+    const limits = tierInfo(me);
+    let content = str(data.content, limits.messageLength + 10).trim();
+    if (content.length > limits.messageLength) return fail(`Mensagem longa demais (máx. ${limits.messageLength} caracteres).`);
+    const attachments = attachmentsFrom(me.id, data.attachments);
+
+    let poll = null;
+    if (data.poll && typeof data.poll === 'object') {
+      const question = str(data.poll.question, 200).trim();
+      const options = (Array.isArray(data.poll.options) ? data.poll.options : []).map(o => str(o, 80).trim()).filter(Boolean).slice(0, 6);
+      if (!question || options.length < 2) return fail('A enquete precisa de uma pergunta e pelo menos 2 opções.');
+      poll = { question, multi: !!data.poll.multi, options: options.map((text, i) => ({ id: 'o' + i, text, votes: [] })) };
+    }
+    if (!content && !attachments.length && !poll) return fail('Mensagem vazia.');
+
+    if (ctx.kind === 'server') {
+      if (ctx.ch.slowmode > 0 && !hasPerm(ctx.srv, me.id, 'MANAGE_MESSAGES') && !cooldown(`slow:${me.id}:${ctx.id}`, ctx.ch.slowmode * 1000)) {
+        return fail(`Modo lento: espere ${ctx.ch.slowmode}s entre mensagens.`);
+      }
+      if (/@(everyone|here)\b/.test(content) && !hasPerm(ctx.srv, me.id, 'MENTION_EVERYONE')) content = content.replace(/@(everyone|here)\b/g, '@​$1');
+    }
+
+    const replyMsg = data.replyToId ? findMessage(ctx.id, data.replyToId) : null;
+    const msg = {
+      id: msgId(), channelId: ctx.id, authorId: me.id, content,
+      replyTo: replyMsg ? { id: replyMsg.id, authorId: replyMsg.authorId, botName: replyMsg.botName, content: str(replyMsg.content, 120) } : null,
+      attachments, poll, forwardedFrom: null, reactions: {}, pinned: false, editedAt: null, thread: [], createdAt: now()
+    };
+    if (!db.messages[ctx.id]) db.messages[ctx.id] = [];
+    db.messages[ctx.id].push(msg);
+    rememberSend(me.id, nonce, msg.id);
+    trimChannel(ctx.id);
+
+    if (cooldown(`earn:${me.id}`, 15000)) { me.xp += 5; addPoints(me, 3, 'message'); }
+
+    if (ctx.kind === 'dm') {
+      for (const m of ctx.members) {
+        const other = ctx.members.find(x => x !== m);
+        const u = db.users[m];
+        if (u.dms[0] !== other) { u.dms = [other, ...u.dms.filter(x => x !== other)].slice(0, 100); pushMe(m); }
+      }
+    }
+    scheduleSave();
+    deliver(ctx, 'message:new', { channelId: ctx.id, serverId: ctx.srv?.id || null, message: msg });
+    if (ctx.kind === 'server' && !ctx.ch.isPrivate) botNamespace.emit('messageCreate', { channelId: ctx.id, serverId: ctx.srv.id, authorId: me.id, author: me.displayName, content });
+    return ok({ id: msg.id });
+  }, { limit: 25 });
+
+  on('message:forward', (data, me) => {
+    const src = resolveChannel(data.fromChannelId);
+    if (!canRead(me.id, src)) return fail('Mensagem original indisponível.');
+    const orig = findMessage(src.id, data.messageId);
+    if (!orig) return fail('Mensagem original não encontrada.');
+    const dst = resolveChannel(data.toChannelId);
+    const err = writeError(me.id, dst);
+    if (err) return fail(err);
+    const authorName = orig.isBot ? orig.botName : (db.users[orig.authorId]?.displayName || 'Alguém');
+    const msg = {
+      id: msgId(), channelId: dst.id, authorId: me.id, content: orig.content || '', replyTo: null,
+      attachments: (orig.attachments || []).map(a => ({ ...a })), poll: null,
+      forwardedFrom: { authorName }, reactions: {}, pinned: false, editedAt: null, thread: [], createdAt: now()
+    };
+    if (!db.messages[dst.id]) db.messages[dst.id] = [];
+    db.messages[dst.id].push(msg);
+    scheduleSave();
+    deliver(dst, 'message:new', { channelId: dst.id, serverId: dst.srv?.id || null, message: msg });
+    return ok({ text: 'Mensagem encaminhada.' });
+  }, { limit: 10 });
+
+  function msgContext(data, me) {
+    const ctx = resolveChannel(data.channelId);
+    if (!canRead(me.id, ctx)) return {};
+    return { ctx, msg: findMessage(ctx.id, data.messageId) };
+  }
+  const updated = (ctx, msg) => deliver(ctx, 'message:updated', { channelId: ctx.id, message: msg });
+
+  on('message:edit', (data, me) => {
+    const { ctx, msg } = msgContext(data, me);
+    if (!msg || msg.authorId !== me.id || msg.isSystem || msg.isBot) return fail('Você só pode editar suas mensagens.');
+    const content = str(data.content, tierInfo(me).messageLength).trim();
+    if (!content && !msg.attachments?.length) return fail('A mensagem não pode ficar vazia.');
+    msg.content = content;
+    msg.editedAt = now();
+    persist.markMessage(ctx.id, msg.id);
+    scheduleSave();
+    updated(ctx, msg);
+  });
+
+  on('message:delete', (data, me) => {
+    const { ctx, msg } = msgContext(data, me);
+    if (!msg) return fail('Mensagem não encontrada.');
+    const isAuthor = msg.authorId === me.id && !msg.isSystem && !msg.isBot;
+    const isMod = ctx.kind === 'server' && hasPerm(ctx.srv, me.id, 'MANAGE_MESSAGES');
+    if (!isAuthor && !isMod) return fail('Você precisa da permissão "Gerenciar mensagens".');
+    db.messages[ctx.id] = db.messages[ctx.id].filter(m => m.id !== msg.id);
+    if (ctx.kind === 'server' && !isAuthor) addAudit(ctx.srv, me.id, `Apagou uma mensagem de ${msg.isBot ? msg.botName : db.users[msg.authorId]?.displayName || 'alguém'}`);
+    scheduleSave();
+    deliver(ctx, 'message:deleted', { channelId: ctx.id, messageId: msg.id });
+  });
+
+  on('message:react', (data, me) => {
+    const { ctx, msg } = msgContext(data, me);
+    if (!msg) return fail('Mensagem não encontrada.');
+    if (ctx.kind === 'dm' && writeError(me.id, ctx)) return fail('Não é possível reagir aqui.');
+    const emoji = str(data.emoji, 16);
+    if (!emoji || /[<>"'&\s\\]/.test(emoji) || [...emoji].length > 4) return fail('Emoji inválido.');
+    if (!msg.reactions) msg.reactions = {};
+    if (!msg.reactions[emoji] && Object.keys(msg.reactions).length >= 20) return fail('Esta mensagem já tem reações demais.');
+    const list = msg.reactions[emoji] || [];
+    msg.reactions[emoji] = list.includes(me.id) ? list.filter(x => x !== me.id) : [...list, me.id];
+    if (!msg.reactions[emoji].length) delete msg.reactions[emoji];
+    persist.markMessage(ctx.id, msg.id);
+    scheduleSave();
+    updated(ctx, msg);
+  }, { limit: 30 });
+
+  on('message:pin', (data, me) => {
+    const { ctx, msg } = msgContext(data, me);
+    if (!msg) return fail('Mensagem não encontrada.');
+    if (ctx.kind === 'server' && !hasPerm(ctx.srv, me.id, 'MANAGE_MESSAGES')) return fail('Você precisa da permissão "Gerenciar mensagens" para fixar.');
+    msg.pinned = !msg.pinned;
+    persist.markMessage(ctx.id, msg.id);
+    scheduleSave();
+    updated(ctx, msg);
+    if (msg.pinned) systemMessage(ctx, `**${me.displayName}** fixou uma mensagem.`);
+  });
+
+  on('thread:send', (data, me) => {
+    const { ctx, msg } = msgContext(data, me);
+    if (!msg) return fail('Mensagem não encontrada.');
+    const err = writeError(me.id, ctx);
+    if (err) return fail(err);
+    const content = str(data.content, 2000).trim();
+    if (!content) return fail('Resposta vazia.');
+    if (!msg.thread) msg.thread = [];
+    if (msg.thread.length >= 500) return fail('Este tópico atingiu o limite de respostas.');
+    msg.thread.push({ id: msgId(), authorId: me.id, content, createdAt: now() });
+    persist.markMessage(ctx.id, msg.id);
+    scheduleSave();
+    updated(ctx, msg);
+  }, { limit: 20 });
+
+  on('poll:vote', (data, me) => {
+    const { ctx, msg } = msgContext(data, me);
+    if (!msg?.poll) return fail('Enquete não encontrada.');
+    const opt = msg.poll.options.find(o => o.id === str(data.optionId, 4));
+    if (!opt) return fail('Opção inválida.');
+    if (msg.poll.multi) {
+      opt.votes = opt.votes.includes(me.id) ? opt.votes.filter(x => x !== me.id) : [...opt.votes, me.id];
+    } else {
+      const had = opt.votes.includes(me.id);
+      msg.poll.options.forEach(o => { o.votes = o.votes.filter(x => x !== me.id); });
+      if (!had) opt.votes.push(me.id);
+    }
+    persist.markMessage(ctx.id, msg.id);
+    scheduleSave();
+    updated(ctx, msg);
+  });
+
+  on('report:submit', (data, me) => {
+    if (!cooldown(`report:${me.id}`, 15000)) return fail('Aguarde um pouco antes de enviar outra denúncia.');
+    const targetId = parseId(data.targetId);
+    if (!targetId || !db.users[targetId]) return fail('Usuário inválido.');
+    let serverId = null, messageContent = '';
+    if (data.channelId) {
+      const ctx = resolveChannel(data.channelId);
+      if (canRead(me.id, ctx)) {
+        if (ctx.kind === 'server') serverId = ctx.srv.id;
+        const m = data.messageId ? findMessage(ctx.id, data.messageId) : null;
+        if (m) messageContent = str(m.content, 300);
+      }
+    }
+    if (!serverId && data.serverId && findServer(data.serverId)?.members[me.id]) serverId = data.serverId;
+    const rep = {
+      id: store.newId('rep'), serverId: serverId || 'srv-geral', reporterId: me.id, targetId,
+      category: str(data.category, 40), reason: str(data.reason, 500), messageContent, createdAt: now()
+    };
+    db.reports.unshift(rep);
+    db.reports = db.reports.slice(0, 300);
+    scheduleSave();
+    const srv = findServer(rep.serverId);
+    if (srv) pushServer(srv);
+    return ok({ text: 'Denúncia enviada para a moderação.' });
+  }, { limit: 5 });
+
+  on('report:resolve', (data, me) => {
+    const rep = db.reports.find(r => r.id === str(data.reportId, 60));
+    const srv = rep && findServer(rep.serverId);
+    if (!srv || !(hasPerm(srv, me.id, 'BAN_MEMBERS') || hasPerm(srv, me.id, 'KICK_MEMBERS'))) return fail('Sem permissão.');
+    db.reports = db.reports.filter(r => r !== rep);
+    scheduleSave();
+    pushServer(srv);
+  });
+
+  // ---------------- LOJA E GR ----------------
+  on('shop:buy', (data, me) => {
+    if (data.bundleId) {
+      const b = catalog.BUNDLES.find(x => x.id === data.bundleId);
+      if (!b) return fail('Pacote não encontrado.');
+      const missing = b.items.filter(i => !me.inventory.includes(i));
+      if (!missing.length) return fail('Você já tem todos os itens deste pacote.');
+      const price = bundlePrice(me, b);
+      if (me.points < price) return fail(`Faltam ${(price - me.points).toLocaleString('pt-BR')} cristais.`);
+      me.points -= price;
+      me.inventory.push(...missing);
+      scheduleSave(); pushMe(me.id);
+      return ok({ text: `${b.name} é seu!` });
+    }
+    const item = findItem(data.itemId);
+    if (!item || item.hidden) return fail('Item não encontrado ou fora da loja.');
+    if (me.inventory.includes(item.id)) return fail('Você já tem este item.');
+    if (item.grOnly && grTier(me) === 'none') return fail('Este item é exclusivo para quem tem GR.');
+    const price = itemPrice(me, item);
+    if (me.points < price) return fail(`Faltam ${(price - me.points).toLocaleString('pt-BR')} cristais.`);
+    me.points -= price;
+    me.inventory.push(item.id);
+    if (item.category !== 'sound') me.equipped[item.category] = item.id;
+    scheduleSave(); pushMe(me.id); pushProfile(me.id);
+    return ok({ text: `${item.name} comprado${item.category !== 'sound' ? ' e equipado' : ''}.` });
+  }, { limit: 10, flush: true });
+
+  on('shop:equip', (data, me) => {
+    const item = findItem(data.itemId);
+    if (!item || !catalog.EQUIP_SLOTS.includes(item.category)) return fail('Item inválido.');
+    if (!me.inventory.includes(item.id)) return fail('Você não tem este item.');
+    if (item.grOnly && grTier(me) === 'none') return fail('Este item precisa de GR ativo para ser usado.');
+    me.equipped[item.category] = me.equipped[item.category] === item.id ? null : item.id;
+    scheduleSave(); pushMe(me.id); pushProfile(me.id);
+  });
+
+  on('shop:gift', (data, me) => {
+    const to = parseId(data.toId);
+    const friend = to && db.users[to];
+    if (!friend || !me.friends.includes(to)) return fail('Você só pode presentear amigos.');
+    const item = findItem(data.itemId);
+    if (!item || item.hidden) return fail('Item não encontrado ou fora da loja.');
+    if (friend.inventory.includes(item.id)) return fail(`${friend.displayName} já tem este item.`);
+    if (item.grOnly && grTier(friend) === 'none') return fail('Este item exige GR de quem recebe.');
+    const price = itemPrice(me, item);
+    if (me.points < price) return fail(`Faltam ${(price - me.points).toLocaleString('pt-BR')} cristais.`);
+    me.points -= price;
+    friend.inventory.push(item.id);
+    scheduleSave(); pushMe(me.id); pushMe(to);
+    emitToUser(to, 'app:notify', { text: `${me.displayName} te deu de presente: ${item.name}!` });
+    return ok({ text: `Presente enviado para ${friend.displayName}.` });
+  }, { limit: 5, flush: true });
+
+  on('gr:buy', (data, me) => {
+    const tier = catalog.GR_TIERS[data.tier];
+    if (!tier || tier.id === 'none') return fail('Plano inválido.');
+    const targetId = data.giftTo ? parseId(data.giftTo) : me.id;
+    const target = targetId && db.users[targetId];
+    if (!target) return fail('Usuário não encontrado.');
+    if (targetId !== me.id && !me.friends.includes(targetId)) return fail('Você só pode presentear amigos.');
+    return activateGR(me, target, tier);
+  }, { limit: 5, flush: true });
+
+  // ---------------- PIX (QR próprio, confirmação manual pelo ADM) ----------------
+  // Os cristais continuam sendo a forma antiga de ativar. Pix é um pedido à parte:
+  // nenhum cristal é debitado na criação e o GR só entra quando o ADM aprovar.
+  const pendingPix = (uid) => db.meta.pixOrders.filter(o =>
+    o.uid === uid && (o.status === 'awaiting_payment' || o.status === 'under_review') && o.expiresAt > now());
+
+  on('pix:create', (data, me) => {
+    const tier = catalog.GR_TIERS[data.tier];
+    if (!tier || tier.id === 'none') return fail('Plano inválido.');
+    const targetId = data.giftTo ? parseId(data.giftTo) : me.id;
+    const target = targetId && db.users[targetId];
+    if (!target) return fail('Usuário não encontrado.');
+    if (targetId !== me.id && !me.friends.includes(targetId)) return fail('Você só pode presentear amigos.');
+    if (target.gr.lifetime) return fail(targetId === me.id ? 'Você já tem GR vitalício.' : `${target.displayName} já tem GR vitalício.`);
+    const current = grTier(target);
+    const rank = Object.fromEntries(catalog.GR_TIER_ORDER.map((id, i) => [id, i]));
+    if ((rank[current] ?? 0) > (rank[tier.id] ?? 0)) return fail('Já existe um plano GR maior ativo. Ele precisa acabar antes.');
+    if (pendingPix(me.id).length >= 3) return fail('Você já tem 3 pedidos Pix aguardando. Cancele um para gerar outro.');
+    const id = store.newId('pix');
+    const amount = Number(tier.priceBRL);
+    const payload = pix.buildPayload({ amount, orderId: id });
+    const expiresAt = now() + pix.ORDER_TTL_MS;
+    db.meta.pixOrders.unshift({
+      id, uid: me.id, to: targetId, tier: tier.id, amount,
+      status: 'awaiting_payment', createdAt: now(), expiresAt, payload,
+      paidAt: 0, approvedBy: null, approvedAt: 0, note: ''
+    });
+    if (db.meta.pixOrders.length > 200) db.meta.pixOrders.length = 200;
+    return ok({
+      orderId: id, payload, svg: pix.qrSvg(payload), amount, expiresAt,
+      tier: tier.id, tierName: tier.name, key: pix.PIX_KEY
+    });
+  }, { limit: 5, flush: true });
+
+  on('pix:list-mine', (data, me) => {
+    // pedidos aguardando pagamento vencidos saem da lista como expirados
+    let changed = false;
+    for (const o of db.meta.pixOrders) {
+      if (o.uid === me.id && o.status === 'awaiting_payment' && o.expiresAt <= now()) { o.status = 'expired'; changed = true; }
+    }
+    if (changed) scheduleSave();
+    const orders = db.meta.pixOrders.filter(o => o.uid === me.id)
+      .slice(0, 20).map(o => ({
+        ...o,
+        tierName: catalog.GR_TIERS[o.tier]?.name || o.tier,
+        toName: o.to && o.to !== o.uid ? db.users[o.to]?.displayName || null : null,
+        svg: o.status === 'awaiting_payment' && o.expiresAt > now() ? pix.qrSvg(o.payload) : undefined
+      }));
+    return ok({ orders, key: pix.PIX_KEY });
+  }, { limit: 20 });
+
+  on('pix:confirm', (data, me) => {
+    const id = str(data.orderId, 60);
+    const order = id && db.meta.pixOrders.find(o => o.id === id);
+    if (!order || order.uid !== me.id) return fail('Pedido não encontrado.');
+    if (order.status !== 'awaiting_payment') return fail(
+      order.status === 'expired' ? 'Esse QR expirou. Gere outro.' :
+      order.status === 'under_review' ? 'Esse pedido já está em conferência.' : 'Esse pedido foi encerrado.');
+    if (order.expiresAt <= now()) {
+      order.status = 'expired';
+      scheduleSave();
+      return fail('Esse QR expirou. Gere outro.');
+    }
+    order.status = 'under_review';
+    order.paidAt = now();
+    emitToUser(me.id, 'pix:update', { orderId: order.id, status: order.status });
+    return ok({ text: 'Pagamento enviado para conferência. Seu plano é ativado assim que a equipe aprovar.' });
+  }, { limit: 5, flush: true });
+
+  on('pix:cancel', (data, me) => {
+    const id = str(data.orderId, 60);
+    const order = id && db.meta.pixOrders.find(o => o.id === id);
+    if (!order || order.uid !== me.id) return fail('Pedido não encontrado.');
+    // Depois que a pessoa marca "Já paguei" o pedido fica em conferência: cancelar
+    // aqui sumiria com o pagamento (o ADM não conseguiria nem aprovar nem recusar).
+    if (order.status === 'under_review') return fail('Esse pedido já foi enviado para conferência e não pode mais ser cancelado. Fale com a equipe se precisar.');
+    if (order.status !== 'awaiting_payment') return fail('Esse pedido já foi encerrado.');
+    order.status = 'cancelled';
+    emitToUser(me.id, 'pix:update', { orderId: order.id, status: order.status });
+    return ok({ text: 'Pedido cancelado.' });
+  }, { limit: 5, flush: true });
+
+  // ---------------- SERVIDORES ----------------
+  on('server:create', (data, me) => {
+    const name = cleanName(data.name, 60);
+    if (name.length < 2) return fail('Dê um nome com pelo menos 2 caracteres.');
+    if (db.servers.filter(s => s.ownerId === me.id).length >= 25) return fail('Você atingiu o limite de 25 servidores próprios.');
+    const srv = {
+      id: store.newId('srv'), name, icon: '', ownerId: me.id, roles: store.createDefaultRoles(),
+      members: { [me.id]: ['role-everyone', 'role-admin'] }, timeouts: {}, bans: [], auditLog: [], invites: [], createdAt: now(),
+      channels: [
+        { id: store.newId('ch'), name: 'geral', type: 'text', isPrivate: false, allowedRoles: [], slowmode: 0, topic: '' },
+        { id: store.newId('ch'), name: 'Sala de voz', type: 'voice', isPrivate: false, allowedRoles: [], slowmode: 0 }
+      ]
+    };
+    addAudit(srv, me.id, 'Criou o servidor');
+    db.servers.push(srv);
+    scheduleSave();
+    pushServer(srv);
+    return ok({ serverId: srv.id });
+  }, { limit: 5 });
+
+  function srvWith(data, me, perm) {
+    const srv = findServer(str(data.serverId, 60));
+    if (!srv || !srv.members[me.id]) return { error: 'Servidor não encontrado.' };
+    if (perm && !hasPerm(srv, me.id, perm)) return { error: 'Você não tem permissão para isso.' };
+    return { srv };
+  }
+
+  on('server:update', async (data, me) => {
+    const { srv, error } = srvWith(data, me, 'MANAGE_SERVER');
+    if (error) return fail(error);
+    if (data.name !== undefined) {
+      const name = cleanName(data.name, 60);
+      if (name.length < 2) return fail('Nome muito curto.');
+      srv.name = name;
+    }
+    if (data.icon !== undefined && data.icon !== null) {
+      if (data.icon === '') srv.icon = '';
+      else {
+        const parsed = store.dataUrlToBuffer(data.icon);
+        if (!parsed || parsed.buffer.length > 1024 * 1024) return fail('Ícone inválido (imagem de até 1 MB).');
+        const blocked = await checkImage(me, parsed.buffer, { kind: 'ícone de servidor', mime: parsed.mime });
+        if (blocked) return { ok: false, ...blocked };
+        srv.icon = `/uploads/${store.saveUploadBuffer(db, me.id, parsed.buffer, parsed.mime, 'icon')}`;
+      }
+    }
+    addAudit(srv, me.id, 'Atualizou as informações do servidor');
+    scheduleSave();
+    pushServer(srv);
+  });
+
+  on('server:delete', (data, me) => {
+    const { srv, error } = srvWith(data, me);
+    if (error) return fail(error);
+    if (srv.id === 'srv-geral') return fail('O servidor principal não pode ser excluído.');
+    if (srv.ownerId !== me.id) return fail('Só quem criou o servidor pode excluí-lo.');
+    for (const ch of srv.channels) {
+      delete db.messages[ch.id];
+      for (const sid of Array.from(voiceRooms.get(ch.id)?.keys() || [])) { const s = io.sockets.sockets.get(sid); if (s) leaveVoice(s); }
+    }
+    const members = Object.keys(srv.members);
+    db.servers = db.servers.filter(s => s !== srv);
+    db.reports = db.reports.filter(r => r.serverId !== srv.id);
+    scheduleSave();
+    for (const uid of members) { emitToUser(uid, 'server:removed', { serverId: srv.id }); syncServerRooms(uid); }
+  });
+
+  on('server:leave', (data, me) => {
+    const { srv, error } = srvWith(data, me);
+    if (error) return fail(error);
+    if (srv.id === 'srv-geral') return fail('Todo mundo faz parte do servidor principal.');
+    if (srv.ownerId === me.id) return fail('Transfira ou exclua o servidor antes de sair.');
+    delete srv.members[me.id];
+    removeFromServerVoice(srv, me.id);
+    addAudit(srv, me.id, 'Saiu do servidor');
+    scheduleSave();
+    pushServer(srv, [me.id]);
+  });
+
+  on('server:transfer', (data, me) => {
+    const { srv, error } = srvWith(data, me);
+    if (error) return fail(error);
+    const to = parseId(data.toId);
+    if (srv.ownerId !== me.id) return fail('Só quem é dono pode transferir.');
+    if (!to || !srv.members[to] || to === me.id) return fail('A pessoa precisa ser membro do servidor.');
+    srv.ownerId = to;
+    addAudit(srv, me.id, `Transferiu o servidor para ${db.users[to].displayName}`);
+    scheduleSave();
+    pushServer(srv);
+  });
+
+  on('invite:create', (data, me) => {
+    const { srv, error } = srvWith(data, me);
+    if (error) return fail(error);
+    if (!hasPerm(srv, me.id, 'CREATE_INVITE') && !hasPerm(srv, me.id, 'MANAGE_SERVER')) {
+      if (srv.invites[0]) return ok({ code: srv.invites[0].code });
+      return fail('Você não tem permissão para criar convites.');
+    }
+    const mine = srv.invites.find(i => i.createdBy === me.id);
+    if (mine) return ok({ code: mine.code });
+    const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+    const code = Array.from(crypto.randomBytes(8), b => alphabet[b % alphabet.length]).join('');
+    srv.invites.push({ code, createdBy: me.id, uses: 0, createdAt: now() });
+    scheduleSave();
+    pushServer(srv);
+    return ok({ code });
+  });
+
+  on('invite:revoke', (data, me) => {
+    const { srv, error } = srvWith(data, me, 'MANAGE_SERVER');
+    if (error) return fail(error);
+    srv.invites = srv.invites.filter(i => i.code !== str(data.code, 20));
+    scheduleSave();
+    pushServer(srv);
+  });
+
+  on('server:join', (data, me) => {
+    const code = str(data.code, 120).trim().replace(/^.*\//, '');
+    if (!code) return fail('Cole um código de convite.');
+    const srv = db.servers.find(s => s.invites.some(i => i.code === code)) || findServer(code);
+    if (!srv) return fail('Convite inválido ou expirado.');
+    if (srv.bans.includes(me.id)) return fail('Você foi banido deste servidor.');
+    if (srv.members[me.id]) return ok({ serverId: srv.id });
+    addMember(srv, me.id);
+    const inv = srv.invites.find(i => i.code === code);
+    if (inv) inv.uses++;
+    addAudit(srv, me.id, 'Entrou no servidor');
+    scheduleSave();
+    pushServer(srv);
+    const first = srv.channels.find(c => c.type === 'text' && !c.isPrivate);
+    if (first) systemMessage(resolveChannel(first.id), `**${me.displayName}** entrou no servidor. Boas-vindas!`);
+    return ok({ serverId: srv.id });
+  }, { limit: 10 });
+
+  // ---------------- CARGOS ----------------
+  on('role:create', (data, me) => {
+    const { srv, error } = srvWith(data, me, 'MANAGE_ROLES');
+    if (error) return fail(error);
+    if (srv.roles.length >= 50) return fail('Limite de 50 cargos.');
+    const role = { id: store.newId('role'), name: cleanName(data.name || 'Novo cargo', 32) || 'Novo cargo', color: isHex(data.color) ? data.color : '#8b7cf6', separate: false, permissions: ['SEND_MESSAGES', 'CONNECT_VOICE'] };
+    srv.roles.splice(1, 0, role); // entra logo acima do @everyone (posição mais baixa)
+    addAudit(srv, me.id, `Criou o cargo ${role.name}`);
+    scheduleSave(); pushServer(srv);
+    return ok({ roleId: role.id });
+  });
+
+  on('role:update', (data, me) => {
+    const { srv, error } = srvWith(data, me, 'MANAGE_ROLES');
+    if (error) return fail(error);
+    const role = srv.roles.find(r => r.id === data.roleId);
+    if (!role) return fail('Cargo não encontrado.');
+    if (!canManageRole(srv, me.id, role.id)) return fail('Você só pode editar cargos abaixo do seu.');
+    if (role.id !== 'role-everyone' && data.name !== undefined) role.name = cleanName(data.name, 32) || role.name;
+    if (isHex(data.color)) role.color = data.color;
+    if (data.separate !== undefined) role.separate = !!data.separate;
+    if (Array.isArray(data.permissions)) {
+      let perms = data.permissions.filter(p => ALL_PERMISSIONS.includes(p));
+      if (srv.ownerId !== me.id && perms.includes('ADMINISTRATOR') && !role.permissions.includes('ADMINISTRATOR')) perms = perms.filter(p => p !== 'ADMINISTRATOR');
+      role.permissions = perms;
+    }
+    addAudit(srv, me.id, `Atualizou o cargo ${role.name}`);
+    scheduleSave(); pushServer(srv);
+  });
+
+  on('role:move', (data, me) => {
+    const { srv, error } = srvWith(data, me, 'MANAGE_ROLES');
+    if (error) return fail(error);
+    const idx = roleIndex(srv, data.roleId);
+    const to = idx + (data.dir === 'up' ? 1 : -1);
+    if (idx <= 0 || to <= 0 || to >= srv.roles.length) return fail('Não é possível mover este cargo.');
+    if (!canManageRole(srv, me.id, srv.roles[idx].id) || !canManageRole(srv, me.id, srv.roles[to].id)) return fail('Você só pode reordenar cargos abaixo do seu.');
+    [srv.roles[idx], srv.roles[to]] = [srv.roles[to], srv.roles[idx]];
+    scheduleSave(); pushServer(srv);
+  });
+
+  on('role:delete', (data, me) => {
+    const { srv, error } = srvWith(data, me, 'MANAGE_ROLES');
+    if (error) return fail(error);
+    if (data.roleId === 'role-everyone') return fail('O cargo @everyone não pode ser excluído.');
+    if (!canManageRole(srv, me.id, data.roleId)) return fail('Você só pode excluir cargos abaixo do seu.');
+    const role = srv.roles.find(r => r.id === data.roleId);
+    srv.roles = srv.roles.filter(r => r.id !== data.roleId);
+    for (const uid of Object.keys(srv.members)) srv.members[uid] = srv.members[uid].filter(r => r !== data.roleId);
+    for (const ch of srv.channels) ch.allowedRoles = (ch.allowedRoles || []).filter(r => r !== data.roleId);
+    addAudit(srv, me.id, `Excluiu o cargo ${role?.name || ''}`);
+    scheduleSave(); pushServer(srv);
+  });
+
+  on('member:toggle-role', (data, me) => {
+    const { srv, error } = srvWith(data, me, 'MANAGE_ROLES');
+    if (error) return fail(error);
+    const target = parseId(data.targetId);
+    if (!target || !srv.members[target]) return fail('Membro não encontrado.');
+    if (data.roleId === 'role-everyone' || !srv.roles.find(r => r.id === data.roleId)) return fail('Cargo inválido.');
+    if (!canManageRole(srv, me.id, data.roleId)) return fail('Você só pode dar cargos abaixo do seu.');
+    if (target !== me.id && !outranks(srv, me.id, target)) return fail('Você não pode alterar cargos de alguém igual ou acima de você.');
+    const list = srv.members[target];
+    srv.members[target] = list.includes(data.roleId) ? list.filter(r => r !== data.roleId) : [...list, data.roleId];
+    addAudit(srv, me.id, `Alterou os cargos de ${db.users[target].displayName}`);
+    scheduleSave(); pushServer(srv);
+  });
+
+  function moderate(data, me, perm, fn) {
+    const { srv, error } = srvWith(data, me, perm);
+    if (error) return fail(error);
+    const target = parseId(data.targetId);
+    if (!target || !db.users[target] || !srv.members[target]) return fail('Membro não encontrado.');
+    if (!outranks(srv, me.id, target)) return fail('Você não pode fazer isso com alguém igual ou acima de você.');
+    return fn(srv, target);
+  }
+
+  on('member:kick', (data, me) => moderate(data, me, 'KICK_MEMBERS', (srv, target) => {
+    if (srv.id === 'srv-geral') return fail('No servidor principal use banimento ou castigo.');
+    delete srv.members[target];
+    removeFromServerVoice(srv, target);
+    addAudit(srv, me.id, `Expulsou ${db.users[target].displayName}`);
+    scheduleSave();
+    pushServer(srv, [target]);
+    emitToUser(target, 'app:notify', { text: `Você foi expulso de ${srv.name}.` });
+  }));
+
+  on('member:ban', (data, me) => moderate(data, me, 'BAN_MEMBERS', (srv, target) => {
+    if (!srv.bans.includes(target)) srv.bans.push(target);
+    delete srv.members[target];
+    removeFromServerVoice(srv, target);
+    addAudit(srv, me.id, `Baniu ${db.users[target].displayName}`);
+    scheduleSave();
+    pushServer(srv, [target]);
+    emitToUser(target, 'app:notify', { text: `Você foi banido de ${srv.name}.` });
+  }));
+
+  on('member:unban', (data, me) => {
+    const { srv, error } = srvWith(data, me, 'BAN_MEMBERS');
+    if (error) return fail(error);
+    const target = parseId(data.targetId);
+    srv.bans = srv.bans.filter(x => x !== target);
+    addAudit(srv, me.id, `Removeu o banimento de ${db.users[target]?.displayName || '#' + target}`);
+    if (srv.id === 'srv-geral' && db.users[target]) addMember(srv, target);
+    scheduleSave(); pushServer(srv, [target]);
+  });
+
+  on('member:timeout', (data, me) => moderate(data, me, 'TIMEOUT_MEMBERS', (srv, target) => {
+    const minutes = Math.max(0, Math.min(10080, Number(data.minutes) || 0));
+    if (minutes === 0) delete srv.timeouts[target];
+    else srv.timeouts[target] = now() + minutes * 60000;
+    addAudit(srv, me.id, minutes ? `Deixou ${db.users[target].displayName} de castigo por ${minutes} min` : `Tirou ${db.users[target].displayName} do castigo`);
+    scheduleSave(); pushServer(srv);
+    if (minutes) { removeFromServerVoice(srv, target); emitToUser(target, 'app:notify', { text: `Você está de castigo em ${srv.name} por ${minutes} min.` }); }
+  }));
+
+  // ---------------- CANAIS ----------------
+  on('channel:create', (data, me) => {
+    const { srv, error } = srvWith(data, me, 'MANAGE_CHANNELS');
+    if (error) return fail(error);
+    if (srv.channels.length >= 100) return fail('Limite de 100 canais.');
+    const type = ['text', 'announcement', 'voice'].includes(data.type) ? data.type : 'text';
+    let name = cleanName(data.name, 40);
+    if (type !== 'voice') name = name.toLowerCase().replace(/\s+/g, '-');
+    if (!name) return fail('Dê um nome ao canal.');
+    const isPrivate = !!data.isPrivate;
+    const ch = {
+      id: store.newId('ch'), name, type, isPrivate,
+      allowedRoles: isPrivate && Array.isArray(data.allowedRoles) ? data.allowedRoles.filter(r => srv.roles.some(x => x.id === r)) : [],
+      slowmode: Math.max(0, Math.min(3600, Number(data.slowmode) || 0)),
+      topic: str(data.topic, 200)
+    };
+    srv.channels.push(ch);
+    addAudit(srv, me.id, `Criou o canal ${name}`);
+    scheduleSave(); pushServer(srv);
+    return ok({ channelId: ch.id });
+  });
+
+  on('channel:update', (data, me) => {
+    const { srv, error } = srvWith(data, me, 'MANAGE_CHANNELS');
+    if (error) return fail(error);
+    const ch = srv.channels.find(c => c.id === data.channelId);
+    if (!ch) return fail('Canal não encontrado.');
+    if (data.name !== undefined) {
+      let name = cleanName(data.name, 40);
+      if (ch.type !== 'voice') name = name.toLowerCase().replace(/\s+/g, '-');
+      if (name) ch.name = name;
+    }
+    if (data.topic !== undefined) ch.topic = str(data.topic, 200);
+    if (data.isPrivate !== undefined) ch.isPrivate = !!data.isPrivate;
+    if (Array.isArray(data.allowedRoles)) ch.allowedRoles = data.allowedRoles.filter(r => srv.roles.some(x => x.id === r));
+    if (!ch.isPrivate) ch.allowedRoles = [];
+    if (data.slowmode !== undefined) ch.slowmode = Math.max(0, Math.min(3600, Number(data.slowmode) || 0));
+    if (data.move === 'up' || data.move === 'down') {
+      const i = srv.channels.indexOf(ch), j = i + (data.move === 'up' ? -1 : 1);
+      if (j >= 0 && j < srv.channels.length) [srv.channels[i], srv.channels[j]] = [srv.channels[j], srv.channels[i]];
+    }
+    addAudit(srv, me.id, `Editou o canal ${ch.name}`);
+    scheduleSave(); pushServer(srv);
+  });
+
+  on('channel:delete', (data, me) => {
+    const { srv, error } = srvWith(data, me, 'MANAGE_CHANNELS');
+    if (error) return fail(error);
+    const ch = srv.channels.find(c => c.id === data.channelId);
+    if (!ch) return fail('Canal não encontrado.');
+    for (const sid of Array.from(voiceRooms.get(ch.id)?.keys() || [])) { const s = io.sockets.sockets.get(sid); if (s) leaveVoice(s); }
+    srv.channels = srv.channels.filter(c => c !== ch);
+    delete db.messages[ch.id];
+    addAudit(srv, me.id, `Excluiu o canal ${ch.name}`);
+    scheduleSave(); pushServer(srv);
+  });
+
+  // ---------------- VOZ E WEBRTC ----------------
+  on('voice:join', (data, me) => {
+    const ctx = resolveChannel(data.channelId);
+    if (!ctx || ctx.kind !== 'server' || ctx.ch.type !== 'voice') return fail('Sala de voz não encontrada.');
+    if (!canViewChannel(ctx.srv, ctx.ch, me.id) || !hasPerm(ctx.srv, me.id, 'CONNECT_VOICE')) return fail('Sem permissão para entrar nesta sala.');
+    if (isTimedOut(ctx.srv, me.id)) return fail('Você está de castigo neste servidor.');
+    const target = voiceRooms.get(ctx.id);
+    if (target && target.size >= 25 && !target.has(socket.id)) return fail('Esta sala está cheia (máx. 25).');
+    leaveVoice(socket);
+    if (!voiceRooms.has(ctx.id)) voiceRooms.set(ctx.id, new Map());
+    const room = voiceRooms.get(ctx.id);
+    const peers = Array.from(room.entries()).map(([socketId, s]) => ({ socketId, uid: s.uid, streaming: s.streaming, streamId: s.streamId }));
+    room.set(socket.id, { uid: me.id, muted: !!data.muted, deafened: !!data.deafened, streaming: false, streamId: null });
+    socket.join(`voice:${ctx.id}`);
+    socket.to(`voice:${ctx.id}`).emit('voice:peer-joined', { socketId: socket.id, uid: me.id });
+    broadcastVoice(ctx.id);
+    return ok({ channelId: ctx.id, serverId: ctx.srv.id, peers, canStream: hasPerm(ctx.srv, me.id, 'STREAM_SCREEN') });
+  }, { limit: 10 });
+
+  on('voice:leave', () => leaveVoice(socket));
+
+  on('voice:update', (data, me) => {
+    const vr = voiceRoomOf(socket.id);
+    if (!vr) return fail('Você não está em uma sala de voz.');
+    const st = vr.room.get(socket.id);
+    if (data.muted !== undefined) st.muted = !!data.muted;
+    if (data.deafened !== undefined) st.deafened = !!data.deafened;
+    if (data.streaming !== undefined) {
+      const ctx = resolveChannel(vr.channelId);
+      if (data.streaming && !hasPerm(ctx.srv, me.id, 'STREAM_SCREEN')) return fail('Sem permissão para transmitir a tela aqui.');
+      // Clientes novos informam a qualidade; clientes antigos não enviam nada e seguem funcionando.
+      if (data.streaming && data.quality) {
+        const lim = tierInfo(me).stream || {};
+        const h = Number(data.quality.height), fps = Number(data.quality.fps), br = Number(data.quality.bitrate);
+        if ((Number.isFinite(h) && h > (lim.maxHeight || 1080)) ||
+            (Number.isFinite(fps) && fps > (lim.maxFps || 30)) ||
+            (Number.isFinite(br) && br > (lim.maxBitrate || 6000000))) {
+          return fail('Essa qualidade de transmissão exige um plano GR superior.');
+        }
+        st.quality = { height: h, fps, bitrate: br };
+      }
+      st.streaming = !!data.streaming;
+      st.streamId = st.streaming ? str(data.streamId, 100) : null;
+      socket.to(`voice:${vr.channelId}`).emit('voice:peer-stream', { socketId: socket.id, streaming: st.streaming, streamId: st.streamId });
+    }
+    broadcastVoice(vr.channelId);
+  }, { limit: 30 });
+
+  on('voice:soundboard', (data, me) => {
+    const vr = voiceRoomOf(socket.id);
+    if (!vr) return fail('Entre em uma sala de voz primeiro.');
+    const soundId = str(data.soundId, 40);
+    if (soundId !== 'sound-free' && !me.inventory.includes(soundId)) return fail('Você não tem este som.');
+    if (!cooldown(`sb:${me.id}`, 3000)) return fail('Espere alguns segundos entre um som e outro.');
+    io.to(`voice:${vr.channelId}`).emit('voice:play-sound', { soundId, uid: me.id });
+  }, { limit: 10 });
+
+  on('webrtc:signal', (data) => {
+    const vr = voiceRoomOf(socket.id);
+    const to = str(data.to, 40);
+    if (!vr || !vr.room.has(to) || to === socket.id) return;
+    const payload = { from: socket.id };
+    if (data.description && typeof data.description === 'object') payload.description = { type: str(data.description.type, 10), sdp: str(data.description.sdp, 200000) };
+    if (data.candidate && typeof data.candidate === 'object') payload.candidate = data.candidate;
+    io.to(to).emit('webrtc:signal', payload);
+  }, { limit: 400 });
+
+  // ====================== PAINEL ADM DA PLATAFORMA (IDs fixos + promovidos) ======================
+  function adminOn(event, handler, opts = {}) {
+    on(event, (data, me) => {
+      if (!isPlatformAdmin(me.id)) return fail('Só a equipe do Zênite GR pode fazer isso.');
+      return handler(data, me);
+    }, { limit: 40, flush: true, ...opts });
+  }
+  // alvo válido? (ninguém mexe no #1; só o #1 mexe em outros ADMs)
+  function adminTarget(data, me, { allowSelf = true } = {}) {
+    const id = parseId(data.id);
+    const u = id && db.users[id];
+    if (!u) return { error: 'Nenhuma conta com esse ID.' };
+    if (!allowSelf && id === me.id) return { error: 'Você não pode fazer isso com a sua própria conta.' };
+    if (id !== me.id && isPlatformAdmin(id) && (id === '1' || me.id !== '1')) return { error: 'Só o criador (#1) pode fazer isso com outro ADM, e ninguém mexe no #1.' };
+    return { u };
+  }
+  const banView = (b) => ({ ...b, userName: b.uid ? db.users[b.uid]?.displayName : null, byName: b.byId === 'auto' ? 'Moderação automática' : db.users[b.byId]?.displayName || '—', activeNow: banIsActive(b) });
+
+  adminOn('admin:overview', (data, me) => {
+    let msgCount = 0;
+    for (const list of Object.values(db.messages)) msgCount += list.length;
+    const uploadsBytes = Object.values(db.uploads).reduce((a, x) => a + (x.size || 0), 0);
+    const users = Object.values(db.users);
+    return ok({
+      stats: {
+        users: users.length,
+        online: presence.size,
+        newToday: users.filter(u => now() - (u.createdAt || 0) < 86400000).length,
+        servers: db.servers.length,
+        messages: msgCount,
+        uploadsBytes,
+        bansActive: db.platformBans.filter(banIsActive).length,
+        grActive: users.filter(u => grTier(u) !== 'none').length,
+        pixPending: db.meta.pixOrders.filter(o => o.status === 'under_review').length
+      },
+      automod: db.meta.automod,
+      automodStatus: moderation.state,
+      announcement: db.meta.announcement,
+      admins: platformAdmins().map(id => ({ id, name: db.users[id]?.displayName || null, fixed: isFixedAdmin(id), online: isOnline(id) })),
+      canPromote: isFixedAdmin(me.id),
+      canDemote: me.id === '1',
+      database: dbInfo(),
+      appVersion: APP_VERSION,
+      flags: db.flags.slice(0, 40).map(f => ({ ...f, userName: db.users[f.uid]?.displayName || '—', banActive: !!(f.banId && db.platformBans.find(b => b.id === f.banId && banIsActive(b))) }))
+    });
+  });
+
+  adminOn('admin:promote', (data, me) => {
+    if (!isFixedAdmin(me.id)) return fail(`Só os ADMs fixos (${FIXED_ADMINS.map(x => '#' + x).join(', ')}) podem promover alguém.`);
+    const id = parseId(data.id);
+    const u = id && db.users[id];
+    if (!u) return fail('Nenhuma conta com esse ID.');
+    if (isPlatformAdmin(id)) return fail(`${u.displayName} #${id} já é ADM.`);
+    if (activeBan({ uid: id })) return fail('Essa conta está banida. Remova o ban antes de promover.');
+    db.meta.extraAdmins.push(id);
+    applyAdminChange(id, db.users[me.id]?.displayName);
+    adminLog(me.id, `Promoveu ${u.displayName} #${id} para ADM do Zênite GR`, id);
+    scheduleSave();
+    return ok({ text: `${u.displayName} #${id} agora é ADM do Zênite GR.` });
+  });
+
+  adminOn('admin:demote', (data, me) => {
+    if (me.id !== '1') return fail('Só o criador (#1) pode tirar o cargo de ADM.');
+    const id = parseId(data.id);
+    const u = id && db.users[id];
+    if (!u) return fail('Nenhuma conta com esse ID.');
+    if (isFixedAdmin(id)) return fail(`Os ADMs fixos (${FIXED_ADMINS.map(x => '#' + x).join(', ')}) não perdem o cargo pelo painel.`);
+    if (!db.meta.extraAdmins.includes(id)) return fail('Essa conta não é ADM.');
+    db.meta.extraAdmins = db.meta.extraAdmins.filter(x => x !== id);
+    applyAdminChange(id, db.users[me.id]?.displayName);
+    adminLog(me.id, `Tirou o cargo de ADM de ${u.displayName} #${id}`, id);
+    scheduleSave();
+    return ok({ text: `${u.displayName} #${id} não é mais ADM.` });
+  });
+
+  adminOn('admin:backup', (data, me) => {
+    if (!isFixedAdmin(me.id)) return fail('Só os ADMs fixos podem fazer backup.');
+    try {
+      writeNow();
+      const name = persist.backup('manual');
+      adminLog(me.id, 'Fez um backup do banco de dados');
+      return ok({ text: `Backup salvo: ${name}`, database: dbInfo() });
+    } catch (e) { return fail('Não deu para fazer o backup: ' + e.message); }
+  });
+
+  adminOn('admin:force-update', (data, me) => {
+    APP_VERSION = computeVersion();
+    io.emit('app:version', { version: APP_VERSION, force: true });
+    adminLog(me.id, 'Mandou todo mundo atualizar o app');
+    return ok({ text: 'Todo mundo que está online vai recarregar o app (quem está em call recarrega ao sair).' });
+  });
+
+  adminOn('admin:users', (data) => {
+    const q = str(data.query, 60).trim().toLowerCase().replace(/^#/, '');
+    const list = Object.values(db.users).filter(u => !q || u.id === q || u.displayName.toLowerCase().includes(q) || (u.legacyUsername || '').toLowerCase().includes(q))
+      .sort((a, b) => Number(b.id) - Number(a.id)).slice(0, 60)
+      .map(u => ({ id: u.id, displayName: u.displayName, online: isOnline(u.id), banned: !!activeBan({ uid: u.id }), isAdmin: isPlatformAdmin(u.id), gr: grTier(u) }));
+    return ok({ users: list });
+  });
+
+  adminOn('admin:inspect', (data) => {
+    const id = parseId(data.id);
+    const u = id && db.users[id];
+    if (!u) return fail('Nenhuma conta com esse ID.');
+    let messages = 0;
+    for (const list of Object.values(db.messages)) for (const m of list) if (m.authorId === u.id) messages++;
+    const uploads = Object.values(db.uploads).filter(x => x.ownerId === u.id);
+    const sessions = Object.values(db.sessions).filter(x => x.uid === u.id).map(x => ({ device: x.device, ip: x.ip, lastSeen: x.lastSeen, shell: x.shell || null }));
+    return ok({
+      user: {
+        profile: publicProfile(u),
+        realStatus: u.status,
+        online: isOnline(u.id),
+        legacyUsername: u.legacyUsername || null,
+        createdAt: u.createdAt, lastSeen: u.lastSeen,
+        ips: u.ips, devices: u.devices, sessions,
+        points: u.points, xp: u.xp, level: levelFromXp(u.xp),
+        gr: { ...u.gr, active: grTier(u) },
+        inventory: u.inventory, equipped: u.equipped,
+        friends: u.friends.length, blocked: u.blocked.length,
+        servers: db.servers.filter(s => s.members[u.id]).map(s => ({ id: s.id, name: s.name, owner: s.ownerId === u.id })),
+        reportsAgainst: db.reports.filter(r => r.targetId === u.id).slice(0, 20).map(r => ({ category: r.category, reason: r.reason, messageContent: r.messageContent, createdAt: r.createdAt, reporter: db.users[r.reporterId]?.displayName })),
+        bans: db.platformBans.filter(b => b.uid === u.id).map(banView),
+        flags: db.flags.filter(f => f.uid === u.id).slice(0, 20),
+        messages, uploads: uploads.length, uploadsBytes: uploads.reduce((a, x) => a + x.size, 0),
+        globalMuteUntil: u.globalMuteUntil || 0,
+        passwordMode: u.password?.mode, passwordExpiresAt: u.password?.expiresAt || 0,
+        recoveryCodesLeft: (u.recoveryCodes || []).filter(c => !c.used).length,
+        isAdmin: isPlatformAdmin(u.id), isFixedAdmin: isFixedAdmin(u.id), isCreator: !!u.isCreator
+      }
+    });
+  });
+
+  adminOn('admin:set-points', (data, me) => {
+    const { u, error } = adminTarget(data, me);
+    if (error) return fail(error);
+    const amount = Math.floor(Number(data.amount));
+    if (!Number.isFinite(amount) || amount < 0 || amount > 1e9) return fail('Valor inválido.');
+    const before = u.points;
+    if (data.mode === 'add') u.points += amount;
+    else if (data.mode === 'sub') u.points = Math.max(0, u.points - amount);
+    else u.points = amount;
+    adminLog(me.id, `Cristais de ${u.displayName} #${u.id}: ${before} → ${u.points}`, u.id);
+    scheduleSave(); pushMe(u.id);
+    emitToUser(u.id, 'wallet:update', { points: u.points, added: u.points - before, reason: 'admin' });
+    return ok({ text: `${u.displayName} agora tem ${u.points.toLocaleString('pt-BR')} cristais.` });
+  });
+
+  adminOn('admin:set-gr', (data, me) => {
+    const { u, error } = adminTarget(data, me);
+    if (error) return fail(error);
+    const tier = catalog.GR_TIER_ORDER.includes(data.tier) ? data.tier : null;
+    if (!tier) return fail('Plano inválido.');
+    const prevBonus = u.gr.bonusTier;
+    if (tier === 'none') u.gr = { tier: 'none', expiresAt: 0, lifetime: false };
+    else if (data.lifetime) u.gr = { tier, expiresAt: 0, lifetime: true };
+    else {
+      const days = Math.max(1, Math.min(3650, Number(data.days) || 30));
+      u.gr = { tier, expiresAt: now() + days * 86400000, lifetime: false };
+    }
+    if (prevBonus) u.gr.bonusTier = prevBonus;
+    const bonus = tier === 'none' ? 0 : grantTierBonus(u, catalog.GR_TIERS[tier]);
+    const label = tier === 'none' ? 'nenhum' : `${catalog.GR_TIERS[tier].name}${u.gr.lifetime ? ' vitalício' : ` até ${new Date(u.gr.expiresAt).toLocaleDateString('pt-BR')}`}`;
+    adminLog(me.id, `Definiu o GR de ${u.displayName} #${u.id}: ${label}`, u.id);
+    scheduleSave(); pushMe(u.id); pushProfile(u.id);
+    if (tier !== 'none') emitToUser(u.id, 'app:notify', { text: `A equipe do Zênite GR ativou ${label} para você!${bonus ? ` E ${bonus.toLocaleString('pt-BR')} GR de bônus.` : ''}` });
+    return ok({ text: `GR de ${u.displayName}: ${label}.${bonus ? ` +${bonus.toLocaleString('pt-BR')} GR de bônus.` : ''}` });
+  });
+
+  adminOn('admin:pix-list', () => {
+    let changed = false;
+    for (const o of db.meta.pixOrders) {
+      if (o.status === 'awaiting_payment' && o.expiresAt <= now()) { o.status = 'expired'; changed = true; }
+    }
+    if (changed) scheduleSave();
+    const orders = db.meta.pixOrders.slice().sort((a, b) => b.createdAt - a.createdAt).slice(0, 100).map(o => ({
+      ...o,
+      userName: db.users[o.uid]?.displayName || '—',
+      toName: o.to && o.to !== o.uid ? db.users[o.to]?.displayName || '—' : null,
+      tierName: catalog.GR_TIERS[o.tier]?.name || o.tier,
+      expired: o.expiresAt <= now() && o.status === 'awaiting_payment'
+    }));
+    const pending = orders.filter(o => o.status === 'under_review').length;
+    return ok({ orders, pending });
+  });
+
+  adminOn('admin:pix-approve', (data, me) => {
+    const id = str(data.orderId, 60);
+    const order = id && db.meta.pixOrders.find(o => o.id === id);
+    if (!order) return fail('Pedido não encontrado.');
+    if (order.status === 'approved') return fail('Esse pedido já foi aprovado.');
+    if (order.status !== 'under_review') return fail('O usuário ainda não marcou "Já paguei".');
+    const buyer = db.users[order.uid];
+    if (!buyer) return fail('A conta do comprador não existe mais.');
+    const target = (order.to && db.users[order.to]) || buyer;
+    const tier = catalog.GR_TIERS[order.tier];
+    if (!tier || tier.id === 'none') return fail('O plano deste pedido é inválido.');
+    const result = activateGR(buyer, target, tier, { chargePoints: false });
+    if (!result.ok) {
+      order.note = result.error;
+      return fail(`Não foi possível ativar: ${result.error}. Confira a conta antes de tentar de novo ou reembolse o Pix.`);
+    }
+    order.status = 'approved';
+    order.approvedBy = me.id;
+    order.approvedAt = now();
+    order.note = '';
+    adminLog(me.id, `Aprovou Pix de ${buyer.displayName} #${buyer.id}: ${tier.name}${order.to && order.to !== buyer.id ? ` para ${target.displayName} #${target.id}` : ''}`, buyer.id);
+    if (order.to && order.to !== buyer.id) emitToUser(order.to, 'app:notify', { text: `${buyer.displayName} pagou via Pix e você recebeu ${result.text}` });
+    emitToUser(buyer.id, 'app:notify', { text: `Pagamento Pix aprovado! ${result.text}` });
+    emitToUser(order.uid, 'pix:update', { orderId: order.id, status: order.status });
+    return ok({ text: `Pix aprovado. ${result.text}` });
+  });
+
+  adminOn('admin:pix-reject', (data, me) => {
+    const id = str(data.orderId, 60);
+    const order = id && db.meta.pixOrders.find(o => o.id === id);
+    if (!order) return fail('Pedido não encontrado.');
+    if (order.status === 'approved') return fail('Esse pedido já foi aprovado.');
+    if (order.status !== 'under_review' && order.status !== 'awaiting_payment') return fail('Esse pedido já foi encerrado.');
+    const reason = str(data.reason, 200).trim() || 'Pagamento não conferido';
+    order.status = 'rejected';
+    order.note = reason;
+    adminLog(me.id, `Recusou Pix de #${order.uid}: ${reason}`, order.uid);
+    emitToUser(order.uid, 'app:notify', { text: `Seu pedido Pix não foi aprovado: ${reason}` });
+    emitToUser(order.uid, 'pix:update', { orderId: order.id, status: order.status });
+    return ok({ text: 'Pedido recusado e comprador avisado.' });
+  });
+
+  adminOn('admin:ban', (data, me) => {
+    const scope = { account: !!data.scope?.account, ip: !!data.scope?.ip, device: !!data.scope?.device };
+    if (!scope.account && !scope.ip && !scope.device) return fail('Escolha pelo menos um tipo de banimento.');
+    const minutes = data.minutes === null || data.minutes === 'perm' ? null : Math.max(1, Math.min(5256000, Number(data.minutes) || 0));
+    if (minutes === 0) return fail('Duração inválida.');
+    const reason = str(data.reason, 200).trim() || 'Violação das regras';
+    let target = null;
+    if (data.id) {
+      const r = adminTarget(data, me, { allowSelf: false });
+      if (r.error) return fail(r.error);
+      target = r.u;
+    }
+    const ip = data.ip ? normIp(str(data.ip, 60).trim()) : null;
+    const dev = data.device ? str(data.device, 80).trim() : null;
+    if (!target && !ip && !dev) return fail('Informe um ID, um IP ou um serial.');
+    if (ip && protectedIdentity('ip', ip)) return fail('Esse IP é usado por um ADM ou é local; não dá para banir.');
+    if (dev && protectedIdentity('device', dev)) return fail('Esse serial pertence a um ADM; não dá para banir.');
+    const ban = createPlatformBan({ uid: target?.id || null, ip, device: dev, scope: target ? scope : { account: false, ip: !!ip, device: !!dev }, minutes, reason, byId: me.id });
+    if (target && scope.ip && !ban.ip) ban.note = 'IP não aplicado (local ou de ADM)';
+    const what = [ban.account && 'conta', ban.ip && `IP ${ban.ip}`, ban.device && 'serial'].filter(Boolean).join(' + ');
+    adminLog(me.id, `Baniu ${target ? `${target.displayName} #${target.id}` : 'identidade'} (${what}) ${minutes ? `por ${minutes} min` : 'permanentemente'}: ${reason}`, target?.id || null);
+    scheduleSave();
+    return ok({ text: `Banimento aplicado (${what || 'nada aplicável'}).`, ban: banView(ban) });
+  });
+
+  adminOn('admin:bans', (data) => {
+    const filter = data.filter || 'active';
+    let list = db.platformBans;
+    if (filter === 'active') list = list.filter(banIsActive);
+    if (filter === 'auto') list = list.filter(b => b.auto);
+    return ok({ bans: list.slice(0, 300).map(b => ({ ...banView(b), flag: b.flagId ? db.flags.find(f => f.id === b.flagId) || null : null })) });
+  });
+
+  adminOn('admin:unban', (data, me) => {
+    const ban = db.platformBans.find(b => b.id === str(data.banId, 60));
+    if (!ban) return fail('Banimento não encontrado.');
+    if (!ban.active) return fail('Esse banimento já foi removido.');
+    ban.active = false;
+    ban.liftedBy = me.id;
+    ban.liftedAt = now();
+    adminLog(me.id, `Removeu o banimento de ${ban.uid ? `${db.users[ban.uid]?.displayName} #${ban.uid}` : ban.ip || 'serial'}${ban.auto ? ' (era automático)' : ''}`, ban.uid);
+    scheduleSave();
+    return ok({ text: 'Banimento removido. A pessoa já pode entrar de novo.' });
+  });
+
+  adminOn('admin:mute', (data, me) => {
+    const { u, error } = adminTarget(data, me, { allowSelf: false });
+    if (error) return fail(error);
+    const minutes = Math.max(0, Math.min(525600, Number(data.minutes) || 0));
+    u.globalMuteUntil = minutes ? now() + minutes * 60000 : 0;
+    adminLog(me.id, minutes ? `Silenciou ${u.displayName} #${u.id} por ${minutes} min` : `Tirou o silêncio de ${u.displayName} #${u.id}`, u.id);
+    scheduleSave(); pushMe(u.id);
+    if (minutes) emitToUser(u.id, 'app:notify', { text: `A equipe do Zênite GR te silenciou por ${minutes} min.` });
+    return ok({ text: minutes ? `${u.displayName} silenciado por ${minutes} min.` : 'Silêncio removido.' });
+  });
+
+  adminOn('admin:reset-password', (data, me) => {
+    const { u, error } = adminTarget(data, me);
+    if (error) return fail(error);
+    const temp = store.generateTempPassword();
+    u.password = { hash: store.hashPassword(temp), mode: 'temp', expiresAt: now() + 3 * 86400000, history: [u.password?.hash, ...(u.password?.history || [])].filter(Boolean).slice(0, 5), changedAt: now() };
+    for (const [k, s] of Object.entries(db.sessions)) if (s.uid === u.id) delete db.sessions[k];
+    for (const sid of Array.from(presence.get(u.id) || [])) { const sk = io.sockets.sockets.get(sid); if (sk) { sk.emit('auth:revoked'); sk.disconnect(true); } }
+    adminLog(me.id, `Gerou senha temporária para ${u.displayName} #${u.id}`, u.id);
+    scheduleSave();
+    return ok({ tempPassword: temp, text: 'Senha temporária gerada. Todas as sessões da pessoa foram encerradas.' });
+  });
+
+  adminOn('admin:logout', (data, me) => {
+    const { u, error } = adminTarget(data, me);
+    if (error) return fail(error);
+    for (const [k, s] of Object.entries(db.sessions)) if (s.uid === u.id) delete db.sessions[k];
+    for (const sid of Array.from(presence.get(u.id) || [])) { const sk = io.sockets.sockets.get(sid); if (sk) { sk.emit('auth:revoked'); sk.disconnect(true); } }
+    adminLog(me.id, `Desconectou todas as sessões de ${u.displayName} #${u.id}`, u.id);
+    scheduleSave();
+    return ok({ text: 'Sessões encerradas.' });
+  });
+
+  adminOn('admin:edit-profile', (data, me) => {
+    const { u, error } = adminTarget(data, me);
+    if (error) return fail(error);
+    const changes = [];
+    if (data.displayName !== undefined) { const n = cleanName(data.displayName); if (n.length < 2) return fail('Nome muito curto.'); u.displayName = n; changes.push('nome'); }
+    if (data.clearAvatar) { u.avatar = ''; changes.push('avatar'); }
+    if (data.clearBanner) { u.banner = ''; changes.push('banner'); }
+    if (data.clearAbout) { u.about = ''; u.customStatus = ''; changes.push('sobre mim'); }
+    if (!changes.length) return fail('Nada para mudar.');
+    adminLog(me.id, `Editou o perfil de ${u.displayName} #${u.id} (${changes.join(', ')})`, u.id);
+    scheduleSave(); pushMe(u.id); pushProfile(u.id);
+    return ok({ text: 'Perfil atualizado.' });
+  });
+
+  adminOn('admin:give-item', (data, me) => {
+    const { u, error } = adminTarget(data, me);
+    if (error) return fail(error);
+    const item = findItem(data.itemId);
+    if (!item) return fail('Item não encontrado.');
+    if (data.remove) {
+      u.inventory = u.inventory.filter(i => i !== item.id);
+      if (u.equipped[item.category] === item.id) u.equipped[item.category] = null;
+    } else if (!u.inventory.includes(item.id)) u.inventory.push(item.id);
+    adminLog(me.id, `${data.remove ? 'Tirou' : 'Deu'} o item ${item.name} ${data.remove ? 'de' : 'para'} ${u.displayName} #${u.id}`, u.id);
+    scheduleSave(); pushMe(u.id); pushProfile(u.id);
+    return ok({ text: data.remove ? 'Item removido.' : 'Item entregue.' });
+  });
+
+  adminOn('admin:purge-messages', (data, me) => {
+    const { u, error } = adminTarget(data, me);
+    if (error) return fail(error);
+    let count = 0;
+    for (const [chId, list] of Object.entries(db.messages)) {
+      const kept = list.filter(m => !(m.authorId === u.id && !m.isSystem && !m.isBot));
+      count += list.length - kept.length;
+      db.messages[chId] = kept;
+    }
+    adminLog(me.id, `Apagou ${count} mensagens de ${u.displayName} #${u.id}`, u.id);
+    scheduleSave();
+    io.emit('messages:purged', { uid: u.id });
+    return ok({ text: `${count} mensagem(ns) apagada(s).` });
+  });
+
+  adminOn('admin:notice', (data, me) => {
+    const text = str(data.text, 500).trim();
+    if (!text) return fail('Escreva o aviso.');
+    const notice = { id: msgId(), text, createdAt: now(), from: me.displayName };
+    if (data.id === 'all') {
+      io.emit('app:notice', notice);
+      adminLog(me.id, `Enviou aviso para todos online: ${text.slice(0, 80)}`);
+      return ok({ text: 'Aviso enviado para quem está online.' });
+    }
+    const { u, error } = adminTarget(data, me);
+    if (error) return fail(error);
+    if (isOnline(u.id)) emitToUser(u.id, 'app:notice', notice);
+    else { u.notices.push(notice); u.notices = u.notices.slice(-20); scheduleSave(); }
+    adminLog(me.id, `Enviou aviso para ${u.displayName} #${u.id}: ${text.slice(0, 80)}`, u.id);
+    return ok({ text: isOnline(u.id) ? 'Aviso entregue.' : 'A pessoa está offline; o aviso aparece quando ela entrar.' });
+  });
+
+  adminOn('admin:announcement', (data, me) => {
+    const text = str(data.text, 300).trim();
+    db.meta.announcement = text ? { id: msgId(), text, createdAt: now(), by: me.displayName } : null;
+    adminLog(me.id, text ? `Publicou o comunicado: ${text.slice(0, 80)}` : 'Removeu o comunicado');
+    scheduleSave();
+    io.emit('app:announcement', db.meta.announcement);
+    return ok({ text: text ? 'Comunicado publicado para todos.' : 'Comunicado removido.' });
+  });
+
+  adminOn('admin:automod', (data, me) => {
+    const am = db.meta.automod;
+    if (data.enabled !== undefined) am.enabled = !!data.enabled;
+    for (const k of ['sexual', 'gore']) {
+      if (!data[k]) continue;
+      if (['ban', 'block', 'off'].includes(data[k].action)) am[k].action = data[k].action;
+      const th = Number(data[k].threshold);
+      if (th >= 0.5 && th <= 0.99) am[k].threshold = th;
+    }
+    // Moderação não carrega modelos no boot nem ao ligar: eles sobem na primeira
+    // imagem enviada e são descarregados sozinhos depois de alguns minutos sem uso.
+    if (!am.enabled || (am.sexual.action === 'off' && am.gore.action === 'off')) moderation.unload().catch(() => {});
+    adminLog(me.id, `Ajustou a moderação automática (${am.enabled ? 'ligada' : 'desligada'})`);
+    scheduleSave();
+    return ok({ text: 'Moderação automática atualizada.', automod: am });
+  });
+
+  adminOn('admin:log', () => ok({
+    log: db.adminLog.slice(0, 200).map(l => ({ ...l, actorName: l.actorId === 'auto' ? 'Moderação automática' : db.users[l.actorId]?.displayName || '—' }))
+  }));
+
+  // ---- loja: criar, editar, esconder e apagar itens ----
+  adminOn('admin:shop-save', (data, me) => {
+    const cat = data.category;
+    if (!catalog.CATEGORIES[cat]) return fail('Categoria inválida.');
+    const name = cleanName(data.name, 40);
+    if (name.length < 2) return fail('Dê um nome ao item.');
+    const price = Math.floor(Number(data.price));
+    if (!Number.isFinite(price) || price < 0 || price > 10000000) return fail('Preço inválido.');
+    const rarity = catalog.RARITIES[data.rarity] ? data.rarity : 'common';
+    let item = data.itemId ? db.shopItems.find(i => i.id === data.itemId) : null;
+    if (data.itemId && !item) {
+      // item fixo: só dá para mudar o preço (guardado como "override")
+      return fail('Itens fixos não podem ser editados, só escondidos.');
+    }
+    const isNew = !item;
+    if (isNew) item = { id: 'c' + crypto.randomBytes(5).toString('hex'), createdBy: me.id, createdAt: now(), icon: 'sparkles' };
+    Object.assign(item, { name, category: cat, rarity, price, desc: str(data.desc, 160), grOnly: !!data.grOnly, hidden: !!data.hidden });
+    if (Array.isArray(data.colors) && data.colors.length === 2 && data.colors.every(isHex)) item.colors = data.colors;
+    if (data.animated !== undefined) item.animated = !!data.animated;
+    if (data.image) {
+      const parsed = store.dataUrlToBuffer(data.image);
+      if (!parsed || parsed.buffer.length > 3 * 1024 * 1024) return fail('Imagem inválida (PNG, JPG, GIF ou WEBP até 3 MB).');
+      item.image = `/uploads/${store.saveUploadBuffer(db, '0', parsed.buffer, parsed.mime, 'item')}`;
+    }
+    if (data.sound) {
+      const parsed = store.dataUrlToBuffer(data.sound, /^audio\/(mpeg|mp3|wav|x-wav|ogg|webm|mp4)$/);
+      if (!parsed || parsed.buffer.length > 2 * 1024 * 1024) return fail('Som inválido (MP3, WAV ou OGG até 2 MB).');
+      item.sound = `/uploads/${store.saveUploadBuffer(db, '0', parsed.buffer, parsed.mime, 'som')}`;
+    }
+    const needsImage = ['frame', 'theme', 'effect', 'badge'].includes(cat);
+    if (needsImage && !item.image) return fail('Este tipo de item precisa de uma imagem.');
+    if (cat === 'sound' && !item.sound) return fail('Envie o arquivo de som.');
+    if (['nameColor', 'bubble'].includes(cat) && !item.colors) return fail('Escolha as cores do item.');
+    if (cat === 'nameplate' && !item.colors && !item.image) return fail('Escolha as cores ou envie uma imagem.');
+    if (isNew) db.shopItems.push(item);
+    adminLog(me.id, `${isNew ? 'Criou' : 'Editou'} o item da loja "${name}" (${fmtNumBR(price)} cristais)`);
+    scheduleSave();
+    pushCatalog();
+    return ok({ text: isNew ? 'Item criado e já está na loja.' : 'Item atualizado.', itemId: item.id });
+  });
+
+  adminOn('admin:shop-toggle', (data, me) => {
+    const item = findItem(data.itemId);
+    if (!item) return fail('Item não encontrado.');
+    const hide = !!data.hidden;
+    if (item.builtIn) {
+      db.meta.hiddenItems = db.meta.hiddenItems.filter(x => x !== item.id);
+      if (hide) db.meta.hiddenItems.push(item.id);
+    } else db.shopItems.find(i => i.id === item.id).hidden = hide;
+    adminLog(me.id, `${hide ? 'Escondeu' : 'Mostrou'} o item "${item.name}" na loja`);
+    scheduleSave();
+    pushCatalog();
+    return ok({ text: hide ? 'Item escondido da loja (quem já tem continua usando).' : 'Item de volta na loja.' });
+  });
+
+  adminOn('admin:shop-delete', (data, me) => {
+    const item = db.shopItems.find(i => i.id === data.itemId);
+    if (!item) return fail('Só itens criados no painel podem ser apagados. Itens fixos podem ser escondidos.');
+    db.shopItems = db.shopItems.filter(i => i !== item);
+    for (const u of Object.values(db.users)) {
+      u.inventory = u.inventory.filter(i => i !== item.id);
+      if (u.equipped[item.category] === item.id) { u.equipped[item.category] = null; pushProfile(u.id); }
+    }
+    adminLog(me.id, `Apagou o item da loja "${item.name}"`);
+    scheduleSave();
+    pushCatalog();
+    return ok({ text: 'Item apagado.' });
+  });
+
+  socket.on('disconnect', () => {
+    leaveVoice(socket);
+    const uid = socket.data.uid;
+    if (!uid || !presence.has(uid)) return;
+    presence.get(uid).delete(socket.id);
+    if (presence.get(uid).size === 0) {
+      presence.delete(uid);
+      idleUsers.delete(uid);
+      pushProfile(uid);
+    }
+  });
+});
+
+// ====================== BANCO: inicialização, backups e edições externas ======================
+function dbInfo() {
+  const backups = persist.listBackups();
+  let counts = null;
+  try { counts = persist.counts(); } catch {}
+  return { driver: persist.driver, path: persist.path, dataDir: persist.dataDir, backupDir: persist.backupDir, backups: backups.length, lastBackup: backups[0] || null, counts, saving: !saveFailing, keepBackups: persist.keepBackups, backupMirror: persist.backupMirror, backupHours: BACKUP_HOURS, ephemeral: EPHEMERAL_HOST };
+}
+
+// aplica no servidor o que foi mudado direto no arquivo (colunas da tabela "usuarios")
+function applyExternalUserEdit(uid, cols, { log = true } = {}) {
+  const u = db.users[uid];
+  if (!u) return;
+  const { adminWanted, changed } = database.applyUserColumns(u, cols, catalog.GR_TIERS);
+  let adminChanged = false;
+  if (adminWanted !== null && !isFixedAdmin(uid) && adminWanted !== isPlatformAdmin(uid)) {
+    db.meta.extraAdmins = adminWanted ? [...db.meta.extraAdmins, uid] : db.meta.extraAdmins.filter(x => x !== uid);
+    adminChanged = true;
+  }
+  if (!changed && !adminChanged) return;
+  if (log) console.log(`[banco] Conta #${uid} (${u.displayName}) foi editada direto no banco.`);
+  if (adminChanged) applyAdminChange(uid, 'Equipe');
+  else { pushMe(uid); pushProfile(uid); }
+  scheduleSave();
+}
+
+for (const { uid, cols } of pendingCols) applyExternalUserEdit(uid, cols, { log: false });
+writeNow();
+if (importedFrom) {
+  console.log(`[banco] Contas antigas importadas de ${importedFrom}.`);
+  if (persist.driver !== 'json' && path.resolve(importedFrom) !== path.resolve(persist.path)) {
+    try { fs.renameSync(importedFrom, importedFrom + '.importado'); } catch {}
+  }
+}
+try { persist.backup('inicio'); } catch (e) { console.error('[banco] backup falhou:', e.message); }
+setInterval(scheduleSave, 15000);                                            // garante que nada fica sem gravar
+setInterval(() => { try { persist.backup('auto'); } catch (e) { console.error('[banco] backup falhou:', e.message); } }, BACKUP_HOURS * 3600000);
+// checkpoints periódicos do WAL mantêm o arquivo enxuto e a recuperação rápida
+setInterval(() => { try { persist.checkpoint?.(); } catch {} }, 30 * 60000);
+// checagem de integridade do banco em uso (avisa antes de virar problema)
+setInterval(() => {
+  try {
+    if (persist.integrity && !persist.integrity()) {
+      console.error('[banco] ATENÇÃO: a checagem de integridade (quick_check) falhou. Faça um backup e verifique o disco.');
+    }
+  } catch (e) { console.error('[banco] checagem de integridade:', e.message); }
+}, 12 * 3600000);
+// limpeza periódica: sessões vencidas, tickets, tentativas antigas e contadores de ritmo
+setInterval(() => {
+  const t = now();
+  let changed = false;
+  for (const [k, s] of Object.entries(db.sessions)) if (!s || s.expiresAt < t) { delete db.sessions[k]; changed = true; }
+  for (const [k, v] of expiredTickets) if (!v || v.exp < t) expiredTickets.delete(k);
+  for (const [k, v] of loginAttempts) if (!v || (v.until || 0) < t - 3600000) loginAttempts.delete(k);
+  for (const [k, v] of globalRates) if (!v || t - v.start > 60000) globalRates.delete(k);
+  for (const [k, v] of cooldowns) if (t - v > 3600000) cooldowns.delete(k);
+  for (const [k, v] of sendNonces) if (t - v.at > SEND_NONCE_TTL) sendNonces.delete(k);
+  for (const [k, v] of uploadKeys) if (t - v.at > UPLOAD_KEY_TTL) uploadKeys.delete(k);
+  if (changed) scheduleSave();
+}, 10 * 60000);
+setInterval(() => {
+  try { for (const c of persist.pollExternal()) applyExternalUserEdit(c.uid, c.cols); } catch (e) { console.error('[banco] leitura externa:', e.message); }
+}, 2500);
+
+let closing = false;
+function shutdown() {
+  if (closing) return;
+  closing = true;
+  writeNow();
+  persist.close();
+  process.exit(0);
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) { try { process.on(sig, shutdown); } catch {} }
+process.on('exit', () => { if (!closing) { try { persist.save(db); } catch {} } });
+process.on('uncaughtException', (err) => console.error('[erro não tratado]', err));
+// Promise rejeitada sem catch não derruba o Node moderno, mas pode engolir falha de gravação.
+// Registrar aqui deixa o problema visível no journalctl em vez de sumir silently.
+process.on('unhandledRejection', (err) => console.error('[promessa rejeitada]', err && err.stack ? err.stack : err));
+
+// ====================== HTTPS OPCIONAL (voz no navegador fora de localhost) ======================
+// O navegador só libera microfone/câmera em contexto seguro. Em localhost o HTTP já serve;
+// para acessar pelo IP da LAN, ligue DISCORDGR_HTTPS=1 (ou informe seu próprio certificado).
+async function tlsOptions() {
+  const certFile = process.env.DISCORDGR_TLS_CERT;
+  const keyFile = process.env.DISCORDGR_TLS_KEY;
+  if (certFile && keyFile) return { cert: fs.readFileSync(certFile), key: fs.readFileSync(keyFile) };
+  const dir = path.join(database.DATA_DIR, 'tls');
+  const certPath = path.join(dir, 'cert.pem');
+  const keyPath = path.join(dir, 'key.pem');
+  if (fs.existsSync(certPath) && fs.existsSync(keyPath)) return { cert: fs.readFileSync(certPath), key: fs.readFileSync(keyPath) };
+  const selfsigned = require('selfsigned');
+  const altNames = [{ type: 2, value: 'localhost' }, { type: 7, ip: '127.0.0.1' }, { type: 7, ip: '::1' }];
+  const host = os.hostname();
+  if (host) altNames.push({ type: 2, value: host });
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const n of list || []) if (!n.internal && (n.family === 'IPv4' || String(n.family) === 'IPv4')) altNames.push({ type: 7, ip: n.address });
+  }
+  const pems = await selfsigned.generate([{ name: 'commonName', value: 'localhost' }], {
+    days: 730, keySize: 2048, algorithm: 'sha256',
+    extensions: [{ name: 'subjectAltName', altNames }]
+  });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(certPath, pems.cert);
+  fs.writeFileSync(keyPath, pems.private, { mode: 0o600 });
+  console.log(`[https] certificado autoassinado criado em ${dir} (válido por 2 anos)`);
+  return { cert: pems.cert, key: pems.private };
+}
+
+async function startHttps() {
+  if (!HTTPS_ENABLED) return;
+  try {
+    const tls = await tlsOptions();
+    const httpsServer = https.createServer(tls, app);
+    httpsServer.requestTimeout = 0;
+    io.attach(httpsServer, { maxHttpBufferSize: 8e6 });
+    httpsServer.on('error', (err) => console.error('[https] erro:', err.message));
+    httpsServer.listen(HTTPS_PORT, '0.0.0.0', () => {
+      httpsListenerEnabled = true;
+      console.log(`Zênite GR também em https://localhost:${HTTPS_PORT}`);
+      const ips = [];
+      for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (!n.internal && (n.family === 'IPv4' || String(n.family) === 'IPv4')) ips.push(n.address);
+      if (ips.length) console.log(`  Na LAN: ${ips.map(ip => `https://${ip}:${HTTPS_PORT}`).join(' · ')}`);
+      if (!process.env.DISCORDGR_TLS_CERT) console.log('  Certificado autoassinado: o navegador vai avisar na 1ª visita. Clique em "Avançar" para confiar.');
+    });
+  } catch (e) { console.error('[https] não foi possível ativar:', e.message); }
+}
+
+const PORT = Number(process.env.PORT) || 3000;
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') console.error(`A porta ${PORT} já está em uso. Feche o outro servidor ou use outra porta (PORT=3001).`);
+  else console.error('Erro no servidor:', err);
+  process.exit(1);
+});
+// Moderação automática: os modelos sobem só na primeira imagem enviada (nada de RAM parada no boot).
+server.listen(PORT, '0.0.0.0', () => {
+  const info = dbInfo();
+  console.log(`Zênite GR rodando em http://localhost:${PORT}`);
+  console.log(`Banco de dados (${info.driver}): ${info.path}`);
+  if (info.counts) console.log(`  ${info.counts.usuarios} contas, ${info.counts.servidores} servidores, ${info.counts.mensagens} mensagens. Backups em ${info.backupDir}`);
+  console.log(`Token para bots: ${BOT_TOKEN}`);
+});
+startHttps();
