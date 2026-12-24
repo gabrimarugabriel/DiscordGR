@@ -1,20 +1,28 @@
 <div align="center">
 
-<img src="public/icon-192.png" width="96" alt="">
+<a href="https://github.com/gabrimarugabriel/DiscordGR/releases/latest"><img src="docs/fotos/faixa.png" width="100%" alt="NiteGR 1.0 beta. Converse, ligue e combine coisas com a sua turma."></a>
 
-# NiteGR
+# Versão nova: NiteGR 1.0 beta
 
-**Um lugar para conversar, ligar e combinar coisas com a sua turma.**
+**24 de dezembro de 2026** · [veja tudo o que mudou](NOVIDADES.md#10-beta)
 
-Sem e-mail e sem @: cada pessoa ganha um número, e é por ele que os amigos te encontram.
+<a href="https://github.com/gabrimarugabriel/DiscordGR/releases/download/v1.0-beta/NiteGR.exe"><img src="docs/fotos/baixar-windows.png" width="300" alt="Baixar para PC, Windows 10 e 11"></a>
+&nbsp;
+<a href="https://github.com/gabrimarugabriel/DiscordGR/releases/download/v1.0-beta/NiteGR-iPhone.ipa"><img src="docs/fotos/baixar-iphone.png" width="300" alt="Baixar para iPhone, pelo Sideloadly"></a>
 
-[**Abrir no navegador**](https://discordgr.onrender.com) · [**Baixar**](https://github.com/gabrimarugabriel/DiscordGR/releases) · [**Montar o seu servidor**](#monte-o-seu-servidor)
-
-`1.0 beta` · `25 idiomas` · `Windows, iPhone, Android e navegador`
-
-<img src="docs/fotos/computador.png" width="68%" alt="Conversa do NiteGR no computador, com um combinado marcado"> <img src="docs/fotos/iphone-conversa.png" width="24%" alt="A mesma conversa no iPhone">
+[Abrir no navegador](https://discordgr.onrender.com) · [Como instalar](#só-quero-usar) · [Montar o seu servidor](#monte-o-seu-servidor) · [Todas as versões](NOVIDADES.md)
 
 </div>
+
+O NiteGR é um lugar para conversar, ligar e combinar coisas com a sua turma. Não pede e-mail nem @: cada pessoa ganha um número, e é por ele que os amigos te encontram.
+
+### O que chegou na 1.0 beta
+
+- **Servidor de suporte** com regras, pedidos particulares e mural de ideias
+- **25 idiomas**
+- **iPhone refeito**, com gestos, zoom nas fotos e ligação em tela cheia
+- **Ligação privada** entre amigos, que volta sozinha se a internet cair
+- **Combinados, Ligue Quatro e pergunta do dia**
 
 ## O que dá para fazer
 
@@ -27,6 +35,8 @@ Sem e-mail e sem @: cada pessoa ganha um número, e é por ele que os amigos te 
 | **Brincar** | Ligue Quatro na conversa e uma pergunta nova por dia |
 | **Pedir ajuda** | servidor de suporte com regras e mural de ideias para votar |
 | **Cuidar** | painel de administração, denúncias, backup e restauração |
+
+<div align="center"><img src="docs/fotos/computador.png" width="68%" alt="Conversa no computador, com um combinado marcado"> <img src="docs/fotos/iphone-conversa.png" width="24%" alt="A mesma conversa no iPhone"></div>
 
 <div align="center"><img src="docs/fotos/suporte.png" width="80%" alt="Servidor de suporte do NiteGR"></div>
 
@@ -127,6 +137,12 @@ Quer criar um bot? Comece pelo [`bot-example.js`](bot-example.js). O resto está
 - Sem um servidor TURN, algumas ligações entre redes diferentes não conectam.
 - O pagamento por Pix é conferido à mão por quem cuida do servidor.
 - O `NiteGR.exe` ainda não tem assinatura digital.
+
+## Código-fonte
+
+<a href="https://github.com/gabrimarugabriel/DiscordGR/archive/refs/tags/v1.0-beta.zip"><img src="docs/fotos/baixar-codigo.png" width="300" alt="Baixar o código-fonte da 1.0 beta"></a>
+
+Também em [`.tar.gz`](https://github.com/gabrimarugabriel/DiscordGR/archive/refs/tags/v1.0-beta.tar.gz), ou com `git clone`, como está em [Monte o seu servidor](#monte-o-seu-servidor).
 
 <details>
 <summary><b>In English</b></summary>
