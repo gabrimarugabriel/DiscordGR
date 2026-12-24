@@ -501,7 +501,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     if (e.touches.length !== 1) return;
     const t = e.touches[0], el = e.target;
     const folhaAberta = openMenuEl || popEl, janela = modalStack[modalStack.length - 1];
-    g = { x: t.clientX, y: t.clientY, dx: 0, dy: 0, el, quando: performance.now(), folga: 9 };
+    g = { x: t.clientX, y: t.clientY, dx: 0, dy: 0, el, quando: e.timeStamp, folga: 9 }; // hora do toque, não de quando o aparelho conseguiu atender
     // Se a lista for redesenhada com o dedo na tela, o elemento tocado sai da página e o aviso de
     // "soltou" não chega mais ao documento. Ouvindo no próprio elemento, chega.
     g.extras = [['touchend', acabar], ['touchcancel', acabar]].map(([nome, fn]) => [nome, (ev) => { if (fora(el)) fn(ev); }]);
@@ -551,7 +551,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     if (!g) return;
     if (g.segurou) { if (e.cancelable) e.preventDefault(); return; }
     if (e.touches.length !== 1) return soltar();
-    const t = e.touches[0], agora = performance.now();
+    const t = e.touches[0], agora = e.timeStamp;
     const dx = (t.clientX - g.x) * lado;
     g.vx = (dx - g.dx) / Math.max(1, agora - (g.antes || g.quando));
     g.vy = (t.clientY - g.y - g.dy) / Math.max(1, agora - (g.antes || g.quando));
@@ -584,9 +584,11 @@ if (document.documentElement.classList.contains('iphone')) (() => {
 
   function acabar(e) {
     if (!g) return;
-    const { modo, preso, segurou, dx, dy, vx = 0, vy = 0, alvo, antes } = g;
+    const { modo, preso, segurou, dx, dy, alvo, antes, quando } = g;
+    // a média do gesto segura o caso em que o último movimento quase não andou
+    const media = Math.max(1, (antes || quando) - quando), vx = Math.max(g.vx || 0, dx / media), vy = Math.max(g.vy || 0, dy / media);
     if ((segurou || preso) && e.cancelable) e.preventDefault(); // não vira um toque no que está embaixo do dedo
-    const cancelado = e.type === 'touchcancel', parado = performance.now() - (antes || 0) > 80;
+    const cancelado = e.type === 'touchcancel', parado = e.timeStamp - (antes || 0) > 80;
     const passou = (d, v) => !cancelado && (d > 90 || (d > 24 && v > .5 && !parado)); // longe, ou curto e rápido
     if (preso && modo === 'folha' && passou(dy, vy)) {
       // a folha continua de onde o dedo largou
