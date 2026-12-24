@@ -14,7 +14,7 @@ function profileCardHtml(p, { full = false, srv = null, preview = false } = {}) 
   const since = p.createdAt ? new Date(p.createdAt).toLocaleDateString(LOCAL, { month: 'short', year: 'numeric' }) : '';
   const isMe = p.id === S.me?.id;
   const rp = p.richPresence ? `<div class="pc-activity">${icon('swords', 16)}<div><small>Jogando agora</small><b>${esc(p.richPresence.game)}</b></div></div>` : '';
-  const note = !isMe && !preview && full ? `<label class="pc-sec"><span>Nota (só você vê)</span><input class="pc-note" data-note-for="${esc(p.id)}" maxlength="200" placeholder="Clique para adicionar uma nota" value="${esc(S.me.notes?.[p.id] || '')}" /></label>` : '';
+  const note = !isMe && !preview && full && !p.apagada ? `<label class="pc-sec"><span>Nota (só você vê)</span><input class="pc-note" data-note-for="${esc(p.id)}" maxlength="200" placeholder="Clique para adicionar uma nota" value="${esc(S.me.notes?.[p.id] || '')}" /></label>` : '';
   return `<div class="pcard ${esc(eq.theme || '')} ${p.profileColors ? 'custom-colors' : ''}" style="${colors}">
     <div class="pc-banner ${p.banner ? 'has-img' : ''}" style="${bannerStyle}"><div class="fx ${esc(eq.effect || '')}"></div></div>
     <div class="pc-top">
@@ -43,7 +43,7 @@ function previewAvatar(p, size) {
 
 function profileActionsHtml(p) {
   if (p.id === S.me.id) return `<div class="pc-actions"><button class="btn sm" data-pc="edit">${icon('pencil', 15)} Editar perfil</button></div>`;
-  if (p.isSystem) return '';
+  if (p.isSystem || p.apagada) return '';
   const me = S.me;
   const friend = me.friends.includes(p.id);
   const out = me.outgoing.includes(p.id), inc = me.incoming.includes(p.id);
@@ -92,7 +92,7 @@ function mutualHtml(uid) {
 
 function userContextMenu(uid, x, y, inVoice = false) {
   const p = prof(uid);
-  if (p.isSystem) return;
+  if (p.isSystem || p.apagada) return;
   const me = S.me, isMe = uid === me.id;
   const srv = S.view === 'server' ? activeServer() : null;
   const items = [];

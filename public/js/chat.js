@@ -574,6 +574,7 @@ function composerLockReason() {
     if (faltaAceitarRegras(srv) && info.ch.type !== 'announcement') return 'Leia e aceite as regras para escrever aqui.';
     if (info.ch.type === 'announcement' && !canI('MANAGE_CHANNELS', srv)) return 'Só a moderação publica neste canal de anúncios.';
   }
+  if (info.kind === 'dm' && prof(info.other).apagada) return 'Esta conta foi apagada. Você ainda pode ler a conversa.';
   if (info.kind === 'dm' && (S.me.blocked || []).includes(info.other)) return 'Você bloqueou esta pessoa.';
   return '';
 }

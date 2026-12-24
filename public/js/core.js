@@ -179,6 +179,8 @@ function fmtRelative(ts) {
 
 // ---------- perfis, nomes e avatares ----------
 function prof(uid) {
+  // quem apagou a conta: o nome vem daqui para sair no idioma de quem lê
+  if (S.profiles[uid]?.apagada) return { ...S.profiles[uid], displayName: traduzir('Conta apagada') };
   return S.profiles[uid] || { id: String(uid), displayName: `#${uid}`, avatar: '', equipped: {}, status: 'offline', gr: 'none' };
 }
 const shopItem = (id) => S.shop?.items.find(i => i.id === id);

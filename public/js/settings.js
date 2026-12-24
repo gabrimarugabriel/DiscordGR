@@ -16,8 +16,8 @@ const SETTINGS_TABS = [
 // O que cada aba tem dentro, para a busca. O texto é o mesmo que aparece na tela.
 const AJUSTES = [
   ['profile', 'Trocar avatar', 'foto imagem'], ['profile', 'Trocar banner', 'capa'], ['profile', 'Nome de exibição', 'apelido'], ['profile', 'Sobre mim', 'bio'], ['profile', 'Status personalizado', ''], ['profile', 'Cores do cartão', ''],
-  ['security', 'Senha', 'trocar password'], ['security', 'Códigos de recuperação', 'esqueci'], ['security', 'Verificação em duas etapas', '2fa totp'], ['security', 'Aparelhos conectados', 'sessões sair'],
-  ['privacy', 'Quem pode te mandar pedido de amizade', ''], ['privacy', 'Bloqueados', ''],
+  ['security', 'Senha', 'trocar password'], ['security', 'Códigos de recuperação', 'esqueci'], ['security', 'Verificação em duas etapas', '2fa totp'], ['security', 'Aparelhos conectados', 'sessões sair'], ['security', 'Levar meus dados', 'baixar exportar cópia lgpd'], ['security', 'Apagar minha conta', 'excluir deletar encerrar lgpd'],
+  ['privacy', 'Quem pode te mandar pedido de amizade', ''], ['privacy', 'Imagens de outros sites', 'carregar link ip vídeo'], ['privacy', 'Bloqueados', ''],
   ['voice', 'Microfone', 'mic'], ['voice', 'Saída de áudio', 'fone caixa som'], ['voice', 'Teste do microfone', ''], ['voice', 'Supressão de ruído', 'barulho'], ['voice', 'Apertar para falar', 'ptt'], ['voice', 'Volume geral', ''], ['voice', 'Equalizador', ''], ['voice', 'Radar de áudio 3D', ''],
   ['appearance', 'Idioma', 'language lingua inglês espanhol'], ['appearance', 'Tema', 'claro escuro cor modo'], ['appearance', 'Cor de destaque', ''], ['appearance', 'Fonte', 'letra'], ['appearance', 'Tamanho do texto', 'letra grande zoom'], ['appearance', 'Fundo do chat', 'papel de parede'], ['appearance', 'Densidade das mensagens', 'compacto'], ['appearance', 'Estilo das mensagens', 'balões lista'], ['appearance', 'Cantos', ''], ['appearance', 'Efeitos', 'animação movimento'], ['appearance', 'Modo leve', 'lento travando pc fraco'],
   ['notifications', 'Avisos na área de trabalho', ''], ['notifications', 'Som de menção e mensagem direta', 'barulho'], ['notifications', 'Sons da chamada', 'call'], ['notifications', 'Volume dos avisos', ''],
@@ -209,7 +209,19 @@ function settingsSecurity(box) {
     <section class="set-sec">
       <div class="row between"><h3>Aparelhos conectados</h3><button class="btn sm danger" id="sec-revoke-all">Desconectar todos os outros</button></div>
       <div id="sec-sessions" class="sessions"><p class="muted small">Carregando…</p></div>
+    </section>
+    <section class="set-sec">
+      <h3>Levar meus dados</h3>
+      <p class="muted">Baixa um arquivo com seu perfil, seus ajustes, sua lista de amigos, as mensagens que você escreveu e seus pedidos de ajuda. O que as outras pessoas escreveram não vai junto. Dá para baixar uma vez por hora.</p>
+      <button class="btn" id="sec-dados">${icon('download', 16)} Baixar meus dados</button>
+    </section>
+    <section class="set-sec">
+      <h3>Apagar minha conta</h3>
+      ${me.isPlatformAdmin ? '<p class="muted">Contas da equipe do NiteGR não podem ser apagadas.</p>' : `<p class="muted">Você tem 7 dias para mudar de ideia. Depois disso não dá para recuperar a conta.</p>
+      <button class="btn danger" id="sec-apagar">${icon('trash-2', 16)} Apagar minha conta</button>`}
     </section>`;
+  $('#sec-dados').onclick = (e) => baixarMeusDados(e.currentTarget);
+  if ($('#sec-apagar')) $('#sec-apagar').onclick = apagarContaDialogo;
   let mode = 'fixed';
   $('#sec-copy').onclick = () => copyText(`#${me.id}`, 'ID copiado.');
   $$('#sec-mode .seg').forEach(b => b.onclick = () => { mode = b.dataset.mode; $$('#sec-mode .seg').forEach(x => x.classList.toggle('active', x === b)); $('#sec-new-field').classList.toggle('hidden', mode === 'temp'); });
@@ -294,6 +306,49 @@ async function loadSessions() {
   box.querySelectorAll('[data-revoke]').forEach(b => b.onclick = async () => { await rpc('security:revoke', { id: b.dataset.revoke }); loadSessions(); });
 }
 
+async function baixarMeusDados(botao) {
+  botao.disabled = true;
+  try {
+    const r = await fetch(`${S.serverUrl}/api/minha-conta`, { headers: { Authorization: `Bearer ${S.token}` }, cache: 'no-store' });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Não foi possível baixar seus dados.');
+    if (await entregarArquivo(await r.blob(), `nitegr-meus-dados-${S.me.id}.json`, 'Seus dados estão prontos')) toast('Seus dados foram baixados.');
+  } catch (e) {
+    toast(e.name === 'TypeError' ? 'O download parou no meio. Tente de novo.' : e.message, 'error');
+  } finally { botao.disabled = false; }
+}
+
+function apagarContaDialogo() {
+  const me = S.me;
+  const meus = S.servers.filter(s => s.ownerId === me.id);
+  if (meus.length) return openModal({ title: 'Apagar minha conta', size: 'sm', body: `<p>Você é dono de servidores. Passe cada um para outra pessoa ou apague antes de continuar.</p><ul class="apagar-lista" data-nt>${meus.map(s => `<li>${esc(s.name)}</li>`).join('')}</ul>`, actions: [{ label: 'Entendi', kind: 'primary' }] });
+  openModal({
+    title: 'Apagar minha conta', cls: 'apagar-conta',
+    body: `<h3>O que é apagado</h3>
+      <ul class="apagar-lista"><li>Seu perfil, avatar, banner, ajustes e a sua entrada na conta</li><li>Amizades, pedidos, bloqueios e anotações</li><li>Sua participação em servidores e grupos, suas reações e seus votos</li><li>Cristais, itens e o plano GR, sem devolução</li><li>Seus pedidos de ajuda</li></ul>
+      <h3>O que fica</h3>
+      <ul class="apagar-lista"><li>Suas mensagens, com o nome Conta apagada, a não ser que você marque a opção abaixo</li><li>O que as outras pessoas escreveram ou repassaram, inclusive avisos antigos que citam seu nome</li><li>Pagamentos Pix, denúncias, registros da equipe e banimentos que ainda valem</li><li>Cópias de segurança antigas, até serem trocadas</li></ul>
+      <label class="check"><input type="checkbox" id="ap-msgs" /> Apagar também todas as mensagens e fotos que eu enviei</label>
+      <label class="field"><span>Senha</span><input type="password" id="ap-senha" autocomplete="current-password" maxlength="200" /></label>
+      ${me.totpEnabled ? '<label class="field"><span>Código 2FA</span><input id="ap-totp" autocomplete="one-time-code" maxlength="20" /></label>' : ''}
+      <label class="field"><span>Digite o número da sua conta (${esc(me.id)}) para confirmar</span><input id="ap-numero" inputmode="numeric" autocomplete="off" maxlength="12" /></label>
+      <p class="muted small">A conta é apagada daqui a 7 dias. Se você entrar de novo antes disso, o pedido é cancelado.</p>`,
+    actions: [{ label: 'Voltar' }, {
+      label: 'Apagar minha conta', kind: 'danger',
+      fn: async (m) => {
+        const v = (id) => m.el.querySelector(id)?.value.trim() || '';
+        if (v('#ap-numero').replace(/^#/, '') !== me.id) { toast('O número não é o da sua conta.', 'error'); return false; }
+        const res = await rpc('account:delete', { password: m.el.querySelector('#ap-senha').value, totp: v('#ap-totp'), apagarMensagens: m.el.querySelector('#ap-msgs').checked });
+        if (!res.ok) return false;
+        S.authTerminated = true;
+        leaveVoice({ silent: true });
+        clearToken();
+        chat.drafts = {}; saveDrafts();
+        openModal({ title: 'Pedido recebido', size: 'sm', dismissable: false, body: `<p>Sua conta será apagada em ${esc(new Date(res.apagarEm).toLocaleDateString(LOCAL))}. Se mudar de ideia, é só entrar de novo antes disso.</p>`, actions: [{ label: 'Entendi', kind: 'primary', fn: () => location.reload() }] });
+      }
+    }]
+  });
+}
+
 // ---------------- privacidade ----------------
 function settingsPrivacy(box) {
   const fr = S.me.settings?.friendRequests || 'everyone';
@@ -302,8 +357,18 @@ function settingsPrivacy(box) {
       <div class="radio-list">
         ${[['everyone', 'Qualquer pessoa com seu ID'], ['mutual', 'Só quem está em um servidor em comum'], ['none', 'Ninguém']].map(([v, l]) => `<label class="radio"><input type="radio" name="pv-fr" value="${v}" ${fr === v ? 'checked' : ''} /> ${l}</label>`).join('')}
       </div></section>
+    <section class="set-sec"><h3>Imagens de outros sites</h3>
+      <label class="switch-row"><span><b>Carregar imagens de outros sites</b><small class="muted">Quando alguém manda o link de uma imagem ou de um vídeo, o site de onde ela vem pode ver o endereço IP do seu aparelho. Desligado, só carrega quando você tocar.</small></span><input type="checkbox" class="switch" id="pv-fora" ${S.me.settings?.imagensDeFora !== false ? 'checked' : ''} /></label></section>
     <section class="set-sec"><h3>Bloqueados</h3><p class="muted">${S.me.blocked.length ? `Pessoas bloqueadas: ${S.me.blocked.length}.` : 'Você não bloqueou ninguém.'} <button class="link" id="pv-blocked">Ver lista</button></p></section>`;
   $$('input[name=pv-fr]').forEach(r => r.onchange = () => rpc('profile:update', { friendRequests: r.value }).then(x => x.ok && toast('Preferência salva.')));
+  $('#pv-fora').onchange = async (e) => {
+    const quer = e.target.checked, res = await rpc('profile:update', { imagensDeFora: quer });
+    if (!res.ok) { e.target.checked = !quer; return; }
+    S.me.settings = { ...S.me.settings, imagensDeFora: quer };
+    deForaLiberados.clear();
+    if (S.activeChannelId) renderMessages();
+    toast('Preferência salva.');
+  };
   $('#pv-blocked').onclick = () => { settingsModal?.close(); goHome('blocked'); };
 }
 
