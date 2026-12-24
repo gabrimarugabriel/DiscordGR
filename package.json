@@ -1,20 +1,20 @@
 {
-  "name": "discordgr",
-  "version": "1.0.0",
-  "description": "Zênite GR - conversas, calls, loja e GR",
-  "main": "electron-main.js",
+  "name": "nitegr",
+  "version": "4.0.0",
+  "private": true,
+  "description": "NiteGR - conversas, chamadas, comunidades e loja",
+  "main": "server.js",
   "scripts": {
+    "start": "node server.js",
     "server": "node server.js",
     "dev": "node --watch server.js",
-    "start": "electron .",
-    "build": "electron-builder --win",
+    "build": "node scripts/build.js",
     "banco": "node scripts/banco.js",
-    "test": "node tests/moderacao.js && node tests/planos.js && node tests/persistencia.js && node tests/integracao.js && node tests/durabilidade.js",
-    "test:persistencia": "node tests/persistencia.js",
-    "test:integracao": "node tests/integracao.js",
-    "test:durabilidade": "node tests/durabilidade.js",
-    "test:planos": "node tests/planos.js",
-    "test:moderacao": "node tests/moderacao.js"
+    "moderacao:instalar": "npm install --no-save @tensorflow/tfjs@^4.22.0 nsfwjs@^4.3.0 sharp@^0.35.5 @huggingface/transformers@^4.3.2",
+    "test": "node tests/moderacao.js && node tests/planos.js && node tests/regras.js && node tests/persistencia.js && node tests/banco-antigo.js && node tests/integracao.js && node tests/durabilidade.js"
+  },
+  "engines": {
+    "node": ">=22.13"
   },
   "dependencies": {
     "compression": "^1.8.2",
@@ -24,38 +24,9 @@
     "socket.io-client": "^4.7.5"
   },
   "devDependencies": {
-    "electron": "^45.3.4",
-    "electron-builder": "^26.0.0"
+    "esbuild": "^0.27.0"
   },
-  "build": {
-    "appId": "com.discordgr.app",
-    "productName": "Zênite GR",
-    "win": {
-      "target": "nsis",
-      "artifactName": "Zênite GR Beta Setup ${version}.${ext}"
-    },
-    "files": [
-      "electron-main.js",
-      "preload.js",
-      "package.json",
-      "shell/**/*",
-      "!**/node_modules/**/*"
-    ],
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true
-    },
-    "npmRebuild": false
-  },
-  "discordgr": {
-    "serverUrl": "https://discordgr.onrender.com",
-    "shellVersion": "3.2.0"
-  },
-  "optionalDependencies": {
-    "@huggingface/transformers": "^4.3.2",
-    "@tensorflow/tfjs": "^4.22.0",
-    "better-sqlite3": "^12.4.1",
-    "nsfwjs": "^4.3.0",
-    "sharp": "^0.35.5"
+  "nitegr": {
+    "serverUrl": "https://discordgr.onrender.com"
   }
 }

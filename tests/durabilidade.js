@@ -15,7 +15,7 @@ const HTTP = `http://127.0.0.1:${PORT}`;
 const PASSWORD = 'SenhaForte123';
 const TEXTO = 'mensagem que nao pode sumir';
 
-process.env.DISCORDGR_DADOS = DIR;
+process.env.NITEGR_DADOS = process.env.DISCORDGR_DADOS = DIR;
 process.env.DISCORDGR_BACKUP_ESPELHO = MIRROR;
 const database = require('../server/database');
 
@@ -31,7 +31,7 @@ function get(url) {
 function spawnServer() {
   const child = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
     cwd: ROOT,
-    env: { ...process.env, PORT: String(PORT), DISCORDGR_DADOS: DIR, DISCORDGR_BACKUP_ESPELHO: MIRROR },
+    env: { ...process.env, PORT: String(PORT), NITEGR_DADOS: DIR, DISCORDGR_DADOS: DIR, NITEGR_ANEXOS: path.join(DIR, 'anexos'), DISCORDGR_BACKUP_ESPELHO: MIRROR },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   child.stdout.resume();

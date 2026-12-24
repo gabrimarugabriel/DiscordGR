@@ -13,8 +13,10 @@
 //   gera miniaturas pequenas, sem carregar anexos de até 150 MB na memória do servidor.
 const path = require('path');
 
-const MODEL_DIR = path.join(__dirname, '..', '.modelos');
-const IDLE_MS = Math.max(30000, Number(process.env.DISCORDGR_MOD_IDLE_MS) || 3 * 60 * 1000);
+const { env } = require('./ambiente');
+const { DATA_DIR } = require('./database');
+const MODEL_DIR = path.join(DATA_DIR, 'modelos'); // fora da pasta do programa, que é refeita a cada atualização
+const IDLE_MS = Math.max(30000, Number(env('MOD_IDLE_MS')) || 3 * 60 * 1000);
 const MAX_PIXELS = 50_000_000; // 50 MP: evita bomba de descompressão sem recusar fotos de celular
 
 const state = {
@@ -29,6 +31,26 @@ let idleTimer = null, busy = 0;
 function tryRequire(name) {
   try { return require(name); } catch { return null; }
 }
+// As bibliotecas são opcionais: não ter instalado é uma escolha, não uma falha.
+const INSTALL = 'npm run moderacao:instalar';
+const NOT_INSTALLED = 'não instalado';
+function missing() { const e = new Error(`Bibliotecas opcionais não instaladas (${INSTALL}).`); e.missing = true; return e; }
+function failed(kind, err) {
+  state[kind].status = err.missing ? NOT_INSTALLED : 'erro';
+  state[kind].error = err.message;
+  return null;
+}
+// Procura as bibliotecas sem carregá-las, para o painel saber antes do primeiro envio.
+function checkInstalled() {
+  const has = (name) => { try { require.resolve(name); return true; } catch (e) { return e.code !== 'MODULE_NOT_FOUND'; } };
+  for (const [kind, names] of [['sexual', ['@tensorflow/tfjs', 'nsfwjs', 'sharp']], ['gore', ['@huggingface/transformers', 'sharp']]]) {
+    if (['em espera', NOT_INSTALLED].includes(state[kind].status)) {
+      const ok = names.every(has);
+      state[kind].status = ok ? 'em espera' : NOT_INSTALLED;
+      state[kind].error = ok ? null : missing().message;
+    }
+  }
+}
 
 async function loadSexual() {
   if (nsfwModel) return nsfwModel;
@@ -39,16 +61,14 @@ async function loadSexual() {
     tf = tf || tryRequire('@tensorflow/tfjs');
     const nsfwjs = tryRequire('nsfwjs');
     sharp = sharp || tryRequire('sharp');
-    if (!tf || !nsfwjs || !sharp) throw new Error('Bibliotecas não instaladas (rode npm install).');
+    if (!tf || !nsfwjs || !sharp) throw missing();
     tf.enableProdMode();
     nsfwModel = await nsfwjs.load('MobileNetV2');
     state.sexual.status = 'pronto';
     return nsfwModel;
   })().catch((err) => {
-    state.sexual.status = 'erro';
-    state.sexual.error = err.message;
     nsfwLoading = null;
-    return null;
+    return failed('sexual', err);
   });
   return nsfwLoading;
 }
@@ -59,18 +79,18 @@ async function loadGore() {
   state.gore.status = 'carregando';
   state.gore.error = null;
   goreLoading = (async () => {
+    sharp = sharp || tryRequire('sharp');
+    if (!sharp) throw missing();
     let mod;
-    try { mod = await import('@huggingface/transformers'); } catch { throw new Error('Biblioteca não instalada (rode npm install).'); }
+    try { mod = await import('@huggingface/transformers'); } catch (e) { throw e.code === 'ERR_MODULE_NOT_FOUND' ? missing() : e; }
     mod.env.cacheDir = MODEL_DIR;
     RawImage = mod.RawImage;
     goreClf = await mod.pipeline('zero-shot-image-classification', 'Xenova/clip-vit-base-patch32');
     state.gore.status = 'pronto';
     return goreClf;
   })().catch((err) => {
-    state.gore.status = 'erro';
-    state.gore.error = err.message;
     goreLoading = null;
-    return null;
+    return failed('gore', err);
   });
   return goreLoading;
 }
@@ -85,6 +105,7 @@ async function unload() {
   try { nsfwModel?.dispose?.(); } catch {}
   try { nsfwModel?.model?.dispose?.(); } catch {}
   nsfwModel = null;
+  nsfwLoading = null; // sem isto, o próximo envio recebia o modelo já descartado
   if (hadSexual && tf) { try { tf.disposeVariables(); } catch {} }
   try { await goreClf?.dispose?.(); } catch {}
   try { await goreClf?.model?.dispose?.(); } catch {}
@@ -210,6 +231,6 @@ async function scanImage(input, settings) {
 }
 
 module.exports = {
-  scanImage, warmUp, unload, info, state,
+  scanImage, warmUp, unload, info, state, checkInstalled,
   isImage: (mime) => /^image\/(png|jpeg|webp|gif)$/.test(mime)
 };

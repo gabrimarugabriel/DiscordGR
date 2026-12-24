@@ -34,7 +34,7 @@ const DURATIONS = [
 
 function renderAdmin() {
   const view = $('#view-admin');
-  if (!S.me?.isPlatformAdmin) { view.innerHTML = emptyState('lock', 'Sem acesso', 'Esta área é só para a equipe do Zênite GR.'); return; }
+  if (!S.me?.isPlatformAdmin) { view.innerHTML = emptyState('lock', 'Sem acesso', 'Esta área é só para a equipe do NiteGR.'); return; }
   view.innerHTML = `<div class="admpage">
     <nav class="adm-tabs">${ADMIN_TABS.map(([k, l, ic]) => `<button class="adm-tab ${A.tab === k ? 'active' : ''}" data-atab="${k}">${icon(ic, 16)}<span>${l}</span></button>`).join('')}</nav>
     <div class="adm-body" id="adm-body"></div>
@@ -85,13 +85,17 @@ async function admPix(body) {
     || (A.pixFilter === 'awaiting' && o.status === 'awaiting_payment')
     || (A.pixFilter === 'done' && ['approved', 'rejected', 'cancelled', 'expired'].includes(o.status));
   const list = (A.pixOrders || []).filter(match);
+  let config = null;
+  if (S.me.id === '1') { const c = await rpc('admin:pix-config', {}, { silent: true }); if (c.ok) config = c.config; }
+  if (A.tab !== 'pix' || !body.isConnected) return;
   const date = (t) => t ? new Date(t).toLocaleString('pt-BR') : '—';
   body.innerHTML = `<div class="admpix">
     <div class="admpix-top"><h2>Pedidos Pix</h2><span class="pix-pending-badge">${r.pending || 0} em conferência</span></div>
-    <p class="muted small">O QR é gerado no servidor com a chave <b>bmarinalva234@gmail.com</b>. Confira o pagamento na sua conta antes de aprovar — o GR é creditado sem debitar cristais.</p>
+    <p class="muted small">O NiteGR não vê a conta do banco: ele só sabe que a pessoa clicou em “Já paguei”. Procure o valor e o código do pedido no extrato antes de aprovar. O GR entra sem debitar cristais.</p>
+    ${config ? pixConfigHtml(config) : ''}
     <div class="admpix-filters">${filters.map(([k, l]) => `<button class="btn sm ${A.pixFilter === k ? 'primary' : ''}" data-pix-filter="${k}">${l}</button>`).join('')}</div>
     <div class="admpix-list">${list.map(o => `<article class="pix-order ${esc(o.status)}">
-      <header><div><span class="muted small">PEDIDO</span> <b>#${esc(o.id)}</b></div><span class="pix-status ${esc(o.status)}">${labels[o.status] || esc(o.status)}</span></header>
+      <header><div><span class="muted small">PEDIDO</span> <b>${esc(o.txid || '#' + o.id)}</b></div><span class="pix-status ${esc(o.status)}">${labels[o.status] || esc(o.status)}</span></header>
       <div class="pix-order-grid">
         <div><span>Comprador</span><b>${esc(o.userName)} #${esc(o.uid)}</b></div>
         <div><span>Plano</span><b>${esc(o.tierName)}</b></div>
@@ -107,6 +111,7 @@ async function admPix(body) {
       </div>
     </article>`).join('') || '<p class="muted pad">Nenhum pedido nesse filtro.</p>'}</div>
   </div>`;
+  if (config) bindPixConfig(body, config);
   body.querySelectorAll('[data-pix-filter]').forEach(b => b.onclick = () => { A.pixFilter = b.dataset.pixFilter; admPix(body); });
   body.querySelectorAll('[data-pix-approve]').forEach(b => b.onclick = async () => {
     if (!(await confirmDialog('Aprovar Pix', 'Confirma que o pagamento entrou na sua conta? O plano será ativado agora, sem debitar cristais.', { ok: 'Aprovar' }))) return;
@@ -119,6 +124,33 @@ async function admPix(body) {
     const res = await rpc('admin:pix-reject', { orderId: b.dataset.pixReject, reason });
     if (res.ok) admPix(body);
   });
+}
+
+// Dados do recebedor e preços: só o #1 vê e altera. O servidor valida de novo.
+function pixConfigHtml(c) {
+  return `<form class="pix-config" id="pix-config">
+    <header class="row between"><h3>Dados do Pix e preços</h3><span class="muted small">só você (#1) vê</span></header>
+    <div class="grid-2">
+      <label class="field"><span>Nome de quem recebe</span><input name="nome" maxlength="25" required value="${esc(c.name)}" /></label>
+      <label class="field"><span>Cidade</span><input name="cidade" maxlength="15" required value="${esc(c.city)}" /></label>
+    </div>
+    <label class="field"><span>Chave Pix</span><input readonly value="${esc(c.key)}" /></label>
+    <div class="row gap wrap">${Object.entries(c.prices).map(([id, v]) => `<label class="field grow"><span>${esc(S.shop.grTiers[id]?.name || id)} (R$)</span><input name="preco-${esc(id)}" inputmode="decimal" required value="${esc(Number(v).toFixed(2).replace('.', ','))}" /></label>`).join('')}</div>
+    <p class="muted small">Acentos são retirados do código porque o padrão do Pix pede. Pedidos já criados mantêm o valor antigo.</p>
+    <div class="row end"><button class="btn primary" type="submit">Salvar dados do Pix</button></div>
+  </form>`;
+}
+function bindPixConfig(body, c) {
+  const form = body.querySelector('#pix-config');
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const prices = Object.fromEntries(Object.keys(c.prices).map(id => [id, form.elements[`preco-${id}`].value]));
+    const btn = form.querySelector('[type=submit]');
+    btn.disabled = true;
+    const res = await rpc('admin:pix-config', { save: true, name: form.elements.nome.value, city: form.elements.cidade.value, prices });
+    btn.disabled = false;
+    if (res.ok) admPix(body);
+  };
 }
 
 function admUsers(body) {
@@ -223,10 +255,10 @@ function admRoleCardHtml(u) {
   if (!u.isAdmin) {
     inner = S.me.isFixedAdmin
       ? `<p class="muted small">Dá acesso a este painel. A pessoa vê a aba ADM na hora, sem precisar sair.</p>
-         <div class="row end"><button class="btn sm primary" id="ac-promote">${icon('diamond', 14)} Promover para Admin do Zênite GR</button></div>`
+         <div class="row end"><button class="btn sm primary" id="ac-promote">${icon('diamond', 14)} Promover para Admin do NiteGR</button></div>`
       : '<p class="muted small">Só os ADMs fixos (#1, #2 e #3) podem promover alguém.</p>';
   } else if (u.isFixedAdmin) {
-    inner = `<p class="muted small">${p.id === '1' ? 'Criador do Zênite GR.' : 'ADM fixo: não perde o cargo pelo painel.'}</p>`;
+    inner = `<p class="muted small">${p.id === '1' ? 'Criador do NiteGR.' : 'ADM fixo: não perde o cargo pelo painel.'}</p>`;
   } else {
     inner = S.me.id === '1'
       ? `<p class="muted small">Promovido pelo painel.</p><div class="row end"><button class="btn sm danger" id="ac-demote">Remover de Admin</button></div>`
@@ -239,7 +271,7 @@ function admRoleCardHtml(u) {
 }
 
 async function admPromote(id, name) {
-  if (!(await confirmDialog('Promover para Admin do Zênite GR', `${name ? `${name} #${id}` : `O usuário #${id}`} vai ter acesso ao painel ADM: banir, dar cristais e GR, mexer na loja e ver dados das contas.`, { ok: 'Promover' }))) return false;
+  if (!(await confirmDialog('Promover para Admin do NiteGR', `${name ? `${name} #${id}` : `O usuário #${id}`} vai ter acesso ao painel ADM: banir, dar cristais e GR, mexer na loja e ver dados das contas.`, { ok: 'Promover' }))) return false;
   const r = await rpc('admin:promote', { id });
   return r.ok;
 }
@@ -318,7 +350,7 @@ function admProfileHtml(u) {
       ${row('Status escolhido', esc(STATUS_LABEL[u.realStatus] || u.realStatus))}
       ${row('Nível', `${esc(u.level)} <small class="muted">(${fmtNum(u.xp)} XP)</small>`)}
       ${row('Cristais', fmtNum(u.points))}
-      ${row('GR', u.gr.active === 'none' ? 'Gratuito' : `${u.gr.active === 'plus' ? 'GR' : 'GR Lite'}${u.gr.lifetime ? ' vitalício' : ` · vence ${esc(new Date(u.gr.expiresAt).toLocaleDateString('pt-BR'))}`}`)}
+      ${row('GR', u.gr.active === 'none' ? 'Gratuito' : `${grLabel(u.gr.active)}${u.gr.lifetime ? ' vitalício' : ` · vence ${esc(new Date(u.gr.expiresAt).toLocaleDateString('pt-BR'))}`}`)}
       ${row('Senha', `${u.passwordMode === 'temp' ? `temporária · vence ${esc(new Date(u.passwordExpiresAt).toLocaleDateString('pt-BR'))}` : 'fixa'} · ${u.recoveryCodesLeft} códigos`)}
       ${row('Amigos', fmtNum(u.friends))}
       ${row('Mensagens', fmtNum(u.messages))}
@@ -328,7 +360,7 @@ function admProfileHtml(u) {
     <div class="kv-sec"><h4>Servidores (${u.servers.length})</h4>${u.servers.length ? u.servers.map(s => `<div class="kv-line">${esc(s.name)}${s.owner ? ' <span class="pill">dono</span>' : ''}</div>`).join('') : '<span class="muted small">—</span>'}</div>
     <div class="kv-sec"><h4>IPs usados</h4>${list(u.ips)}</div>
     <div class="kv-sec"><h4>Seriais de aparelho</h4>${list(u.devices)}</div>
-    <div class="kv-sec"><h4>Sessões abertas (${u.sessions.length})</h4>${u.sessions.map(s => `<div class="kv-line small">${/Electron/i.test(s.device) ? 'App' : 'Navegador'}${s.shell ? ' ' + esc(s.shell) : ''} · ${esc(s.ip || '')} · ${esc(fmtStamp(s.lastSeen))}</div>`).join('') || '<span class="muted small">—</span>'}</div>
+    <div class="kv-sec"><h4>Sessões abertas (${u.sessions.length})</h4>${u.sessions.map(s => `<div class="kv-line small">${s.shell || /Electron/i.test(s.device) ? 'App' : 'Navegador'}${s.shell ? ' ' + esc(s.shell) : ''} · ${esc(s.ip || '')} · ${esc(fmtStamp(s.lastSeen))}</div>`).join('') || '<span class="muted small">—</span>'}</div>
     <div class="kv-sec"><h4>Denúncias recebidas (${u.reportsAgainst.length})</h4>${u.reportsAgainst.map(r => `<div class="kv-line small"><b>${esc(r.category)}</b> · por ${esc(r.reporter || '—')} · ${esc(fmtStamp(r.createdAt))}${r.messageContent ? `<br><span class="muted">"${esc(r.messageContent.slice(0, 120))}"</span>` : ''}</div>`).join('') || '<span class="muted small">Nenhuma.</span>'}</div>
     <div class="kv-sec"><h4>Moderação automática</h4>${u.flags.map(f => `<div class="kv-line small">${esc(verdictLabel(f.verdict))} · ${esc(f.kind)} · ${esc(fmtStamp(f.createdAt))}</div>`).join('') || '<span class="muted small">Nada registrado.</span>'}</div>
     <div class="kv-sec"><h4>Histórico de banimentos</h4>${u.bans.map(b => `<div class="kv-line small">${b.activeNow ? '<span class="pill red">ativo</span>' : '<span class="pill">encerrado</span>'} ${esc(admBanScope(b))} · ${esc(b.reason)} · por ${esc(b.byName)} · ${esc(fmtStamp(b.createdAt))}</div>`).join('') || '<span class="muted small">Nenhum.</span>'}</div>`;
@@ -511,7 +543,8 @@ function watchDatabaseHealth() {
       pill.textContent = ok ? 'gravando normal' : 'falha ao gravar';
       const last = $('#db-health-last');
       if (last) last.textContent = `verificado às ${new Date().toLocaleTimeString('pt-BR')}`;
-      if (!ok) toast('O banco não está gravando. Baixe um backup e avise a equipe.', 'error');
+      if (!ok && !pill.dataset.warned) toast('O banco não está gravando. Baixe um backup e avise a equipe.', 'error');
+      if (ok) delete pill.dataset.warned; else pill.dataset.warned = '1';
     } catch {}
   }, 30000);
 }
@@ -523,13 +556,14 @@ async function admPlatform(body) {
   A.overview = res;
   const st = res.stats, am = res.automod, ms = res.automodStatus;
   const stat = (label, value, ic) => `<div class="stat">${icon(ic, 18)}<b>${value}</b><span>${esc(label)}</span></div>`;
-  const statusTxt = (x) => ({ pronto: '<span class="ok-text">pronto</span>', carregando: 'carregando…', erro: `<span class="err-text">erro</span>`, desligado: 'desligado', 'em espera': 'em espera (carrega só quando uma imagem é enviada)' }[x.status] || x.status) + (x.error ? ` <small class="muted">(${esc(x.error)})</small>` : '');
+  const statusTxt = (x) => ({ pronto: '<span class="ok-text">pronto</span>', carregando: 'carregando…', erro: `<span class="err-text">erro</span>`, desligado: 'desligado', 'não instalado': 'não instalado (opcional)', 'em espera': 'em espera (carrega só quando uma imagem é enviada)' }[x.status] || x.status) + (x.error && x.status !== 'não instalado' ? ` <small class="muted">(${esc(x.error)})</small>` : '');
   const actSel = (k) => `<select id="am-${k}-act">${[['ban', 'Banir permanentemente'], ['block', 'Só bloquear a imagem'], ['off', 'Não verificar']].map(([v, l]) => `<option value="${v}" ${am[k].action === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   body.innerHTML = `<div class="adm-page">
     <div class="stats">${stat('Contas', fmtNum(st.users), 'users')}${stat('Online agora', fmtNum(st.online), 'radio')}${stat('Novas hoje', fmtNum(st.newToday), 'user-plus')}${stat('Servidores', fmtNum(st.servers), 'server')}${stat('Mensagens', fmtNum(st.messages), 'message-square')}${stat('Arquivos', fmtSize(st.uploadsBytes), 'hard-drive')}${stat('Com GR', fmtNum(st.grActive), 'gem')}${stat('Banidos agora', fmtNum(st.bansActive), 'gavel')}</div>
     <div class="adm-grid2">
       <article class="adm-card">
         <header>${icon('shield-alert', 17)}<h3>Moderação automática de imagens</h3><label class="switch-row inline"><input type="checkbox" class="switch" id="am-on" ${am.enabled ? 'checked' : ''} /></label></header>
+        ${[ms.sexual, ms.gore].some(x => x.status === 'não instalado') ? '<p class="note small">' + icon('info', 14) + '<span>As bibliotecas de análise não estão instaladas neste servidor, então as imagens passam sem verificação. Isso não é um erro: são opcionais e grandes. Para usar, rode <code>npm run moderacao:instalar</code> na pasta do projeto e reinicie.</span></p>' : ''}
         <p class="muted small">Analisa toda imagem enviada (anexos, avatares, banners e ícones de servidor) antes de ela aparecer. ADMs não são analisados. Os modelos de IA só sobem quando a primeira imagem é enviada e descarregam sozinhos após 3 min sem uso — assim o servidor fica leve.</p>
         <div class="am-row"><div><b>Conteúdo sexual</b><small class="muted">Modelo NSFWJS · ${statusTxt(ms.sexual)}</small></div>${actSel('sexual')}<label class="am-th"><span>Sensibilidade</span><input type="range" id="am-sexual-th" min="0.5" max="0.99" step="0.01" value="${am.sexual.threshold}" /><b id="am-sexual-v">${Math.round(am.sexual.threshold * 100)}%</b></label></div>
         <div class="am-row"><div><b>Gore / violência gráfica</b><small class="muted">Modelo CLIP · ${statusTxt(ms.gore)}</small></div>${actSel('gore')}<label class="am-th"><span>Sensibilidade</span><input type="range" id="am-gore-th" min="0.5" max="0.99" step="0.01" value="${am.gore.threshold}" /><b id="am-gore-v">${Math.round(am.gore.threshold * 100)}%</b></label></div>
@@ -546,9 +580,14 @@ async function admPlatform(body) {
         <textarea id="na-text" rows="2" maxlength="500" placeholder="Abre uma janela para todo mundo online agora"></textarea>
         <div class="row end"><button class="btn primary" id="na-send">Enviar aviso</button></div>
       </article>
+      ${S.me.id === '1' ? `<article class="adm-card">
+        <header>${icon('phone', 17)}<h3>Ligação de aviso</h3><label class="switch-row inline"><input type="checkbox" class="switch" id="lig-on" ${res.ligarNoErro ? 'checked' : ''} /></label></header>
+        <p class="muted small">Se o banco parar de gravar, o servidor der erro ou o app falhar para alguém, o NiteGR toca aqui como uma chamada e uma voz conta o que houve. Só toca com o app aberto. Com ele fechado, você vê a ligação perdida quando voltar.</p>
+        <div class="row end"><button class="btn" id="lig-teste">${icon('phone', 15)} Me liga pra testar</button></div>
+      </article>` : ''}
       <article class="adm-card">
         <header>${icon('refresh-cw', 17)}<h3>Atualizações do app</h3></header>
-        <p class="muted small">Versão atual: <code>${esc(res.appVersion)}</code>. Quando os arquivos do app mudam no servidor, todo mundo recebe o aviso sozinho. Use o botão abaixo para obrigar todo mundo a recarregar agora.</p>
+        <p class="muted small">NiteGR <b>${esc(S.release)}</b> · arquivos <code>${esc(res.appVersion)}</code>. Quando os arquivos do app mudam no servidor, todo mundo recebe o aviso sozinho. Use o botão abaixo para obrigar todo mundo a recarregar agora.</p>
         <div class="row end"><button class="btn" id="fu-go">${icon('refresh-cw', 15)} Atualizar todo mundo agora</button></div>
       </article>
       <article class="adm-card">
@@ -586,6 +625,10 @@ async function admPlatform(body) {
   const clr = $('#an-clear');
   if (clr) clr.onclick = () => rpc('admin:announcement', { text: '' }).then(r => r.ok && renderAdmin());
   $('#na-send').onclick = () => { const t = $('#na-text').value.trim(); if (!t) return toast('Escreva o aviso.', 'error'); rpc('admin:notice', { id: 'all', text: t }).then(r => { if (r.ok) $('#na-text').value = ''; }); };
+  if ($('#lig-on')) {
+    $('#lig-on').onchange = (e) => rpc('admin:ligacao', { ligado: e.target.checked });
+    $('#lig-teste').onclick = () => rpc('admin:ligacao', { teste: true });
+  }
   $('#fu-go').onclick = async () => { if (await confirmDialog('Atualizar todo mundo', 'Quem está online recarrega o app agora (quem está em call recarrega ao sair).', { ok: 'Atualizar' })) rpc('admin:force-update'); };
   $('#db-backup').onclick = async () => { const r = await rpc('admin:backup'); if (r.ok) renderAdmin(); };
   $('#db-download').onclick = async () => {
@@ -596,7 +639,7 @@ async function admPlatform(body) {
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Não foi possível baixar o backup.');
       const blob = await r.blob();
       const cd = r.headers.get('content-disposition') || '';
-      const name = decodeURIComponent((cd.match(/filename\*=UTF-8''([^;]+)/i) || [])[1] || (cd.match(/filename="?([^";]+)"?/i) || [])[1] || `zenite-backup-${Date.now()}.db`);
+      const name = decodeURIComponent((cd.match(/filename\*=UTF-8''([^;]+)/i) || [])[1] || (cd.match(/filename="?([^";]+)"?/i) || [])[1] || `nitegr-backup-${Date.now()}.db`);
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = name;
@@ -628,11 +671,11 @@ async function admTeam(body) {
     </div>`;
   body.innerHTML = `<div class="adm-page adm-team">
     <article class="adm-card promote-card">
-      <header>${icon('diamond', 17)}<h3>Promover para Admin do Zênite GR</h3></header>
+      <header>${icon('diamond', 17)}<h3>Promover para Admin do NiteGR</h3></header>
       ${res.canPromote ? `<p class="muted small">Coloque o ID da pessoa. Ela ganha a aba ADM na hora.</p>
       <div class="promote-row">
         <label class="field grow"><span>Coloque o ID do usuário</span><div class="id-input"><span>#</span><input id="tm-id" inputmode="numeric" placeholder="6" /></div></label>
-        <button class="btn primary" id="tm-promote">${icon('diamond', 15)} Promover para Admin do Zênite GR</button>
+        <button class="btn primary" id="tm-promote">${icon('diamond', 15)} Promover para Admin do NiteGR</button>
       </div>` : '<p class="muted small">Só os ADMs fixos (#1, #2 e #3) podem promover alguém. Peça para um deles.</p>'}
       <p class="muted small">Os IDs fixos nunca perdem o cargo. Quem foi promovido só pode ser removido pelo criador (#1).</p>
     </article>

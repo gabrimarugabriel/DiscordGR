@@ -1,8 +1,8 @@
 {
-  "name": "discordgr-mobile",
+  "name": "nitegr-mobile",
   "version": "1.0.0",
   "private": true,
-  "description": "App Android/iOS do Zênite GR — WebView do servidor",
+  "description": "App Android/iOS do NiteGR — WebView do servidor",
   "scripts": {
     "sync": "cap sync",
     "open:android": "cap open android",

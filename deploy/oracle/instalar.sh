@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Instala o Zênite GR numa VM Ubuntu ARM da Oracle Always Free.
+# Instala o NiteGR numa VM Ubuntu ARM da Oracle Always Free.
 # Uso: sudo bash instalar.sh /caminho/onde/esta/o/projeto
 set -euo pipefail
 
-ORIGEM="${1:-/home/ubuntu/discordgr}"
-DESTINO="/opt/discordgr"
-DADOS="/var/lib/discordgr"
-ESPELHO="/var/backups-discordgr"
+ORIGEM="${1:-/home/ubuntu/nitegr}"
+DESTINO="/opt/nitegr"
+DADOS="/var/lib/nitegr"
+ESPELHO="/var/backups-nitegr"
 NODE_MAJOR="24"
 
 echo "==> Dependências do sistema"
@@ -22,8 +22,8 @@ fi
 echo "    Node $(node -v)"
 
 echo "==> Usuário e pastas"
-if ! id -u discordgr >/dev/null 2>&1; then
-  useradd --system --create-home --home-dir /home/discordgr --shell /usr/bin/bash discordgr
+if ! id -u nitegr >/dev/null 2>&1; then
+  useradd --system --create-home --home-dir /home/nitegr --shell /usr/bin/bash nitegr
 fi
 mkdir -p "$DESTINO" "$DADOS" "$ESPELHO"
 
@@ -31,13 +31,13 @@ if [ "$(realpath "$ORIGEM" 2>/dev/null || true)" != "$DESTINO" ]; then
   echo "==> Copiando $ORIGEM -> $DESTINO"
   rsync -a --delete \
     --exclude '.git/' --exclude 'node_modules/' --exclude '.modelos/' \
-    --exclude '.env' --exclude 'discordgr.db*' --exclude 'db.json*' \
+    --exclude '.env' --exclude 'nitegr.db*' --exclude 'db.json*' \
     "$ORIGEM/" "$DESTINO/"
 fi
-chown -R discordgr:discordgr "$DESTINO" "$DADOS" "$ESPELHO"
+chown -R nitegr:nitegr "$DESTINO" "$DADOS" "$ESPELHO"
 
 echo "==> Dependências Node (produção; modelos de IA ficam de fora)"
-sudo -u discordgr bash -lc "cd '$DESTINO' && npm ci --omit=dev --omit=optional --no-audit --no-fund"
+sudo -u nitegr bash -lc "cd '$DESTINO' && npm ci --omit=dev --omit=optional --no-audit --no-fund"
 
 IP_PUBLICO="$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || echo '')"
 [ -n "$IP_PUBLICO" ] || IP_PUBLICO="IP_DA_VM"
@@ -46,41 +46,41 @@ cat > "$DESTINO/.env" <<EOF
 PORT=3000
 
 # HTTPS para o navegador (microfone/câmera fora de localhost)
-DISCORDGR_HTTPS=1
-DISCORDGR_HTTPS_PORTA=3443
+NITEGR_HTTPS=1
+NITEGR_HTTPS_PORTA=3443
 
 # Origens extras. A própria origem e localhost já são aceitas automaticamente.
-DISCORDGR_ORIGENS=https://${IP_PUBLICO}:3443,http://${IP_PUBLICO}:3000
+NITEGR_ORIGENS=https://${IP_PUBLICO}:3443,http://${IP_PUBLICO}:3000
 
 # Onde ficam banco, sessões e uploads
-DISCORDGR_DADOS=${DADOS}
+NITEGR_DADOS=${DADOS}
 
 # Backups: a cada 2 h, 48 cópias, com espelho em outro caminho
-DISCORDGR_BACKUP_HORAS=2
-DISCORDGR_BACKUPS=48
-DISCORDGR_BACKUP_ESPELHO=${ESPELHO}
+NITEGR_BACKUP_HORAS=2
+NITEGR_BACKUPS=48
+NITEGR_BACKUP_ESPELHO=${ESPELHO}
 
 # Admins da plataforma (mude se quiser)
 ADMIN_IDS=1,2,3
 
 # Voz (preencha com o script coturn.sh, se usar)
-# DISCORDGR_TURN_URLS=turn:${IP_PUBLICO}:3478?transport=udp,turn:${IP_PUBLICO}:3478?transport=tcp
-# DISCORDGR_TURN_SECRET=troque-este-segredo
+# NITEGR_TURN_URLS=turn:${IP_PUBLICO}:3478?transport=udp,turn:${IP_PUBLICO}:3478?transport=tcp
+# NITEGR_TURN_SECRET=troque-este-segredo
 EOF
-chown discordgr:discordgr "$DESTINO/.env"
+chown nitegr:nitegr "$DESTINO/.env"
 chmod 600 "$DESTINO/.env"
 
 echo "==> Serviço systemd"
-cat > /etc/systemd/system/discordgr.service <<EOF
+cat > /etc/systemd/system/nitegr.service <<EOF
 [Unit]
-Description=Zênite GR
+Description=NiteGR
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=discordgr
-Group=discordgr
+User=nitegr
+Group=nitegr
 WorkingDirectory=${DESTINO}
 EnvironmentFile=${DESTINO}/.env
 ExecStart=$(command -v node) ${DESTINO}/server.js
@@ -93,8 +93,8 @@ LimitNOFILE=65535
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
-systemctl enable discordgr >/dev/null
-systemctl restart discordgr
+systemctl enable nitegr >/dev/null
+systemctl restart nitegr
 
 echo "==> Firewall local"
 ufw allow 22/tcp >/dev/null
@@ -106,7 +106,7 @@ echo
 echo "PRONTO."
 echo "  App Electron: http://${IP_PUBLICO}:3000"
 echo "  Navegador:    https://${IP_PUBLICO}:3443 (aceite o certificado uma vez)"
-echo "  Status:       sudo systemctl status discordgr"
-echo "  Logs:         sudo journalctl -u discordgr -f"
+echo "  Status:       sudo systemctl status nitegr"
+echo "  Logs:         sudo journalctl -u nitegr -f"
 echo
 echo "IMPORTANTE: libere as mesmas portas também no Security List da VCN no Oracle."

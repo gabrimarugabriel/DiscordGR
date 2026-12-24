@@ -1,8 +1,10 @@
-# Deploy do servidor Zênite GR no Render (Web Service).
+# Deploy do servidor NiteGR no Render (Web Service).
 # O cliente web é servido pelo próprio server.js (pasta public/).
 # O Electron NÃO roda no Render: aqui sobe só o servidor Node.
 services:
   - type: web
+    # O nome do serviço define o endereço (discordgr.onrender.com). Trocar aqui cria OUTRO
+    # serviço e outro endereço, por isso ele só deve mudar junto com o endereço no app.
     name: discordgr
     runtime: node
     plan: free
@@ -23,8 +25,8 @@ services:
       #   mountPath: /var/data
       #   sizeGB: 1
       #
-      # - key: DISCORDGR_DADOS
+      # - key: NITEGR_DADOS
       #   value: /var/data
-      # - key: DISCORDGR_ANEXOS
+      # - key: NITEGR_ANEXOS
       #   value: /var/data/uploads
       # ---------------------------------------------------------------

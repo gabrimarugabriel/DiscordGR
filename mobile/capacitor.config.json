@@ -1,6 +1,6 @@
 {
-  "appId": "com.discordgr.app",
-  "appName": "Zênite GR",
+  "appId": "com.nitegr.app",
+  "appName": "NiteGR",
   "webDir": "www",
   "server": {
     "url": "https://discordgr.onrender.com",
@@ -20,6 +20,7 @@
     "allowMixedContent": true
   },
   "ios": {
-    "contentInset": "automatic"
-  }
+    "contentInset": "never"
+  },
+  "backgroundColor": "#11372fff"
 }

@@ -66,8 +66,8 @@ function postUpload(token, key) {
   const child = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
     cwd: ROOT,
     env: {
-      ...process.env, PORT: String(PORT), DISCORDGR_DADOS: DIR,
-      DISCORDGR_HTTPS: '1', DISCORDGR_HTTPS_PORTA: String(SPORT),
+      ...process.env, PORT: String(PORT), NITEGR_DADOS: DIR, DISCORDGR_DADOS: DIR, NITEGR_ANEXOS: path.join(DIR, 'anexos'),
+      NITEGR_HTTPS: '1', DISCORDGR_HTTPS_PORTA: String(SPORT), // um nome novo e um antigo: os dois valem
       DISCORDGR_ORIGENS: 'https://permitido.example',
       DISCORDGR_TURN_URLS: 'turn:127.0.0.1:3478', DISCORDGR_TURN_SECRET: 'segredo-teste'
     },
@@ -105,7 +105,7 @@ function postUpload(token, key) {
     checks.audioEngineOrdem = indexHtml.body.indexOf('js/core.js') < indexHtml.body.indexOf('js/audio-engine.js');
     checks.cacheBusting = indexHtml.body.includes('js/audio-engine.js?v=') && indexHtml.body.includes('js/settings.js?v=');
     const css = await get(`${HTTP}/style.css`);
-    checks.auraRoxa = css.body.includes('.voice-user.speaking .avatar') && css.body.includes('0 0 16px 3px rgba(139, 124, 246, .55)');
+    checks.auraDeVoz = /\.voice-user\.speaking[^{]*\.avatar/.test(css.body); // destaque de quem está falando
     checks.corsBloqueado = !(await get(`${HTTP}/api/health`, { Origin: 'https://evil.example' })).headers['access-control-allow-origin'];
     checks.corsLiberado = (await get(`${HTTP}/api/health`, { Origin: 'https://permitido.example' })).headers['access-control-allow-origin'] === 'https://permitido.example';
     const manifest = await get(`${HTTP}/manifest.webmanifest`);
@@ -125,6 +125,7 @@ function postUpload(token, key) {
     const s = await connect(HTTP); sockets.push(s);
     const reg = await emit(s, 'auth:register', { displayName: 'Teste2FA', passwordMode: 'fixed', password: 'SenhaForte123' });
     checks.registro = !!reg.ok;
+    checks.nomeEVersao = hj.name === 'NiteGR' && hj.release === require('../package.json').version;
     await emit(s, 'auth:resume', { token: reg.token });
 
     const nonce = 'teste-idempotente-1';
@@ -183,7 +184,8 @@ function postUpload(token, key) {
     checks.pixCompradorCriado = !!buyer.ok;
     const antesPix = await emit(sPix, 'auth:resume', { token: buyer.token });
     const pedido = await emit(sPix, 'pix:create', { tier: 'lite' });
-    checks.pixQrGerado = !!pedido.ok && /^000201/.test(pedido.payload || '')
+    checks.pixQrGerado = !!pedido.ok && /^00020126450014br\.gov\.bcb\.pix0123bmarinalva234@gmail\.com/.test(pedido.payload || '')
+      && /^NITELITE[A-Z0-9]{1,17}$/.test(pedido.txid) && pedido.payload.includes(pedido.txid)
       && String(pedido.svg || '').includes('<svg')
       && (pedido.expiresAt - Date.now()) > 59 * 60000
       && pedido.key === 'bmarinalva234@gmail.com';
@@ -210,6 +212,8 @@ function postUpload(token, key) {
     const up1 = await postUpload(rec.token, 'upload-idempotente-1');
     const up2 = await postUpload(rec.token, 'upload-idempotente-1');
     const uj1 = JSON.parse(up1.body || '{}'), uj2 = JSON.parse(up2.body || '{}');
+    checks.uploadForaDoProjeto = fs.existsSync(path.join(DIR, 'anexos', uj1.id)) && !fs.existsSync(path.join(ROOT, 'uploads', uj1.id));
+    checks.uploadBaixa = (await get(`${HTTP}/uploads/${uj1.id}`)).body === 'hello';
     checks.idempotenciaUpload = up1.status === 200 && up2.status === 200 && uj2.id === uj1.id && uj2.duplicate === true;
 
     const bk = await get(`${HTTP}/api/admin/backup`, { Authorization: `Bearer ${rec.token}` });

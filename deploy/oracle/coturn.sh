@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instala TURN (coturn) compatível com as credenciais temporárias do Zênite GR.
+# Instala TURN (coturn) compatível com as credenciais temporárias do NiteGR.
 # Uso: sudo bash coturn.sh "SEGREDO_FORTE" [IP_PUBLICO]
 set -euo pipefail
 
@@ -15,7 +15,7 @@ DEBIAN_FRONTEND=noninteractive apt-get update -qq
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq coturn >/dev/null
 
 cat > /etc/turnserver.conf <<EOF
-# Zênite GR — coturn no modo use-auth-secret
+# NiteGR — coturn no modo use-auth-secret
 listening-port=3478
 fingerprint
 lt-cred-mech
@@ -40,12 +40,12 @@ ufw allow 3478/udp >/dev/null
 ufw allow 49152:65535/udp >/dev/null
 
 echo
-echo "PRONTO. Coloque estas linhas no final de /opt/discordgr/.env:"
+echo "PRONTO. Coloque estas linhas no final de /opt/nitegr/.env:"
 echo
-echo "DISCORDGR_TURN_URLS=turn:${IP_PUBLICO}:3478?transport=udp,turn:${IP_PUBLICO}:3478?transport=tcp"
-echo "DISCORDGR_TURN_SECRET=${SEGREDO}"
+echo "NITEGR_TURN_URLS=turn:${IP_PUBLICO}:3478?transport=udp,turn:${IP_PUBLICO}:3478?transport=tcp"
+echo "NITEGR_TURN_SECRET=${SEGREDO}"
 echo
-echo "Depois rode: sudo systemctl restart discordgr"
+echo "Depois rode: sudo systemctl restart nitegr"
 echo "E verifique: curl -k https://${IP_PUBLICO}:3443/api/health"
 echo
 echo "IMPORTANTE: libere 3478 TCP/UDP e 49152-65535 UDP também no Security List da VCN."

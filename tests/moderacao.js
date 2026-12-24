@@ -23,6 +23,23 @@ setImmediate(async () => {
     assert.ok(unchanged, 'O carregamento não deve silenciar o log global');
     assert.strictEqual(console.log, previousLog);
     assert.equal(result.verdict, 'ok');
-    console.log('moderação: OK (4 verificações)');
+    // depois de descarregar, o próximo envio precisa carregar o modelo de novo
+    Module._load = function (name, parent, isMain) {
+        if (name === 'nsfwjs') return { load: () => Promise.resolve(null) };
+        return originalLoad.call(this, name, parent, isMain);
+    };
+    let loads = 0;
+    const load = Module._load;
+    Module._load = function (name, ...rest) { if (name === 'nsfwjs') loads++; return load.call(this, name, ...rest); };
+    await mod.scanImage(Buffer.alloc(1), { enabled: true, sexual: { action: 'block', threshold: 0.5 }, gore: { action: 'off' } });
+    Module._load = originalLoad;
+    assert.equal(loads, 1, 'depois de unload() o modelo precisa ser carregado de novo');
+    // biblioteca opcional ausente não é erro
+    mod.state.gore.status = 'em espera';
+    mod.checkInstalled();
+    let installed = true;
+    try { require.resolve('@huggingface/transformers'); } catch { installed = false; }
+    assert.equal(mod.state.gore.status, installed ? 'em espera' : 'não instalado');
+    console.log('moderação: OK (6 verificações)');
 
 });

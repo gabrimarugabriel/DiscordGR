@@ -1,10 +1,10 @@
-# Zênite GR na Oracle Cloud (free, sempre ligado)
+# NiteGR na Oracle Cloud (free, sempre ligado)
 
 Este é o caminho recomendado para rodar o servidor 24/7 **sem pagar**. O app continua sendo o mesmo; só muda onde o `node server.js` roda.
 
 ## Por que Oracle e não Render/Fly/Google?
 
-| Nuvem | Problema para o Zênite GR |
+| Nuvem | Problema para o NiteGR |
 |---|---|
 | Render free | Dorme após 15 min sem tráfego; Socket.IO e banco local não são confiáveis |
 | Fly.io | Não tem mais free tier para contas novas (só trial curto) |
@@ -39,7 +39,7 @@ Este é o caminho recomendado para rodar o servidor 24/7 **sem pagar**. O app co
 
 1. Console → **Compute → Instances → Create Instance**.
 2. Configuração:
-   - **Name:** `discordgr`
+   - **Name:** `nitegr`
    - **Image:** Ubuntu 24.04 **ARM** (a imagem diz `aarch64`)
    - **Shape:** `VM.Standard.A1.Flex`
    - **OCPUs:** `2` (se der erro de capacidade, tente `1`; ainda sobra)
@@ -82,30 +82,30 @@ O script abaixo já faz isso por você.
 No seu PC (PowerShell, na pasta do projeto):
 
 ```powershell
-scp -r . ubuntu@IP_DA_VM:/home/ubuntu/discordgr
+scp -r . ubuntu@IP_DA_VM:/home/ubuntu/nitegr
 ```
 
 Na VM (via SSH):
 
 ```bash
-sudo bash /home/ubuntu/discordgr/deploy/oracle/instalar.sh /home/ubuntu/discordgr
+sudo bash /home/ubuntu/nitegr/deploy/oracle/instalar.sh /home/ubuntu/nitegr
 ```
 
 O script:
 
 - instala Node 24 LTS (compatível com `node:sqlite`), rsync e ufw;
-- cria o usuário `discordgr` e instala em `/opt/discordgr`;
+- cria o usuário `nitegr` e instala em `/opt/nitegr`;
 - instala só dependências de produção (moderação por imagem fica desligada para economizar RAM);
-- cria `/var/lib/discordgr` (banco/uploads) e `/var/backups-discordgr` (espelho);
-- gera `/opt/discordgr/.env` com HTTPS e backups;
-- cria o serviço `discordgr` com `Restart=always`;
+- cria `/var/lib/nitegr` (banco/uploads) e `/var/backups-nitegr` (espelho);
+- gera `/opt/nitegr/.env` com HTTPS e backups;
+- cria o serviço `nitegr` com `Restart=always`;
 - libera as portas no ufw.
 
 Acompanhe:
 
 ```bash
-sudo systemctl status discordgr
-sudo journalctl -u discordgr -f
+sudo systemctl status nitegr
+sudo journalctl -u nitegr -f
 ```
 
 ## 4. Acessar
@@ -122,20 +122,20 @@ Se você tiver um domínio, o ideal é apontar o DNS para a VM e colocar um Cadd
 Na VM:
 
 ```bash
-sudo bash /opt/discordgr/deploy/oracle/coturn.sh "TROQUE_ESTE_SEGREDO"
+sudo bash /opt/nitegr/deploy/oracle/coturn.sh "TROQUE_ESTE_SEGREDO"
 ```
 
-O script instala o coturn, abre as portas e mostra as duas linhas que precisam ir para `/opt/discordgr/.env`:
+O script instala o coturn, abre as portas e mostra as duas linhas que precisam ir para `/opt/nitegr/.env`:
 
 ```bash
-DISCORDGR_TURN_URLS=turn:IP_DA_VM:3478?transport=udp,turn:IP_DA_VM:3478?transport=tcp
-DISCORDGR_TURN_SECRET=TROQUE_ESTE_SEGREDO
+NITEGR_TURN_URLS=turn:IP_DA_VM:3478?transport=udp,turn:IP_DA_VM:3478?transport=tcp
+NITEGR_TURN_SECRET=TROQUE_ESTE_SEGREDO
 ```
 
 Depois:
 
 ```bash
-sudo systemctl restart discordgr
+sudo systemctl restart nitegr
 curl -k https://IP_DA_VM:3443/api/health
 # deve mostrar "https":true e "turn":true
 ```
@@ -144,14 +144,14 @@ Não esqueça de liberar 3478 e 49152-65535 também no Oracle (passo 2).
 
 ## 6. Backup e restauração
 
-O servidor já faz backup a cada 2 h, mantém 48 cópias e grava o espelho em `/var/backups-discordgr`.
+O servidor já faz backup a cada 2 h, mantém 48 cópias e grava o espelho em `/var/backups-nitegr`.
 
 ```bash
-sudo -u discordgr env DISCORDGR_DADOS=/var/lib/discordgr \
-  node /opt/discordgr/scripts/banco.js --backup
+sudo -u nitegr env NITEGR_DADOS=/var/lib/nitegr \
+  node /opt/nitegr/scripts/banco.js --backup
 
-sudo -u discordgr env DISCORDGR_DADOS=/var/lib/discordgr \
-  node /opt/discordgr/scripts/banco.js --verificar
+sudo -u nitegr env NITEGR_DADOS=/var/lib/nitegr \
+  node /opt/nitegr/scripts/banco.js --verificar
 ```
 
 Se o banco corromper, o servidor restaura sozinho na próxima inicialização — inclusive pelo espelho.
@@ -161,7 +161,7 @@ Se o banco corromper, o servidor restaura sozinho na próxima inicialização �
 No seu PC, copie os arquivos novos e rode na VM:
 
 ```bash
-sudo bash /opt/discordgr/deploy/oracle/atualizar.sh /home/ubuntu/discordgr
+sudo bash /opt/nitegr/deploy/oracle/atualizar.sh /home/ubuntu/nitegr
 ```
 
 Ele sincroniza os arquivos (sem apagar `.env`, banco ou uploads), reinstala dependências e reinicia o serviço.

@@ -1,4 +1,4 @@
-// Markdown seguro do Zênite GR.
+// Markdown seguro do NiteGR.
 // Correção: a versão antiga não escapava aspas, permitindo injetar HTML/JS por links e nomes.
 function escapeHtml(str) {
   return String(str ?? '')
@@ -19,7 +19,8 @@ function renderMarkdown(rawText, ctx = {}) {
   const channels = ctx.channels || [];
   const placeholders = [];
   const hold = (html) => `\u0000${placeholders.push(html) - 1}\u0000`;
-  let text = escapeHtml(rawText);
+  // \u0000 marca os trechos guardados: vindo de fora, faria o laço do final nunca acabar
+  let text = escapeHtml(String(rawText).replace(/\u0000/g, ''));
 
   // blocos de código ```lang ... ```
   text = text.replace(/```([a-z0-9+#-]*)\n?([\s\S]*?)```/gi, (_, lang, code) =>
@@ -82,8 +83,8 @@ function extractEmbeds(rawText) {
   if (!rawText) return '';
   let html = '';
   const yt = rawText.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
-  if (yt) html += `<div class="embed"><iframe src="https://www.youtube.com/embed/${yt[1]}" title="YouTube" frameborder="0" allow="encrypted-media; picture-in-picture" allowfullscreen></iframe></div>`;
+  if (yt) html += `<div class="embed"><iframe src="https://www.youtube.com/embed/${yt[1]}" title="YouTube" loading="lazy" frameborder="0" allow="encrypted-media; picture-in-picture" allowfullscreen></iframe></div>`;
   const img = rawText.match(/https?:\/\/[^\s"'<>]+\.(?:png|jpe?g|gif|webp)(?:\?[^\s"'<>]*)?/i);
-  if (img && safeUrl(img[0])) html += `<div class="embed"><img src="${escapeHtml(img[0])}" class="embed-img" alt="" loading="lazy" data-zoom /></div>`;
+  if (img && safeUrl(img[0])) html += `<div class="embed"><img src="${escapeHtml(img[0])}" class="embed-img" alt="" loading="lazy" decoding="async" data-zoom /></div>`;
   return html;
 }

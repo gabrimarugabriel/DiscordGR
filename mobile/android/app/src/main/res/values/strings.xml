@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Zênite GR</string>
-    <string name="title_activity_main">Zênite GR</string>
-    <string name="package_name">com.discordgr.app</string>
-    <string name="custom_url_scheme">com.discordgr.app</string>
+    <string name="app_name">NiteGR</string>
+    <string name="title_activity_main">NiteGR</string>
+    <string name="package_name">com.nitegr.app</string>
+    <string name="custom_url_scheme">com.nitegr.app</string>
 </resources>

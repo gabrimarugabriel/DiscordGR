@@ -1,7 +1,7 @@
 name: Gerar APK (Android)
 
 # Compila o APK instalável (debug, assinado com a chave de debug do Android) na nuvem.
-# Baixe em "Actions" -> execução -> "Artifacts" -> "ZeniteGR-android-apk".
+# Baixe em "Actions" -> execução -> "Artifacts" -> "NiteGR-android-apk".
 on:
   workflow_dispatch:
   push:
@@ -51,7 +51,7 @@ jobs:
       - name: Guardar o APK como artefato
         uses: actions/upload-artifact@v4
         with:
-          name: ZeniteGR-android-apk
+          name: NiteGR-android-apk
           path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30

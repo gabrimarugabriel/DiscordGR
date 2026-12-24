@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-        <string>Zênite GR</string>
+        <string>NiteGR</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -56,7 +56,7 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Usado para conectar ao servidor do Zênite GR na sua rede local.</string>
+	<string>Usado para conectar ao servidor do NiteGR na sua rede local.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Usado para chamadas de vídeo e para tirar fotos no chat.</string>
 	<key>NSMicrophoneUsageDescription</key>

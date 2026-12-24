@@ -1,6 +1,6 @@
-# Zênite GR — app Android e iOS (Capacitor)
+# NiteGR — app Android e iOS (Capacitor)
 
-App "casca" nativo que abre o Zênite GR do servidor configurado em `capacitor.config.json`
+App "casca" nativo que abre o NiteGR do servidor configurado em `capacitor.config.json`
 (`https://discordgr.onrender.com` por padrão). Também inclui uma tela local de
 "sem conexão" (`www/offline.html`) que permite digitar outro endereço de servidor
 (inclusive `http://IP-DO-PC:3000` na mesma rede Wi-Fi).
@@ -11,14 +11,14 @@ App "casca" nativo que abre o Zênite GR do servidor configurado em `capacitor.c
 mobile/
   capacitor.config.json   endereço do servidor, nome e ID do app
   www/                    páginas locais (tela de erro / conexão)
-  scripts/gerar-icones.js gera ícones e splashes (precisa de sharp)
+  ../scripts/gerar-icones.js gera ícones e splashes (precisa de sharp)
   android/                projeto Android Studio / Gradle
   ios/                    projeto Xcode (Swift Package Manager, sem CocoaPods)
 ```
 
 ## Android — APK
 
-APK pronto: `../dist-mobile/ZeniteGR-android.apk` (se existir) ou compile de novo.
+APK pronto: `../dist-mobile/NiteGR-android.apk` (se existir) ou compile de novo.
 
 No Windows, precisa de:
 - Node.js 24+ (`npm install` dentro de `mobile/`)
@@ -44,7 +44,7 @@ precisa estar em **HTTPS** (como no Render); em `http://IP:3000` na rede local o
 bloqueia microfone/câmera por segurança.
 
 Na nuvem: aba **Actions → Gerar APK (Android)** no GitHub gera o artefato
-`ZeniteGR-android-apk`. Requer Android 8.0+ (API 26).
+`NiteGR-android-apk`. Requer Android 8.0+ (API 26).
 
 ## iPhone — IPA
 
@@ -56,7 +56,7 @@ iOS já está pronto em `mobile/ios`; falta apenas compilar num Mac.
 
 1. Suba o projeto para um repositório no GitHub.
 2. Aba **Actions → Gerar IPA (iOS) → Run workflow**.
-3. Baixe o artefato **`ZeniteGR-ios-unsigned-ipa`** (contém `ZeniteGR-unsigned.ipa`).
+3. Baixe o artefato **`NiteGR-ios-unsigned-ipa`** (contém `NiteGR-unsigned.ipa`).
 
 O workflow `.github/workflows/ios-ipa.yml` usa um Mac na nuvem do GitHub e gera um
 `.ipa` **sem assinatura** — ele ainda não instala direto no iPhone.
@@ -75,11 +75,11 @@ npx cap sync ios
 cd ios/App
 xcodebuild -project App.xcodeproj -scheme App -configuration Release \
   -sdk iphoneos -destination 'generic/platform=iOS' \
-  -archivePath build/ZeniteGR.xcarchive archive \
+  -archivePath build/NiteGR.xcarchive archive \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
 mkdir -p build/Payload
-cp -R build/ZeniteGR.xcarchive/Products/Applications/App.app build/Payload/
-cd build && zip -qry ZeniteGR-unsigned.ipa Payload
+cp -R build/NiteGR.xcarchive/Products/Applications/App.app build/Payload/
+cd build && zip -qry NiteGR-unsigned.ipa Payload
 ```
 
 ### Instalar no iPhone (assinatura)
@@ -107,6 +107,12 @@ Transmitir tela continua sendo recurso do app desktop.
 No Safari do iPhone, abra `https://discordgr.onrender.com` → **Compartilhar →
 Adicionar à Tela de Início**. O site vira um ícone de app em tela cheia (PWA), sem
 precisar de assinatura nem Mac.
+
+## Antes de instalar: atualize o servidor
+
+O app do celular é uma "casca": o visual e as funções vêm do servidor. Enquanto o endereço
+configurado rodar a versão antiga, o celular mostra a versão antiga. Publique o NiteGR 4 no
+servidor primeiro.
 
 ## Trocar o endereço do servidor
 

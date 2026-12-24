@@ -1,4 +1,4 @@
-package com.discordgr.app;
+package com.nitegr.app;
 
 import android.os.Bundle;
 import androidx.activity.EdgeToEdge;

@@ -1,35 +1,35 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-theme="dark">
+<html lang="pt-BR" data-theme="nite">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#8b7cf6" />
-  <meta name="description" content="Zênite GR — conversas, calls, comunidades e loja. Sua identidade é o seu número." />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#f5b82e" />
+  <meta name="description" content="NiteGR: conversas, calls, comunidades e loja. Sua identidade é o seu número." />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Zênite GR · Beta</title>
+  <title>NiteGR</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%229%22 fill=%22%238b7cf6%22/%3E%3Ctext x=%2216%22 y=%2221%22 font-size=%2213%22 font-family=%22Arial%22 font-weight=%22700%22 fill=%22white%22 text-anchor=%22middle%22%3EGR%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="style.css?v=1005" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=4000" />
+  <!-- antes do CSS: aplica tema, fonte e fundo salvos sem piscar -->
+  <script src="js/boot-guard.js?v=4000"></script>
+  <link rel="stylesheet" href="style.css?v=4000" />
 </head>
 <body>
   <a class="skip-link" href="#app">Pular para o aplicativo</a>
   <!-- ============ ENTRADA ============ -->
   <section id="auth" class="auth">
     <div class="auth-art" aria-hidden="true">
-      <div class="art-card">
-        <div class="art-logo">GR</div>
-        <div class="art-id">#1</div>
-        <p>Seu número. Sua conta.<br />Sem e-mail, sem @ repetido.</p>
-      </div>
+<!-- fachada -->
+<svg viewBox="0 0 600 600" preserveAspectRatio="xMinYMid slice"><svg x="0" y="0" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#1b5247" d="M0 0h100v100H0z"/><path fill="#f5b82e" d="M0 0H100A100 100 0 0 1 0 100Z" transform="rotate(180 50 50)"/></svg><svg x="100" y="0" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#6aa9de" d="M0 0h100v100H0z"/><g fill="#2a1a14"><path d="M50 8a13 13 0 0 1 14 5 12 12 0 0 1 12 12 12 12 0 0 1 3 17 12 12 0 0 1-8 15H29a12 12 0 0 1-8-15 12 12 0 0 1 3-17 12 12 0 0 1 12-12 13 13 0 0 1 14-5Z"/></g><path fill="#f5b82e" d="M8 100C8 76 27 71 50 71S92 76 92 100Z"/><path fill="#8d5636" d="M42 56h16v16a8 8 0 0 1-16 0Z"/><ellipse fill="#8d5636" cx="50" cy="43" rx="18.5" ry="21"/><g fill="#2a1a14"></g><g fill="#12312c"><circle cx="43" cy="43" r="2.2"/><circle cx="57" cy="43" r="2.2"/></g><path d="M43 52q7 6.5 14 0" fill="none" stroke="#12312c" stroke-width="2.2" stroke-linecap="round"/></svg><svg x="200" y="0" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#f7b9b0" d="M0 0h100v100H0z"/><path fill="#ec5b38" d="M0 50A50 50 0 0 1 100 50ZM0 100A50 50 0 0 1 100 100Z"/></svg><svg x="300" y="0" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#0c2925" d="M0 0h100v100H0z"/><path fill="#1b5247" d="M0 0H100A100 100 0 0 1 0 100Z" transform="rotate(90 50 50)"/></svg><svg x="400" y="0" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#0c2925" d="M0 0h100v100H0z"/><path fill="#1b5247" d="M0 0H100A100 100 0 0 1 0 100Z"/></svg><svg x="500" y="0" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#f5b82e" d="M0 0h100v100H0z"/><g fill="#6b3d22"><path d="M31 34h38v14H31z"/></g><path fill="#1b5247" d="M8 100C8 76 27 71 50 71S92 76 92 100Z"/><path fill="#ecbd95" d="M42 56h16v16a8 8 0 0 1-16 0Z"/><ellipse fill="#ecbd95" cx="50" cy="43" rx="18.5" ry="21"/><g fill="#6b3d22"></g><g fill="#12312c"><circle cx="43" cy="43" r="2.2"/><circle cx="57" cy="43" r="2.2"/></g><path d="M43 52q7 6.5 14 0" fill="none" stroke="#12312c" stroke-width="2.2" stroke-linecap="round"/><path fill="#ec5b38" d="M31 34A19 18 0 0 1 69 34H86a3 3 0 0 1 0 5H31Z"/></svg><svg x="0" y="100" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#1b5247" d="M0 0h100v100H0z"/><path fill="#f5b82e" d="M0 0H100A100 100 0 0 1 0 100Z" transform="rotate(90 50 50)"/></svg><svg x="100" y="100" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#0c2925" d="M0 0h100v100H0z"/><path fill="#f7b9b0" d="M0 100A100 100 0 0 1 100 0A100 100 0 0 1 0 100Z"/></svg><svg x="200" y="100" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#f5b82e" d="M0 0h100v100H0z"/><g fill="#12312c"><path d="M30 100C26 78 31 62 37 56L33 27L46 37Q52 35 58 37L71 27L67 56C76 64 78 80 76 100Z"/><path d="M74 96C92 98 95 82 88 72" fill="none" stroke="#12312c" stroke-width="7" stroke-linecap="round"/></g><g fill="#f5b82e"><ellipse cx="45" cy="48" rx="3.4" ry="4.2"/><ellipse cx="59" cy="48" rx="3.4" ry="4.2"/></g><path fill="#f7b9b0" d="M49 55h6l-3 4Z"/></svg><svg x="300" y="100" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#1b5247" d="M0 0h100v100H0z"/><path fill="#6aa9de" d="M0 100V50A50 50 0 0 1 100 50V100H72V50A22 22 0 0 0 28 50V100Z"/></svg><svg x="400" y="100" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#ec5b38" d="M0 0h100v100H0z"/><g fill="#1c1210"><path d="M25 46a25 27 0 0 1 50 0V82H25Z"/></g><path fill="#f6efd9" d="M8 100C8 76 27 71 50 71S92 76 92 100Z"/><path fill="#5f3a26" d="M42 56h16v16a8 8 0 0 1-16 0Z"/><ellipse fill="#5f3a26" cx="50" cy="43" rx="18.5" ry="21"/><g fill="#1c1210"><path d="M32 40Q46 38 54 25Q58 36 68 40V32Q62 19 50 20Q36 19 32 33Z"/></g><g fill="#12312c"><circle cx="43" cy="43" r="2.2"/><circle cx="57" cy="43" r="2.2"/></g><path d="M43 52q7 6.5 14 0" fill="none" stroke="#12312c" stroke-width="2.2" stroke-linecap="round"/></svg><svg x="500" y="100" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#f6efd9" d="M0 0h100v100H0z"/><path fill="#1b5247" d="M0 0H100A100 100 0 0 1 0 100Z" transform="rotate(270 50 50)"/></svg><svg x="400" y="200" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#f5b82e" d="M0 0h100v100H0z"/><path fill="#ec5b38" d="M0 0H100A100 100 0 0 1 0 100Z" transform="rotate(180 50 50)"/></svg><svg x="500" y="200" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#f7b9b0" d="M0 0h100v100H0z"/><g fill="#43261a"></g><path fill="#6aa9de" d="M8 100C8 76 27 71 50 71S92 76 92 100Z"/><path fill="#d49a6c" d="M42 56h16v16a8 8 0 0 1-16 0Z"/><ellipse fill="#d49a6c" cx="50" cy="43" rx="18.5" ry="21"/><g fill="#43261a"><path d="M31 41Q27 17 50 17T69 41Q66 30 56 30Q42 32 31 41Z"/></g><g fill="#12312c"><circle cx="43" cy="43" r="2.2"/><circle cx="57" cy="43" r="2.2"/></g><path d="M43 52q7 6.5 14 0" fill="none" stroke="#12312c" stroke-width="2.2" stroke-linecap="round"/><path d="M30 44V40A20 21 0 0 1 70 40v4" fill="none" stroke="#f6efd9" stroke-width="5"/><g fill="#ec5b38"><rect x="25" y="38" width="9" height="17" rx="4"/><rect x="66" y="38" width="9" height="17" rx="4"/></g></svg><svg x="400" y="300" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#f6efd9" d="M0 0h100v100H0z"/><g fill="#1b5247"><path d="M50 72C30 66 20 50 22 30C42 34 52 50 50 72Z"/><path d="M50 72C52 48 60 26 80 20C86 42 74 62 50 72Z"/><path d="M50 72C42 48 44 24 52 10C62 26 60 52 50 72Z"/></g><path fill="#ec5b38" d="M31 68H69L64 100H36Z"/></svg><svg x="500" y="300" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#f5b82e" d="M0 0h100v100H0z"/><path fill="#ec5b38" d="M0 0H100A100 100 0 0 1 0 100Z"/></svg><svg x="0" y="400" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#6aa9de" d="M0 0h100v100H0z"/><path fill="#0c2925" d="M0 50A50 50 0 0 1 100 50ZM0 100A50 50 0 0 1 100 100Z" transform="rotate(180 50 50)"/></svg><svg x="100" y="400" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#f7b9b0" d="M0 0h100v100H0z"/><g fill="#d9d5c8"></g><path fill="#ec5b38" d="M8 100C8 76 27 71 50 71S92 76 92 100Z"/><path fill="#b5764c" d="M42 56h16v16a8 8 0 0 1-16 0Z"/><ellipse fill="#b5764c" cx="50" cy="43" rx="18.5" ry="21"/><g fill="#d9d5c8"><path d="M31 41Q27 17 50 17T69 41Q66 30 56 30Q42 32 31 41Z"/></g><g fill="#12312c"><circle cx="43" cy="43" r="2.2"/><circle cx="57" cy="43" r="2.2"/></g><path d="M43 52q7 6.5 14 0" fill="none" stroke="#12312c" stroke-width="2.2" stroke-linecap="round"/><g fill="none" stroke="#12312c" stroke-width="2.4"><circle cx="42" cy="43" r="6.5"/><circle cx="58" cy="43" r="6.5"/></g></svg><svg x="200" y="400" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#1b5247" d="M0 0h100v100H0z"/><path fill="#f6efd9" d="M0 0H100A100 100 0 0 1 0 100Z" transform="rotate(90 50 50)"/></svg><svg x="300" y="400" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#1b5247" d="M0 0h100v100H0z"/><path fill="#f6efd9" d="M0 0H100A100 100 0 0 1 0 100Z" transform="rotate(180 50 50)"/></svg><svg x="400" y="400" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#ec5b38" d="M0 0h100v100H0z"/><path fill="#f6efd9" d="M22 50H70V74A20 20 0 0 1 50 94H42A20 20 0 0 1 22 74Z"/><path d="M70 57h5a9 9 0 0 1 0 19h-6" fill="none" stroke="#f6efd9" stroke-width="6"/><g fill="none" stroke="#f6efd9" stroke-width="4" stroke-linecap="round"><path d="M38 40c-6-8 6-12 0-22"/><path d="M54 40c-6-8 6-12 0-22"/></g></svg><svg x="500" y="400" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#6aa9de" d="M0 0h100v100H0z"/><path fill="#0c2925" d="M0 100A100 100 0 0 1 100 0A100 100 0 0 1 0 100Z" transform="rotate(90 50 50)"/></svg><svg x="0" y="500" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#ec5b38" d="M0 0h100v100H0z"/><path fill="#f7b9b0" d="M0 0H100A100 100 0 0 1 0 100Z" transform="rotate(270 50 50)"/></svg><svg x="100" y="500" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#f5b82e" d="M0 0h100v100H0z"/><path fill="#0c2925" d="M0 100V50A50 50 0 0 1 100 50V100H72V50A22 22 0 0 0 28 50V100Z"/></svg><svg x="200" y="500" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#f5b82e" d="M0 0h100v100H0z"/><g fill="#b0512a"><path d="M25 46a25 27 0 0 1 50 0V82H25Z"/></g><path fill="#1b5247" d="M8 100C8 76 27 71 50 71S92 76 92 100Z"/><path fill="#ecbd95" d="M42 56h16v16a8 8 0 0 1-16 0Z"/><ellipse fill="#ecbd95" cx="50" cy="43" rx="18.5" ry="21"/><g fill="#b0512a"><path d="M32 40Q46 38 54 25Q58 36 68 40V32Q62 19 50 20Q36 19 32 33Z"/></g><g fill="#12312c"><circle cx="43" cy="43" r="2.2"/><circle cx="57" cy="43" r="2.2"/></g><path d="M43 52q7 6.5 14 0" fill="none" stroke="#12312c" stroke-width="2.2" stroke-linecap="round"/></svg><svg x="300" y="500" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#0c2925" d="M0 0h100v100H0z"/><path fill="#f5b82e" d="M0 50A50 50 0 0 1 100 50ZM0 100A50 50 0 0 1 100 100Z"/></svg><svg x="400" y="500" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#f7b9b0" d="M0 0h100v100H0z"/><path fill="#1b5247" d="M0 0H100A100 100 0 0 1 0 100Z" transform="rotate(180 50 50)"/></svg><svg x="500" y="500" width="100.7" height="100.7" viewBox="0 0 100 100"><path fill="#6aa9de" d="M0 0h100v100H0z"/><g fill="#1c1210"><path d="M50 8a13 13 0 0 1 14 5 12 12 0 0 1 12 12 12 12 0 0 1 3 17 12 12 0 0 1-8 15H29a12 12 0 0 1-8-15 12 12 0 0 1 3-17 12 12 0 0 1 12-12 13 13 0 0 1 14-5Z"/></g><path fill="#f7b9b0" d="M8 100C8 76 27 71 50 71S92 76 92 100Z"/><path fill="#5f3a26" d="M42 56h16v16a8 8 0 0 1-16 0Z"/><ellipse fill="#5f3a26" cx="50" cy="43" rx="18.5" ry="21"/><g fill="#1c1210"></g><g fill="#12312c"><circle cx="43" cy="43" r="2.2"/><circle cx="57" cy="43" r="2.2"/></g><path d="M43 52q7 6.5 14 0" fill="none" stroke="#12312c" stroke-width="2.2" stroke-linecap="round"/></svg><path fill="#f6efd9" d="M0 199.500h401V401H0z"/><g fill="#12312c"><text class="art-big" x="32" y="288" textLength="342" lengthAdjust="spacingAndGlyphs">Chega mais.</text><text class="art-small" x="34" y="326">Aqui você entra com um número só seu.</text><text class="art-small" x="34" y="348">Sem e-mail, sem @ repetido.</text></g></svg>
+<!-- /fachada -->
     </div>
     <div class="auth-panel">
-      <div class="brand"><span class="brand-mark">GR</span><span>Zênite GR</span><span class="beta-tag">Beta</span></div>
+      <div class="brand"><img class="brand-mark" src="/icon.svg?v=4000" width="40" height="40" alt="" /><span>NiteGR</span></div>
 
       <!-- Entrar -->
       <form id="form-login" class="auth-form" autocomplete="on">
-        <h1>Entrar</h1>
+        <h1>Entra aí</h1>
         <p class="muted">Use o número da sua conta e a sua senha.</p>
         <label class="field"><span>ID da conta</span>
           <div class="id-input"><span>#</span><input id="login-id" inputmode="numeric" autocomplete="username" placeholder="12" required /></div>
@@ -40,7 +40,7 @@
         <label class="field hidden" id="login-totp-field"><span>Código de verificação (2FA)</span>
           <input id="login-totp" inputmode="text" autocomplete="one-time-code" maxlength="20" placeholder="000000 ou código de recuperação" />
         </label>
-        <label class="check"><input id="login-remember" type="checkbox" checked /> Manter conectado neste computador</label>
+        <label class="check"><input id="login-remember" type="checkbox" checked /> Manter conectado neste aparelho</label>
         <button class="btn primary wide" type="submit">Entrar</button>
         <div class="auth-links">
           <button type="button" class="link" data-auth-go="register">Criar conta</button>
@@ -50,7 +50,7 @@
 
       <!-- Criar conta -->
       <form id="form-register" class="auth-form hidden">
-        <h1>Criar conta</h1>
+        <h1>Conta nova</h1>
         <p class="muted">Você recebe um número de ID na hora. É com ele que seus amigos te encontram.</p>
         <label class="field"><span>Como quer ser chamado</span><input id="reg-name" maxlength="32" placeholder="Seu nome" required /></label>
         <div class="field"><span>Tipo de senha</span>
@@ -111,15 +111,15 @@
   <!-- ============ APLICATIVO ============ -->
   <div id="app" class="app hidden" tabindex="-1">
     <nav class="rail" aria-label="Servidores">
-      <button class="rail-btn" id="rail-home" title="Amigos e conversas" data-icon="messages-square" data-size="22"></button>
+      <button class="rail-btn" id="rail-home" title="Amigos e conversas" data-icon="messages-square" data-size="21"><span class="rail-lbl">Conversas</span></button>
       <div class="rail-sep"></div>
       <div id="rail-servers" class="rail-list"></div>
       <button class="rail-btn soft" id="rail-add" title="Criar servidor" data-icon="plus" data-size="22"></button>
       <button class="rail-btn soft" id="rail-join" title="Entrar com convite" data-icon="compass" data-size="22"></button>
       <div class="rail-grow"></div>
-      <button class="rail-btn soft" id="rail-shop" title="Loja" data-icon="shopping-bag" data-size="21"></button>
-      <button class="rail-btn gr" id="rail-gr" title="GR" data-icon="gem" data-size="21"></button>
-      <button class="rail-btn adm hidden" id="rail-admin" title="Painel ADM" data-icon="diamond" data-size="21"></button>
+      <button class="rail-btn soft" id="rail-shop" title="Loja" data-icon="shopping-bag" data-size="20"><span class="rail-lbl">Loja</span></button>
+      <button class="rail-btn gr" id="rail-gr" title="Planos GR" data-icon="gem" data-size="20"><span class="rail-lbl">Planos</span></button>
+      <button class="rail-btn adm hidden" id="rail-admin" title="Painel ADM" data-icon="diamond" data-size="20"><span class="rail-lbl">ADM</span></button>
     </nav>
 
     <aside class="sidebar">
@@ -168,23 +168,22 @@
   <div id="layer"></div>
   <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 
-  <noscript><div class="noscript-box">O Zênite GR precisa de JavaScript. Ative-o no navegador ou abra o aplicativo desktop.</div></noscript>
+  <noscript><div class="noscript-box">O NiteGR precisa de JavaScript. Ative-o no navegador ou abra o aplicativo desktop.</div></noscript>
   <!-- A query muda quando o cliente precisa invalidar o cache do app desktop.
-       Sem ela, o Electron pode continuar executando um JS antigo mesmo depois do deploy. -->
-  <script src="js/boot-guard.js?v=1005"></script>
-  <script src="../node_modules/socket.io-client/dist/socket.io.min.js?v=1005"></script>
-  <script src="js/icons.js?v=1005"></script>
-  <script src="js/markdown.js?v=1005"></script>
-  <script src="js/core.js?v=1005"></script>
-  <script src="js/audio-engine.js?v=1005"></script>
-  <script src="js/auth.js?v=1005"></script>
-  <script src="js/chat.js?v=1005"></script>
-  <script src="js/social.js?v=1005"></script>
-  <script src="js/voice.js?v=1005"></script>
-  <script src="js/shop.js?v=1005"></script>
-  <script src="js/settings.js?v=1005"></script>
-  <script src="js/admin.js?v=1005"></script>
-  <script src="js/platform-admin.js?v=1005"></script>
-  <script src="js/main.js?v=1005"></script>
+       Sem ela, a janela pode continuar executando um JS antigo mesmo depois do deploy. -->
+  <script src="../node_modules/socket.io-client/dist/socket.io.min.js?v=4000"></script>
+  <script src="js/icons.js?v=4000"></script>
+  <script src="js/markdown.js?v=4000"></script>
+  <script src="js/core.js?v=4000"></script>
+  <script src="js/audio-engine.js?v=4000"></script>
+  <script src="js/auth.js?v=4000"></script>
+  <script src="js/chat.js?v=4000"></script>
+  <script src="js/social.js?v=4000"></script>
+  <script src="js/voice.js?v=4000"></script>
+  <script src="js/shop.js?v=4000"></script>
+  <script src="js/settings.js?v=4000"></script>
+  <script src="js/admin.js?v=4000"></script>
+  <script src="js/platform-admin.js?v=4000"></script>
+  <script src="js/main.js?v=4000"></script>
 </body>
 </html>

@@ -16,7 +16,9 @@ const voice = {
   pttHeld: false,
   keys: safeJson('dgr_keys', { ptt: 'KeyV', mute: 'KeyM', deafen: 'KeyN' }),
   canStream: false,
-  watching: null
+  joining: false,
+  screenQuality: null,     // o que a pessoa escolheu; a rede só reduz por espectador (peer.drop)
+  screenMode: ['sharp', 'smooth'].includes(safeGet('dgr_stream_mode')) ? safeGet('dgr_stream_mode') : 'auto'
 };
 const FALLBACK_ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
 // O servidor manda a lista (STUN + TURN com credencial temporal) no login.
@@ -24,8 +26,9 @@ function rtcConfig() {
   return { iceServers: (S.iceServers && S.iceServers.length) ? S.iceServers : FALLBACK_ICE };
 }
 async function refreshIceServers() {
+  if (!S.token) return;
   try {
-    const r = await fetch(`${S.serverUrl}/api/voice?t=${encodeURIComponent(S.token || '')}`);
+    const r = await fetch(`${S.serverUrl}/api/voice`, { headers: { Authorization: `Bearer ${S.token}` }, cache: 'no-store' });
     if (!r.ok) return;
     const j = await r.json();
     if (j.iceServers && j.iceServers.length) S.iceServers = j.iceServers;
@@ -52,30 +55,47 @@ function applyMicEnabled() {
   audioEngine.localEnabled = enabled;
 }
 
+function micErrorText(e) {
+  const n = e?.name;
+  if (!navigator.mediaDevices) return 'O microfone só funciona em endereço seguro (https) ou no aplicativo.';
+  if (n === 'NotAllowedError' || n === 'SecurityError') return 'O acesso ao microfone está bloqueado. Libere em Configurações do Windows › Privacidade › Microfone, ou no cadeado do navegador.';
+  if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'Nenhum microfone encontrado.';
+  if (n === 'NotReadableError' || n === 'AbortError') return 'Outro programa está usando o microfone, ou ele foi desconectado.';
+  return 'Não foi possível abrir o microfone.';
+}
+function watchMic(stream) {
+  const t = stream.getAudioTracks()[0];
+  // fone desconectado no meio da chamada: tenta o microfone padrão
+  if (t) t.onended = () => { if (voice.localStream === stream) { toast('O microfone foi desconectado. Tentando o padrão do sistema.', 'error'); switchMic(''); } };
+}
+
 async function joinVoice(channelId) {
-  if (voice.channelId === channelId) return;
-  audioEngine.ensureContext();
-  if (!voice.localStream) {
-    try { voice.localStream = await navigator.mediaDevices.getUserMedia(micConstraints()); }
-    catch { toast('Microfone indisponível. Você entra só para ouvir.', 'error'); }
-  }
-  if (voice.channelId) leaveVoice({ silent: true });
-  const res = await rpc('voice:join', { channelId, muted: voice.muted, deafened: voice.deafened });
-  if (!res.ok) { stopLocalMic(); return; }
-  voice.channelId = res.channelId;
-  voice.lastChannelId = res.channelId;
-  voice.serverId = res.serverId;
-  voice.canStream = res.canStream;
-  applyMicEnabled();
-  if (voice.localStream) audioEngine.attachLocal(voice.localStream, S.me.id);
-  for (const p of res.peers) {
-    if (p.streaming && p.streamId) voice.streamMeta.set(p.socketId, p.streamId);
-    getPeer(p.socketId, p.uid);
-  }
-  audioEngine.playTone('join');
-  renderVoicePanel();
-  renderSidebar();
-  renderRail();
+  if (voice.channelId === channelId || voice.joining) return;
+  voice.joining = true;
+  try {
+    audioEngine.ensureContext();
+    if (!voice.localStream) {
+      try { voice.localStream = await navigator.mediaDevices.getUserMedia(micConstraints()); watchMic(voice.localStream); }
+      catch (e) { toast(`${micErrorText(e)} Você entra só para ouvir.`, 'error'); }
+    }
+    if (voice.channelId) leaveVoice({ silent: true });
+    const res = await rpc('voice:join', { channelId, muted: voice.muted, deafened: voice.deafened });
+    if (!res.ok) { stopLocalMic(); return; }
+    voice.channelId = res.channelId;
+    voice.lastChannelId = res.channelId;
+    voice.serverId = res.serverId;
+    voice.canStream = res.canStream;
+    applyMicEnabled();
+    if (voice.localStream) audioEngine.attachLocal(voice.localStream, S.me.id);
+    for (const p of res.peers) {
+      if (p.streaming && p.streamId) voice.streamMeta.set(p.socketId, p.streamId);
+      getPeer(p.socketId, p.uid, true);
+    }
+    audioEngine.playTone('join');
+    renderVoicePanel();
+    renderSidebar();
+    renderRail();
+  } finally { voice.joining = false; }
 }
 
 function stopLocalMic() {
@@ -138,14 +158,13 @@ function uidOfSocket(socketId) {
   return (S.voiceStates[voice.channelId] || []).find(u => u.socketId === socketId)?.uid || null;
 }
 
-function getPeer(socketId, uid) {
+// Só quem acabou de entrar abre a negociação (starts). Se os dois lados abrissem juntos, o navegador
+// desfazia uma das ofertas e às vezes a conexão nunca saía do lugar: ninguém ouvia ninguém.
+function getPeer(socketId, uid, starts = false) {
   if (voice.peers.has(socketId)) return voice.peers.get(socketId);
   const pc = new RTCPeerConnection(rtcConfig());
-  const peer = { pc, uid: uid || uidOfSocket(socketId), polite: S.socket.id > socketId, makingOffer: false, ignoreOffer: false };
+  const peer = { pc, uid: uid || uidOfSocket(socketId), polite: S.socket.id > socketId, makingOffer: false, ignoreOffer: false, ready: false, drop: 0, bad: 0, good: 0 };
   voice.peers.set(socketId, peer);
-  if (voice.localStream) voice.localStream.getTracks().forEach(t => pc.addTrack(t, voice.localStream));
-  if (voice.screenStream) addScreenTracks(pc);
-
   pc.onnegotiationneeded = async () => {
     try {
       peer.makingOffer = true;
@@ -172,7 +191,19 @@ function getPeer(socketId, uid) {
       if (voice.localMutes.has(peer.uid)) audioEngine.setPeerMuted(peer.uid, true);
     }
   };
+  if (starts) {
+    sendMyTracks(peer);
+    // sem microfone ainda é preciso pedir o áudio dos outros
+    if (!pc.getSenders().length) pc.addTransceiver('audio', { direction: 'recvonly' });
+  }
   return peer;
+}
+function sendMyTracks(peer) {
+  if (peer.ready) return;
+  peer.ready = true;
+  const sent = new Set(peer.pc.getSenders().map(s => s.track));
+  if (voice.localStream) for (const t of voice.localStream.getTracks()) if (!sent.has(t)) peer.pc.addTrack(t, voice.localStream);
+  if (voice.screenStream && !voice.screenStream.getTracks().some(t => sent.has(t))) addScreenTracks(peer.pc);
 }
 
 function closePeer(socketId) {
@@ -195,6 +226,7 @@ async function onSignal({ from, description, candidate }) {
       if (peer.ignoreOffer) return;
       await pc.setRemoteDescription(description);
       if (description.type === 'offer') {
+        sendMyTracks(peer);
         await pc.setLocalDescription();
         S.socket.emit('webrtc:signal', { to: from, description: pc.localDescription });
       }
@@ -213,7 +245,7 @@ function bindVoiceEvents(sock) {
       renderVoicePanel();
       renderStage();
     }
-    queueRender(() => { renderSidebar(); renderRail(); if (S.view === 'home' && !S.activeChannelId) renderHome(); });
+    queueRender(renderVoiceLists);
   });
   sock.on('voice:peer-joined', ({ socketId, uid }) => { if (voice.channelId) { getPeer(socketId, uid); audioEngine.playTone('join'); } });
   sock.on('voice:peer-left', ({ socketId }) => { if (voice.peers.has(socketId)) { closePeer(socketId); audioEngine.playTone('leave'); } });
@@ -288,6 +320,7 @@ async function switchMic(deviceId) {
     ns = await navigator.mediaDevices.getUserMedia(micConstraints());
     const nt = ns.getAudioTracks()[0];
     if (!nt) throw new Error('Nenhuma faixa de microfone.');
+    nt.enabled = !!audioEngine.localEnabled; // quem está mutado continua mutado durante a troca
     for (const p of voice.peers.values()) {
       let replaced = false;
       for (const s of p.pc.getSenders()) {
@@ -298,12 +331,13 @@ async function switchMic(deviceId) {
     }
     old.getTracks().forEach(t => t.stop());
     voice.localStream = ns;
+    watchMic(ns);
     applyMicEnabled();
     audioEngine.attachLocal(ns, S.me.id);
     renderVoicePanel();
-  } catch {
+  } catch (e) {
     if (ns) ns.getTracks().forEach(t => t.stop());
-    toast('Não foi possível trocar o microfone.', 'error');
+    toast(`Não foi possível trocar o microfone. ${micErrorText(e)}`, 'error');
   }
 }
 
@@ -325,7 +359,7 @@ function initVoiceKeys() {
 
   // ping da conexão
   setInterval(async () => {
-    if (!voice.channelId || !voice.peers.size) return;
+    if (document.hidden || !voice.channelId || !voice.peers.size) return;
     const first = voice.peers.values().next().value;
     try {
       const stats = await first.pc.getStats();
@@ -423,48 +457,64 @@ function streamLimits() {
 }
 function allowedQualities() {
   const lim = streamLimits();
-  return QUALITIES.map(q => ({ ...q, locked: q.h > lim.maxHeight || q.fps > lim.maxFps || q.bitrate > lim.maxBitrate }));
+  return QUALITIES.map(q => ({ ...q, locked: q.h > lim.maxHeight || q.fps > lim.maxFps }));
 }
 // Aplica a qualidade escolhida a todos os senders de vídeo da transmissão atual.
 // setParameters não renegocia SDP, então pode ser chamado a qualquer momento.
 function effectiveBitrate(q) {
   return Math.min(q.bitrate, streamLimits().maxBitrate);
 }
-function applyScreenQuality(q, { constraints = true } = {}) {
+// O que mandar para uma pessoa: a qualidade escolhida, menos os degraus que a rede dela não aguenta.
+function qualityForPeer(peer) {
+  const options = allowedQualities().filter(x => !x.locked);
+  const i = options.findIndex(x => x.id === voice.screenQuality?.id);
+  return i < 0 ? voice.screenQuality : options[Math.max(0, i - peer.drop)];
+}
+const preferSmooth = (q) => (voice.screenMode === 'auto' ? q.fps >= 60 : voice.screenMode === 'smooth');
+function tuneScreenSenders() {
   const track = voice.screenStream?.getVideoTracks()[0];
-  if (track && constraints) {
-    try {
-      track.applyConstraints({ width: { ideal: q.w }, height: { ideal: q.h }, frameRate: { ideal: q.fps, max: q.fps } }).catch(() => {});
-      track.contentHint = q.fps >= 60 ? 'motion' : 'detail';
-    } catch {}
-  }
-  const paramsBySender = new Map();
+  if (!track || !voice.screenQuality) return;
+  const captured = track.getSettings?.().height || voice.screenQuality.h;
   for (const p of voice.peers.values()) {
+    const q = qualityForPeer(p);
     for (const sender of p.pc.getSenders()) {
-      if (sender.track?.kind !== 'video' || sender.track !== track) continue;
-      let params = paramsBySender.get(sender);
-      if (!params) {
-        params = sender.getParameters();
-        if (!params.encodings?.length) params.encodings = [{}];
-        paramsBySender.set(sender, params);
-      }
-      params.encodings[0].maxBitrate = effectiveBitrate(q);
-      params.encodings[0].maxFramerate = q.fps;
-      params.degradationPreference = q.fps >= 60 ? 'maintain-framerate' : 'maintain-resolution';
+      if (sender.track !== track) continue;
+      const params = sender.getParameters();
+      if (!params.encodings?.length) params.encodings = [{}];
+      Object.assign(params.encodings[0], {
+        maxBitrate: effectiveBitrate(q), maxFramerate: q.fps,
+        scaleResolutionDownBy: Math.max(1, captured / q.h)
+      });
+      params.degradationPreference = preferSmooth(q) ? 'maintain-framerate' : 'maintain-resolution';
       sender.setParameters(params).catch(() => {});
     }
   }
-  const prev = voice.screenQuality;
-  if (prev && prev.id !== q.id) {
-    q.adaptiveUpAt = 0;
-    q.adaptiveDownAt = 0;
-    if (voice.channelId) rpc('voice:update', {
-      streaming: true, streamId: voice.screenStream?.id,
-      quality: { height: q.h, fps: q.fps, bitrate: effectiveBitrate(q) }
-    }, { silent: true }).catch(() => {});
-  }
+}
+// Troca qualidade ou prioridade no meio da transmissão, sem parar e sem abrir o seletor de novo.
+async function applyScreenQuality(q) {
+  const stream = voice.screenStream, track = stream?.getVideoTracks()[0];
+  const previous = voice.screenQuality;
   voice.screenQuality = q;
   renderVideoQualityLabel();
+  if (!track) return true;
+  if (previous && previous.id !== q.id) {
+    const res = await rpc('voice:update', {
+      streaming: true, streamId: stream.id,
+      quality: { height: q.h, fps: q.fps, bitrate: effectiveBitrate(q) }
+    });
+    if (!res.ok) { voice.screenQuality = previous; renderVideoQualityLabel(); return false; }
+    for (const p of voice.peers.values()) p.drop = p.bad = p.good = 0;
+  }
+  if (voice.screenStream !== stream) return false; // parou de transmitir enquanto esperava
+  track.contentHint = preferSmooth(q) ? 'motion' : 'detail';
+  await track.applyConstraints({ width: { ideal: q.w }, height: { ideal: q.h }, frameRate: { ideal: q.fps, max: q.fps } }).catch(() => {});
+  tuneScreenSenders();
+  return true;
+}
+function setScreenMode(mode) {
+  voice.screenMode = mode;
+  safeSet('dgr_stream_mode', mode);
+  if (voice.screenStream && voice.screenQuality) applyScreenQuality(voice.screenQuality);
 }
 function renderVideoQualityLabel() {
   const label = document.querySelector('#vp-quality-label');
@@ -472,22 +522,30 @@ function renderVideoQualityLabel() {
   const tile = document.querySelector('#tile-local .tile-quality');
   if (tile) tile.textContent = voice.screenQuality?.label || '';
 }
+const STREAM_MODES = [
+  ['auto', 'Automático', 'Fluidez em 60 fps, nitidez em 30'],
+  ['sharp', 'Nitidez', 'Texto, código e planilhas'],
+  ['smooth', 'Fluidez', 'Jogos e vídeos']
+];
 function qualityPopover(rect) {
   const qs = allowedQualities();
   const current = voice.screenQuality?.id || safeGet('dgr_stream_q');
-  openMenu(rect.left - 120, rect.top - Math.min(280, qs.length * 38 + 30), qs.map(q => ({
-    label: `${q.label}${q.locked ? ' 🔒' : ''}${current === q.id ? ' ✓' : ''}`,
-    icon: q.id === current ? 'check' : 'circle',
-    fn: () => {
-      if (q.locked) return toast('Esse nível exige um plano GR superior.', 'error');
+  const items = qs.map(q => ({
+    label: `${q.label}${q.locked ? ' (plano maior)' : ''}`,
+    icon: q.locked ? 'lock' : q.id === current ? 'check' : 'circle',
+    fn: async () => {
+      if (q.locked) return toast('Esse nível exige um plano GR maior.', 'error');
+      if (voice.screenStream && !(await applyScreenQuality(q))) return;
       safeSet('dgr_stream_q', q.id);
-      if (voice.screenStream) {
-        applyScreenQuality(q);
-        toast(`Qualidade ajustada para ${q.label}.`);
-      }
+      if (voice.screenStream) toast(`Qualidade ajustada para ${q.label}.`);
       renderVoicePanel();
     }
+  }));
+  items.push('-', ...STREAM_MODES.map(([id, label]) => ({
+    label: id === 'auto' ? 'Prioridade automática' : `Priorizar ${label.toLowerCase()}`,
+    icon: voice.screenMode === id ? 'check' : 'circle', fn: () => setScreenMode(id)
   })));
+  openMenu(rect.left - 120, rect.top - Math.min(420, items.length * 38 + 30), items);
 }
 
 async function screenShareDialog() {
@@ -497,22 +555,24 @@ async function screenShareDialog() {
   const saved = safeGet('dgr_stream_q');
   const def = qs.filter(q => !q.locked).find(q => q.id === saved) || qs.filter(q => !q.locked).pop();
   const shareAudio = safeGet('dgr_stream_audio') === '1';
+  // Só apps antigos (3.x) têm lista própria de telas. No NiteGR e no navegador o seletor é o do sistema.
   let sources = [];
-  if (window.electronAPI?.getScreenSources) {
-    try { sources = await window.electronAPI.getScreenSources(); } catch { sources = []; }
+  if (appShell?.getScreenSources) {
+    try { sources = await appShell.getScreenSources(); } catch { sources = []; }
   }
   let chosen = sources[0]?.id || null;
-  const audioUnsupported = window.electronAPI?.captureAudio === 'unsupported';
+  const audioUnsupported = appShell?.captureAudio === 'unsupported';
   openModal({
     title: 'Transmitir tela', size: 'md',
     body: `${sources.length ? `<div class="src-grid">${sources.map((s, i) => `<button class="src ${i === 0 ? 'sel' : ''}" data-src="${esc(s.id)}"><img src="${esc(s.thumbnail)}" alt="" /><span>${esc(s.name)}</span></button>`).join('')}</div>` : '<p class="muted">Você vai escolher a tela ou janela na próxima etapa.</p>'}
       <div class="row gap wrap">
         <label class="field grow"><span>Qualidade</span><select id="ss-q">${qs.map(q => `<option value="${q.id}" ${q.locked ? 'disabled' : ''} ${q.id === def.id ? 'selected' : ''}>${q.label}${q.locked ? ' — com GR' : ''}</option>`).join('')}</select></label>
+        <label class="field grow"><span>Priorizar</span><select id="ss-mode">${STREAM_MODES.map(([id, l, d]) => `<option value="${id}" ${id === voice.screenMode ? 'selected' : ''}>${l} · ${d}</option>`).join('')}</select></label>
       </div>
       <label class="check ${audioUnsupported ? 'disabled' : ''}"><input type="checkbox" id="ss-audio" ${shareAudio && !audioUnsupported ? 'checked' : ''} ${audioUnsupported ? 'disabled' : ''} /> Compartilhar o som do computador</label>
       <p class="note small">${icon('info', 14)} ${audioUnsupported
-        ? 'Seu Windows não permite separar o som do Zênite GR do resto do PC (precisa do Windows 10 22H2 ou do Windows 11). Para ninguém ouvir a própria voz de volta, a transmissão vai sem som.'
-        : 'O som das vozes da call é tirado da transmissão, então ninguém escuta a própria voz de volta.'}</p>`,
+        ? 'Seu Windows não permite separar o som do NiteGR do resto do PC (precisa do Windows 10 22H2 ou do Windows 11). Para ninguém ouvir a própria voz de volta, a transmissão vai sem som.'
+        : 'O som das vozes da chamada é tirado da transmissão, então ninguém escuta a própria voz de volta.'}</p>`,
     onMount: (m) => m.el.querySelectorAll('[data-src]').forEach(b => b.onclick = () => {
       chosen = b.dataset.src;
       m.el.querySelectorAll('[data-src]').forEach(x => x.classList.toggle('sel', x === b));
@@ -523,61 +583,94 @@ async function screenShareDialog() {
         const audio = m.el.querySelector('#ss-audio').checked;
         safeSet('dgr_stream_q', q.id);
         safeSet('dgr_stream_audio', audio ? '1' : '0');
+        voice.screenMode = m.el.querySelector('#ss-mode').value;
+        safeSet('dgr_stream_mode', voice.screenMode);
         startScreenShare({ sourceId: chosen, quality: q, audio });
       }
     }]
   });
 }
 
+// O navegador usa o mesmo erro para "cancelei" e "bloqueado"; a mensagem e o tempo distinguem.
+function screenErrorText(e, elapsed) {
+  const n = e?.name, msg = String(e?.message || '');
+  if (n === 'NotAllowedError' || n === 'SecurityError') {
+    if (/system/i.test(msg)) return 'O sistema bloqueou a captura de tela para este app. Libere nas configurações de privacidade e tente de novo.';
+    if (/policy/i.test(msg) || elapsed < 250) return 'A captura de tela está bloqueada para este endereço. Libere a permissão do site e tente de novo.';
+    return ''; // fechou o seletor sem escolher
+  }
+  if (n === 'AbortError') return '';
+  if (n === 'NotReadableError') return 'Não deu para capturar essa janela. Ela pode ter sido fechada, estar protegida ou em tela cheia exclusiva. Tente a tela inteira.';
+  if (n === 'NotFoundError') return 'Nenhuma tela ou janela disponível para transmitir.';
+  if (n === 'InvalidStateError') return 'Clique em Transmitir de novo para abrir a escolha de tela.';
+  return 'Não foi possível capturar a tela.';
+}
+
 async function startScreenShare({ sourceId, quality, audio }) {
+  if (!navigator.mediaDevices?.getDisplayMedia) return toast('Este aparelho não permite transmitir a tela.', 'error');
+  const room = voice.channelId;
   let stream;
+  const asked = Date.now();
   try {
-    if (window.electronAPI?.selectScreenSource) await window.electronAPI.selectScreenSource({ id: sourceId, audio });
+    if (appShell?.selectScreenSource) await appShell.selectScreenSource({ id: sourceId, audio });
     stream = await navigator.mediaDevices.getDisplayMedia({
       video: { width: { ideal: quality.w }, height: { ideal: quality.h }, frameRate: { ideal: quality.fps, max: quality.fps } },
       audio: audio ? {
-        // remove do som capturado tudo que este app toca (as vozes da call) — evita ouvir a própria voz
+        // remove do som capturado tudo que este app toca (as vozes da chamada)
         restrictOwnAudio: true,
         suppressLocalAudioPlayback: false,
         echoCancellation: false, noiseSuppression: false, autoGainControl: false
       } : false,
       systemAudio: audio ? 'include' : 'exclude',
-      selfBrowserSurface: 'exclude'
+      windowAudio: audio ? 'window' : 'exclude',
+      selfBrowserSurface: 'exclude',
+      surfaceSwitching: 'include'
     });
   } catch (e) {
-    if (e?.name !== 'NotAllowedError') toast('Não foi possível capturar a tela.', 'error');
+    const text = screenErrorText(e, Date.now() - asked);
+    if (text) toast(text, 'error'); else toast('Transmissão cancelada.');
     return;
   }
-  // segurança contra eco: só manda o som do PC se as vozes da call foram de fato removidas.
-  // O Chromium marca a captura "sem o próprio app" pelo dispositivo loopbackWithoutChrome
-  // (ativado pela restrição restrictOwnAudio); em Electron o handler só aceita "loopback",
-  // então conferimos aqui o dispositivo/faixa resultante antes de compartilhar o áudio.
+  const video = stream.getVideoTracks()[0];
+  const drop = () => stream.getTracks().forEach(t => t.stop());
+  // saiu ou trocou de sala enquanto escolhia
+  if (!video || !voice.channelId || voice.channelId !== room) return drop();
+  // Contra eco: o som só vai se as vozes da chamada ficaram mesmo de fora. Uma aba do navegador
+  // nunca contém o som deste app; tela e janela precisam da confirmação do próprio navegador.
   const at = stream.getAudioTracks()[0];
   if (at) {
-    const settings = at.getSettings ? at.getSettings() : {};
-    const devId = String(settings.deviceId || '');
-    const label = String(at.label || '');
-    const clean = /loopback\s*without\s*chrome/i.test(devId) || /without[\s_-]*chrome/i.test(devId)
-      || /without[\s_-]*chrome/i.test(label) || settings.restrictOwnAudio === true;
+    const settings = at.getSettings?.() || {};
+    const surface = video.getSettings?.().displaySurface;
+    const clean = settings.restrictOwnAudio === true || surface === 'browser'
+      || /without[\s_-]*chrome/i.test(`${settings.deviceId || ''} ${at.label || ''}`);
     if (!clean) {
       stream.removeTrack(at);
       at.stop();
-      toast('Não deu para separar as vozes da call do som do PC neste computador. A transmissão segue sem som para ninguém ouvir a própria voz de volta.', 'error');
+      toast('Não deu para separar as vozes da chamada do som do PC neste computador. A transmissão segue sem som, para ninguém ouvir a própria voz de volta.', 'error');
+    } else if (surface !== 'browser' && await audioEngine.hearsItself(at)) {
+      stream.removeTrack(at);
+      at.stop();
+      toast('A transmissão segue sem som: outro programa de áudio (como o FxSound) está repetindo as vozes da chamada. Feche esse programa, ou escolha seus fones em Configurações > Voz e vídeo > Saída de áudio, e transmita de novo.', 'error');
     }
-  } else if (audio && !window.electronAPI) {
-    toast('O navegador não liberou o som. Na janela de escolha, marque "Compartilhar áudio".', 'error');
+  } else if (audio) {
+    toast('A transmissão começou sem som. Para enviar, marque a opção de compartilhar áudio na janela de escolha.', 'error');
   }
-  if (!voice.channelId) { stream.getTracks().forEach(t => t.stop()); return; }
+  if (video.readyState !== 'live' || voice.channelId !== room) return drop(); // parou ou saiu durante a checagem
+  stopScreenShare({ notify: false }); // uma transmissão por vez
   voice.screenStream = stream;
   voice.screenQuality = quality;
-  stream.getVideoTracks()[0].contentHint = quality.fps >= 60 ? 'motion' : 'detail';
-  stream.getVideoTracks()[0].onended = () => stopScreenShare();
-  startAdaptiveQuality();
+  for (const p of voice.peers.values()) p.drop = p.bad = p.good = 0;
+  video.contentHint = preferSmooth(quality) ? 'motion' : 'detail';
+  // "Parar de compartilhar" na barra do sistema, ou a janela transmitida foi fechada
+  video.onended = () => { if (voice.screenStream === stream) { stopScreenShare(); toast('Transmissão encerrada.'); } };
   // avisa os outros ANTES de mandar as faixas, para eles saberem que o áudio é da transmissão
-  await rpc('voice:update', {
+  const res = await rpc('voice:update', {
     streaming: true, streamId: stream.id,
     quality: { height: quality.h, fps: quality.fps, bitrate: effectiveBitrate(quality) }
   });
+  if (voice.screenStream !== stream) return;
+  if (!res.ok) return stopScreenShare({ notify: res.error === 'timeout' }); // o servidor recusou: não envia nada
+  startAdaptiveQuality();
   for (const p of voice.peers.values()) addScreenTracks(p.pc);
   renderVideoTile('local', S.me.id, stream, true);
   renderVoicePanel();
@@ -590,54 +683,37 @@ function addScreenTracks(pc) {
     if (pc.getSenders().some(s => s.track === t)) continue;
     pc.addTrack(t, stream);
   }
-  if (voice.screenQuality) applyScreenQuality(voice.screenQuality, { constraints: false });
+  tuneScreenSenders();
 }
 
-// Adapta a transmissão à rede: se houver perda ou fila crescendo, derruba um nível;
-// quando estiver estável por um tempo, sobe de volta (nunca acima do plano do usuário).
+// Adapta a transmissão à rede de cada pessoa: com perda ou atraso alto, ela recebe um degrau a menos;
+// depois de uns 20 s estável, sobe de volta. A escolha de quem transmite nunca é alterada.
 let adaptiveTimer = null;
 async function sampleScreenQuality() {
-  if (!voice.screenStream) return;
-  const q = voice.screenQuality || QUALITIES[1];
-  const track = voice.screenStream.getVideoTracks()[0];
-  let loss = 0, rtt = 0, sends = 0;
+  const track = voice.screenStream?.getVideoTracks()[0];
+  if (!track) return;
+  const steps = allowedQualities().filter(x => !x.locked).findIndex(x => x.id === voice.screenQuality?.id);
+  let changed = false;
   for (const p of voice.peers.values()) {
-    for (const s of p.pc.getSenders()) {
-      if (s.track !== track) continue;
-      sends++;
-      try {
-        const st = await s.getStats();
-        st.forEach(r => {
-          if (r.type === 'outbound-rtp' && !r.isRemote) {
-            const packets = Number(r.packetsSent || 0) + Number(r.packetsDiscarded || 0);
-            if (packets > 0) loss += (Number(r.packetsLost || 0) / packets) * 100;
-          }
-          if (r.type === 'candidate-pair' && r.state === 'succeeded') rtt = Math.max(rtt, Number(r.currentRoundTripTime || 0) * 1000);
-        });
-      } catch {}
-    }
+    const sender = p.pc.getSenders().find(s => s.track === track);
+    if (!sender) continue;
+    let loss = 0, rtt = 0, seen = false;
+    try {
+      (await sender.getStats()).forEach(r => {
+        if (r.type !== 'remote-inbound-rtp') return;
+        seen = true;
+        loss = Math.max(loss, Number(r.fractionLost) || 0);
+        rtt = Math.max(rtt, Number(r.roundTripTime) || 0);
+      });
+    } catch {}
+    if (!seen) continue;
+    if (loss > 0.08 || rtt > 0.6) { p.bad++; p.good = 0; }
+    else if (loss < 0.02 && rtt < 0.3) { p.good++; p.bad = 0; }
+    else p.bad = p.good = 0;
+    if (p.bad >= 2 && p.drop < steps) { p.drop++; p.bad = 0; changed = true; }
+    if (p.good >= 4 && p.drop > 0) { p.drop--; p.good = 0; changed = true; }
   }
-  if (!sends) return;
-  loss /= sends;
-  const options = allowedQualities().filter(x => !x.locked);
-  const idx = options.findIndex(x => x.id === q.id);
-  if (idx < 0) return;
-  if ((loss > 8 || rtt > 400) && idx > 0 && !q.adaptiveDownAt) {
-    q.adaptiveDownAt = Date.now();
-    const next = options[idx - 1];
-    toast(`Rede instável: transmissão ajustada para ${next.label}.`);
-    safeSet('dgr_stream_q', next.id);
-    applyScreenQuality(next, { constraints: false });
-  } else if (loss < 2 && rtt < 150 && idx < options.length - 1) {
-    q.adaptiveUpAt = q.adaptiveUpAt || Date.now();
-    if (Date.now() - q.adaptiveUpAt > 20000) {
-      const next = options[idx + 1];
-      safeSet('dgr_stream_q', next.id);
-      applyScreenQuality(next, { constraints: false });
-    }
-  } else {
-    q.adaptiveUpAt = 0;
-  }
+  if (changed) tuneScreenSenders();
 }
 function startAdaptiveQuality() {
   clearInterval(adaptiveTimer);
@@ -653,6 +729,7 @@ function stopScreenShare({ notify = true } = {}) {
   if (!stream) return;
   stopAdaptiveQuality();
   voice.screenStream = null;
+  voice.screenQuality = null;
   const tracks = stream.getTracks();
   tracks.forEach(t => t.stop());
   for (const p of voice.peers.values()) {
@@ -752,7 +829,8 @@ document.addEventListener('fullscreenchange', () => {
 });
 
 function removeVideoTile(id) {
-  $(`#tile-${CSS.escape(id)}`)?.remove();
+  const tile = $(`#tile-${CSS.escape(id)}`);
+  if (tile) { tile.querySelector('video').srcObject = null; tile.remove(); }
   renderStage();
 }
 

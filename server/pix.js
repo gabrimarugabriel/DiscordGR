@@ -5,10 +5,22 @@
 // (https://www.nayuki.io/page/qr-code-generator-library), licença MIT.
 // Copyright (c) Project Nayuki. Permissão concedida conforme os termos da MIT.
 
+const crypto = require('crypto');
+const { env } = require('./ambiente');
+
 const PIX_KEY = 'bmarinalva234@gmail.com';
-const MERCHANT_NAME = 'Zênite GR';
-const MERCHANT_CITY = 'Sao Paulo';
+const GUI = 'br.gov.bcb.pix'; // identificador do arranjo Pix, exigido pelo Banco Central
 const ORDER_TTL_MS = 60 * 60 * 1000; // 60 minutos
+
+// Campos 59 e 60 do BR Code: sem acento, com limite de tamanho.
+function sanitize(value, max) {
+  return String(value ?? '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Za-z0-9 .-]/g, ' ')
+    .replace(/\s+/g, ' ').trim().slice(0, max).trim();
+}
+const MERCHANT_NAME = sanitize(env('PIX_NOME'), 25) || 'Joao Gabriel A Sartori';
+const MERCHANT_CITY = sanitize(env('PIX_CIDADE'), 15) || 'Unai';
 
 function tlv(id, value) {
   const v = String(value);
@@ -28,23 +40,26 @@ function crc16(payload) {
   return crc.toString(16).toUpperCase().padStart(4, '0');
 }
 
-function sanitize(value, max) {
-  return String(value || '')
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^A-Za-z0-9 .-]/g, ' ')
-    .replace(/\s+/g, ' ').trim().slice(0, max) || 'Zenite GR';
+// Identificador do pedido no Pix (campo 62-05): aparece no extrato de quem recebe.
+// O Banco Central só aceita letras e números, até 25 caracteres.
+const TXID_PREFIX = { lite: 'NITELITE', plus: 'NITEPRO', ultra: 'NITEULTRA' };
+function makeTxid(tier) {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const code = Array.from(crypto.randomBytes(10), b => alphabet[b % alphabet.length]).join('');
+  return (TXID_PREFIX[tier] || 'NITEGR') + code;
 }
+const validTxid = (v) => /^[A-Za-z0-9]{1,25}$/.test(String(v || ''));
 
-// Monta o payload copia-e-cola. orderId é curto e alfanumérico.
-function buildPayload({ key = PIX_KEY, name = MERCHANT_NAME, city = MERCHANT_CITY, amount, orderId } = {}) {
-  const merchant = tlv('00', key) + tlv('01', sanitize(city, 15)) + tlv('02', sanitize(name, 25));
+// Monta o "copia e cola" de um QR estático com valor (sem o campo 01, que é do QR de uso único).
+function buildPayload({ key = PIX_KEY, name = MERCHANT_NAME, city = MERCHANT_CITY, amount, txid } = {}) {
   const value = Number(amount);
-  let payload = tlv('00', '01') + tlv('01', '12') + tlv('26', merchant) +
-    tlv('52', '0000') + tlv('53', '986');
-  if (Number.isFinite(value) && value > 0) payload += tlv('54', value.toFixed(2));
-  payload += tlv('58', 'BR') + tlv('59', sanitize(name, 25)) + tlv('60', sanitize(city, 15));
-  payload += tlv('62', tlv('05', String(orderId || '').slice(0, 25)));
-  payload += '6304';
+  if (!Number.isFinite(value) || value <= 0) throw new Error('Valor do Pix inválido');
+  if (!validTxid(txid)) throw new Error('Identificador do Pix inválido');
+  const payload = tlv('00', '01')
+    + tlv('26', tlv('00', GUI) + tlv('01', key))
+    + tlv('52', '0000') + tlv('53', '986') + tlv('54', value.toFixed(2)) + tlv('58', 'BR')
+    + tlv('59', sanitize(name, 25) || MERCHANT_NAME) + tlv('60', sanitize(city, 15) || MERCHANT_CITY)
+    + tlv('62', tlv('05', txid)) + '6304';
   return payload + crc16(payload);
 }
 
@@ -257,4 +272,4 @@ function qrSvg(text, { scale = 6, margin = 4, dark = '#171320', light = '#ffffff
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${dim} ${dim}" width="${dim}" height="${dim}" role="img" aria-label="QR Code do Pix"><rect width="${dim}" height="${dim}" fill="${light}"/><g fill="${dark}">${rects}</g></svg>`;
 }
 
-module.exports = { PIX_KEY, MERCHANT_NAME, MERCHANT_CITY, ORDER_TTL_MS, buildPayload, crc16, makeQr, qrSvg, sanitize };
+module.exports = { PIX_KEY, GUI, MERCHANT_NAME, MERCHANT_CITY, ORDER_TTL_MS, makeTxid, validTxid, buildPayload, crc16, makeQr, qrSvg, sanitize };

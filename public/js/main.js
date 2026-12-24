@@ -14,6 +14,7 @@ function bootApp(data) {
   S.fileLimitMB = data.me.fileLimitMB || data.fileLimitMB || 500;
   S.installer = data.installer;
   S.installerHash = data.installerHash;
+  S.release = data.release || '';
   // sistema de atualização: guarda a versão com que esta tela foi carregada
   if (!S.loadedVersion) S.loadedVersion = data.appVersion;
   else if (data.appVersion !== S.loadedVersion) updateAvailable();
@@ -42,7 +43,7 @@ function bootApp(data) {
     renderAll();
     offerVoiceRejoin();
   }
-  if (Object.keys(chat.outbox).length) setTimeout(flushOutbox, 400);
+  if (myOutbox().length) setTimeout(flushOutbox, 400);
   if (S.me.password.mode === 'temp' && S.me.password.expiresAt - Date.now() < 2 * 86400000) {
     toast(`Sua senha temporária vence ${fmtRelative(S.me.password.expiresAt)}. Troque em Configurações › Conta e segurança.`, 'error');
   }
@@ -86,12 +87,16 @@ function goHome(tab) {
   renderAll();
 }
 
+// Em tela estreita o painel cobre a conversa: ali ele só abre quando a pessoa pede.
+const narrowScreen = () => innerWidth <= 960;
+const defaultServerPanel = () => (narrowScreen() || safeGet('dgr_members_panel') === '0' ? null : 'members');
+
 function openServer(serverId) {
   const srv = S.servers.find(s => s.id === serverId);
   if (!srv) return goHome();
   S.view = 'server';
   S.activeServerId = serverId;
-  if (S.panel !== 'members') S.panel = safeGet('dgr_members_panel') === '0' ? null : 'members';
+  S.panel = defaultServerPanel();
   saveLastView();
   const remembered = srv.channels.find(c => c.id === S.lastChannelByServer[serverId] && c.type !== 'voice');
   const first = remembered || srv.channels.find(c => c.type !== 'voice');
@@ -103,7 +108,8 @@ function openShop() { S.view = 'shop'; S.activeServerId = null; S.activeChannelI
 function openGR() { S.view = 'gr'; S.activeServerId = null; S.activeChannelId = null; S.panel = null; leaveChannelRoom(); renderAll(); }
 function openAdmin() { if (!S.me?.isPlatformAdmin) return; S.view = 'admin'; S.activeServerId = null; S.activeChannelId = null; S.panel = null; leaveChannelRoom(); renderAll(); }
 
-function renderAll() {
+// background = chamada por evento do servidor, não por clique de quem está usando
+function renderAll({ background = false } = {}) {
   if (!S.ready) return;
   renderRail();
   renderSidebar();
@@ -112,7 +118,11 @@ function renderAll() {
   renderVoicePanel();
   if (S.view === 'shop') { showView('shop'); renderShop(); }
   else if (S.view === 'gr') { showView('gr'); renderGR(); }
-  else if (S.view === 'admin') { showView('admin'); renderAdmin(); }
+  else if (S.view === 'admin') {
+    showView('admin');
+    // um evento qualquer não pode apagar o que a equipe está digitando no painel
+    if (!background || !$('#adm-body')?.childElementCount) renderAdmin();
+  }
   else if (S.activeChannelId) { showView('chat'); renderComposerState(); }
   else if (S.view === 'home') { showView('home'); renderHome(); }
   else { showView('home'); $('#view-home').innerHTML = emptyState('hash', 'Nenhum canal por aqui', 'Crie um canal de texto nas opções do servidor.'); }
@@ -121,7 +131,7 @@ function renderAll() {
 }
 
 function emptyState(ic, title, text, action = '') {
-  return `<div class="empty">${icon(ic, 40)}<h3>${esc(title)}</h3><p class="muted">${esc(text)}</p>${action}</div>`;
+  return `<div class="empty">${DESENHOS[{ users: 'gato', clock: 'cafe' }[ic] || 'planta']}<h3>${esc(title)}</h3><p class="muted">${esc(text)}</p>${action}</div>`;
 }
 
 // ---------------- barra de servidores ----------------
@@ -149,7 +159,8 @@ function renderRail() {
     const u = serverUnread(s.id);
     const inVoice = voice.channelId && s.channels.some(c => c.id === voice.channelId);
     return `<button class="rail-srv ${S.activeServerId === s.id ? 'active' : ''} ${u.count ? 'unread' : ''}" data-server="${esc(s.id)}" title="${esc(s.name)}">
-      ${s.icon ? `<img src="${esc(asset(s.icon))}" alt="" />` : `<span>${esc(initials(s.name))}</span>`}
+      ${s.icon ? `<img src="${esc(asset(s.icon))}" alt="" loading="lazy" decoding="async" />` : `<span class="rail-ini">${esc(initials(s.name))}</span>`}
+      <span class="rail-name">${esc(s.name)}</span>
       ${u.mention ? `<span class="pill-badge">${u.mention}</span>` : ''}
       ${inVoice ? `<span class="rail-voice">${icon('volume-2', 11)}</span>` : ''}
     </button>`;
@@ -182,10 +193,7 @@ function renderSidebar() {
   const incoming = (S.me.incoming || []).length;
   $('#side-body').innerHTML = `
     <div class="side-item nav ${S.view === 'home' && !S.activeChannelId ? 'active' : ''}" data-act="home">${icon('users', 19)}<span>Amigos</span>${incoming ? `<span class="pill-badge">${incoming}</span>` : ''}</div>
-    <div class="side-item nav ${S.view === 'shop' ? 'active' : ''}" data-act="shop">${icon('shopping-bag', 19)}<span>Loja</span></div>
-    <div class="side-item nav ${S.view === 'gr' ? 'active' : ''}" data-act="gr">${icon('gem', 19)}<span>GR</span>${S.me.grInfo.tier !== 'none' ? '<span class="gr-chip">ativo</span>' : ''}</div>
-    ${S.me.isPlatformAdmin ? `<div class="side-item nav adm ${S.view === 'admin' ? 'active' : ''}" data-act="admin">${icon('diamond', 19)}<span>ADM</span></div>` : ''}
-    <div class="side-section"><span>Mensagens diretas</span><button class="ghost-icon xs" data-act="new-group" title="Criar grupo">${icon('plus', 15)}</button></div>
+    <div class="side-section"><span>Papos</span><button class="ghost-icon xs" data-act="new-group" title="Criar grupo">${icon('plus', 15)}</button></div>
     ${dmRows || groupRows ? groupRows + dmRows : '<p class="side-empty">Suas conversas aparecem aqui. Abra o perfil de um amigo e mande uma mensagem.</p>'}`;
 }
 
@@ -232,8 +240,8 @@ function renderTopbar() {
   const mobileBtn = '<button id="btn-mobile-menu" data-act="mobile-menu" aria-label="Abrir canais" title="Canais">☰</button>';
   const withMenu = (html) => mobileBtn + html;
   if (S.view === 'shop') { bar.innerHTML = withMenu(`<div class="tb-title">${icon('shopping-bag', 20)}<h1>Loja</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`); return; }
-  if (S.view === 'admin') { bar.innerHTML = withMenu(`<div class="tb-title">${icon('diamond', 20)}<h1>Painel ADM</h1><span class="tb-topic">Só a equipe ADM do Zênite GR vê esta área</span></div>`); return; }
-  if (S.view === 'gr') { bar.innerHTML = withMenu(`<div class="tb-title">${icon('gem', 20)}<h1>GR</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`); return; }
+  if (S.view === 'admin') { bar.innerHTML = withMenu(`<div class="tb-title">${icon('diamond', 20)}<h1>Painel ADM</h1><span class="tb-topic">Só a equipe ADM do NiteGR vê esta área</span></div>`); return; }
+  if (S.view === 'gr') { bar.innerHTML = withMenu(`<div class="tb-title">${icon('gem', 20)}<h1>Planos GR</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`); return; }
   const cid = S.activeChannelId;
   if (!cid) {
     if (S.view === 'home') {
@@ -306,7 +314,7 @@ function renderSidePanel() {
 
 function togglePanel(name) {
   S.panel = S.panel === name ? null : name;
-  if (name === 'members' && S.view === 'server') safeSet('dgr_members_panel', S.panel ? '1' : '0');
+  if (name === 'members' && S.view === 'server' && !narrowScreen()) safeSet('dgr_members_panel', S.panel ? '1' : '0');
   renderTopbar();
   renderSidePanel();
 }
@@ -326,11 +334,23 @@ function showConnBanner(text, canRetry = true) {
 }
 function hideConnBanner() { $('#conn-banner')?.remove(); }
 
-let renderQueued = false;
-function queueRender(fn = renderAll) {
-  if (renderQueued || !S.ready) return;
-  renderQueued = true;
-  requestAnimationFrame(() => { renderQueued = false; if (S.ready) fn(); });
+// Junta os pedidos de desenho num quadro só. Com a janela oculta o navegador não chama o quadro,
+// então nada é desenhado até ela voltar.
+const renderBackground = () => renderAll({ background: true });
+const renderLists = () => { renderRail(); renderSidebar(); };
+const renderProfiles = () => { renderLists(); renderTopbar(); renderMeBar(); renderSidePanel(); if (S.activeChannelId) renderMessages(); if (S.view === 'home' && !S.activeChannelId) renderHome(); };
+const renderVoiceLists = () => { renderLists(); if (S.view === 'home' && !S.activeChannelId) renderHome(); };
+const renderCatalog = () => { if (S.view === 'shop') renderShop(); if (S.view === 'gr') renderGR(); if (S.activeChannelId) renderMessages(); renderSidePanel(); };
+const renderQueue = new Set();
+function queueRender(fn = renderBackground) {
+  if (!S.ready) return;
+  renderQueue.add(fn);
+  if (renderQueue.size > 1) return;
+  requestAnimationFrame(() => {
+    const fns = Array.from(renderQueue);
+    renderQueue.clear();
+    if (S.ready) for (const f of fns) f();
+  });
 }
 
 function bindSocketEvents(sock) {
@@ -366,7 +386,7 @@ function bindSocketEvents(sock) {
   });
   sock.on('profile:update', (p) => {
     S.profiles[p.id] = p;
-    queueRender(() => { renderRail(); renderSidebar(); renderTopbar(); renderMeBar(); renderSidePanel(); if (S.activeChannelId) renderMessages(); if (S.view === 'home' && !S.activeChannelId) renderHome(); });
+    queueRender(renderProfiles);
   });
   sock.on('wallet:update', ({ points, added, reason }) => {
     if (!S.me) return;
@@ -404,21 +424,22 @@ function bindSocketEvents(sock) {
     const p = prof(fromId);
     toast(`${p.displayName} #${fromId} quer ser seu amigo.`);
     if (S.me.status !== 'dnd') audioEngine.playTone('mention');
-    desktopNotify('Pedido de amizade', `${p.displayName} #${fromId} quer ser seu amigo.`);
+    desktopNotify('Pedido de amizade', `${p.displayName} #${fromId} quer ser seu amigo.`, () => goHome('pending'));
   });
   sock.on('app:notify', ({ text }) => {
     toast(text);
-    desktopNotify('Zênite GR', text);
+    desktopNotify('NiteGR', text);
   });
   sock.on('app:version', ({ version, force }) => { if (force || version !== S.loadedVersion) updateAvailable(force); });
   sock.on('app:announcement', (a) => { S.announcement = a; renderAnnouncement(); });
   sock.on('app:notice', showNotice);
+  sock.on('app:ligacao', receberLigacao);
   sock.on('auth:banned', (ban) => { S.authTerminated = true; voiceHardReset(); showBanScreen(ban); });
   sock.on('admin:flag', ({ text }) => { if (S.me?.isPlatformAdmin) toast(text, 'error'); });
   sock.on('shop:catalog', (shop) => {
     S.shop = shop;
     applyCatalogStyles();
-    queueRender(() => { if (S.view === 'shop') renderShop(); if (S.activeChannelId) renderMessages(); renderSidePanel(); });
+    queueRender(renderCatalog);
   });
   sock.on('pix:update', () => {
     // pedido Pix mudou de status (pago, aprovado, recusado, expirado)
@@ -542,10 +563,9 @@ function setupIdle() {
 }
 
 function applyAppearance() {
-  const theme = safeGet('dgr_theme') || 'dark';
-  document.documentElement.dataset.theme = theme;
-  document.documentElement.dataset.density = safeGet('dgr_density') || 'cozy';
-  document.documentElement.style.setProperty('--font-scale', safeGet('dgr_font_scale') || '1');
+  niteAparencia.aplicar();
+  const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg0').trim();
+  if (bg) $('meta[name=theme-color]')?.setAttribute('content', bg);
 }
 
 // ---------------- início ----------------
@@ -555,7 +575,7 @@ document.addEventListener('DOMContentLoaded', () => {
   try {
     if (sessionStorage.getItem('dgr_after_update') === '1') {
       sessionStorage.removeItem('dgr_after_update');
-      setTimeout(() => toast('Zênite GR atualizado. Sua conta e suas conversas continuaram aqui.'), 900);
+      setTimeout(() => toast('NiteGR atualizado. Sua conta e suas conversas continuaram aqui.'), 900);
     }
   } catch {}
   initAuth();
@@ -573,7 +593,7 @@ document.addEventListener('DOMContentLoaded', () => {
 // ---------------- sistema de atualização ----------------
 let updateTimer = null, updateSnoozeUntil = 0;
 function canAutoReload() {
-  return S.socket?.connected && !S.pendingRpc && !Object.keys(chat.outbox).length &&
+  return S.socket?.connected && !S.pendingRpc && !myOutbox().length &&
     !voice.channelId && !$('#composer-input').value.trim() && !modalStack.length && !chat.uploads.length && !chat.recorder;
 }
 function doReload() {
@@ -582,7 +602,7 @@ function doReload() {
 }
 function updateAvailable(force = false) {
   S.updatePending = true;
-  if (force && !voice.channelId && S.socket?.connected && !S.pendingRpc && !Object.keys(chat.outbox).length) return doReload();
+  if (force && !voice.channelId && S.socket?.connected && !S.pendingRpc && !myOutbox().length) return doReload();
   renderUpdateBar();
 }
 function renderUpdateBar() {
@@ -592,7 +612,7 @@ function renderUpdateBar() {
   const auto = canAutoReload() && Date.now() > updateSnoozeUntil;
   let left = 15;
   const draw = () => {
-    bar.innerHTML = `${icon('refresh-cw', 16)}<span>${auto ? `Nova versão do Zênite GR. Atualizando em ${left}s…` : voice.channelId ? 'Nova versão do Zênite GR. Ela entra quando você sair da call.' : 'Nova versão do Zênite GR disponível.'}</span>
+    bar.innerHTML = `${icon('refresh-cw', 16)}<span>${auto ? `Nova versão do NiteGR. Atualizando em ${left}s…` : voice.channelId ? 'Nova versão do NiteGR. Ela entra quando você sair da call.' : 'Nova versão do NiteGR disponível.'}</span>
       <button class="btn sm primary" id="upd-now">Atualizar agora</button>${auto ? '<button class="btn sm" id="upd-later">Depois</button>' : ''}`;
     $('#upd-now').onclick = doReload;
     const later = $('#upd-later');
@@ -614,15 +634,15 @@ function compareVersions(a, b) {
 }
 // o app instalado (casca) está velho? avisa para baixar o instalador novo
 function checkShellVersion(minShell) {
-  if (!window.electronAPI || !minShell || $('#shell-bar')) return;
-  if (compareVersions(window.electronAPI.shellVersion, minShell) >= 0) return;
+  if (!appShell?.shellVersion || !minShell || $('#shell-bar')) return;
+  if (compareVersions(appShell.shellVersion, minShell) >= 0) return;
   const bar = document.createElement('div');
   bar.id = 'shell-bar';
   bar.className = 'update-bar shell';
   bar.innerHTML = `${icon('download', 16)}<span>Tem uma versão nova do aplicativo para instalar.${S.installerHash ? ` <span class="muted small">SHA-256: <code>${esc(S.installerHash.slice(0, 16))}…</code> <button class="link" id="shell-hash">copiar</button></span>` : ''}</span>${S.installer ? `<a class="btn sm primary" href="${esc(S.serverUrl + S.installer)}" target="_blank" rel="noopener">Baixar instalador</a>` : ''}<button class="ghost-icon xs" id="shell-close">${icon('x', 14)}</button>`;
   document.body.appendChild(bar);
   $('#shell-close').onclick = () => bar.remove();
-  if (S.installerHash && $('#shell-hash')) $('#shell-hash').onclick = () => copyText(S.installerHash, 'SHA-256 copiado. Confira no arquivo baixado com: certutil -hashfile instalador.exe SHA256');
+  if (S.installerHash && $('#shell-hash')) $('#shell-hash').onclick = () => copyText(S.installerHash, 'SHA-256 copiado. Confira no arquivo baixado com: certutil -hashfile NiteGR.exe SHA256');
 }
 
 // ---------------- comunicados e avisos da equipe ----------------
@@ -637,10 +657,67 @@ function renderAnnouncement() {
   $('.main').prepend(bar);
   $('#announce-close').onclick = () => { safeSet('dgr_announce_seen', a.id); bar.remove(); };
 }
+// ligação de aviso: toca como um telefone e, ao atender, uma voz conta o que quebrou
+function receberLigacao(l) {
+  if ($('#ligacao')) return;
+  const el = document.createElement('div');
+  el.id = 'ligacao';
+  el.className = 'ligacao tocando';
+  el.setAttribute('role', 'alertdialog');
+  el.setAttribute('aria-label', 'NiteGR está ligando');
+  el.innerHTML = `<div class="lig-card"><span class="lig-foto"><img src="/icon.svg" alt="" /></span>
+    <h2>NiteGR</h2><p class="lig-estado">está te ligando…</p><div class="lig-texto hidden"><b>${esc(l.titulo)}</b><p>${esc(l.fala)}</p>${l.detalhe ? `<code>${esc(l.detalhe)}</code>` : ''}</div>
+    <div class="lig-acoes"><button class="round-btn lig-nao" title="Recusar">${icon('phone-off', 24)}</button><button class="round-btn lig-sim" title="Atender">${icon('phone', 24)}</button></div></div>`;
+  document.body.appendChild(el);
+  const voz = window.speechSynthesis;
+  const toca = () => { if (S.me?.status !== 'dnd') audioEngine.playTone('ligacao'); navigator.vibrate?.([350, 150, 350]); };
+  toca();
+  const toque = setInterval(toca, 2600);
+  const fim = () => { clearInterval(toque); clearTimeout(desiste); navigator.vibrate?.(0); voz?.cancel(); el.remove(); };
+  const desiste = setTimeout(() => { fim(); showNotice({ text: `Ligação perdida: ${l.titulo}.${l.detalhe ? '\n' + l.detalhe : ''}`, from: 'NiteGR' }); }, 40000);
+  const falar = () => {
+    if (!voz) return;
+    voz.cancel();
+    const f = new SpeechSynthesisUtterance(`${l.titulo}. ${l.fala}`);
+    f.lang = 'pt-BR';
+    f.voice = voz.getVoices().find(v => /^pt[-_]BR/i.test(v.lang)) || null;
+    voz.speak(f);
+  };
+  $('.lig-nao', el).onclick = fim;
+  $('.lig-sim', el).onclick = (e) => {
+    if (!el.classList.contains('tocando')) return falar();
+    clearInterval(toque); clearTimeout(desiste); navigator.vibrate?.(0);
+    el.classList.remove('tocando');
+    $('.lig-estado', el).textContent = voz ? 'em ligação' : 'este aparelho não tem voz automática; leia o recado';
+    $('.lig-texto', el).classList.remove('hidden');
+    e.currentTarget.innerHTML = icon('volume-2', 24);
+    e.currentTarget.title = 'Ouvir de novo';
+    $('.lig-nao', el).title = 'Desligar';
+    falar();
+  };
+  $('.lig-sim', el).focus();
+  desktopNotify('NiteGR está te ligando', l.titulo);
+}
 function showNotice(n) {
   openModal({
-    title: 'Aviso da equipe do Zênite GR', size: 'sm',
+    title: 'Aviso da equipe do NiteGR', size: 'sm',
     body: `<p style="white-space:pre-wrap">${esc(n.text)}</p><p class="muted small" style="margin-top:12px">${esc(n.from || 'Equipe')} · ${esc(fmtStamp(n.createdAt))}</p>`,
     actions: [{ label: 'Entendi', kind: 'primary' }]
   });
 }
+
+// ---------------- luz que segue o mouse na borda dos botões ----------------
+let luzEvento = null;
+document.addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse' || document.documentElement.dataset.effects !== 'full') return;
+  if (!luzEvento) requestAnimationFrame(() => {
+    const ev = luzEvento;
+    luzEvento = null;
+    const el = ev.target.closest?.('button, a.btn, .tool');
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    el.style.setProperty('--mx', `${Math.round(ev.clientX - r.left)}px`);
+    el.style.setProperty('--my', `${Math.round(ev.clientY - r.top)}px`);
+  });
+  luzEvento = e;
+}, { passive: true });

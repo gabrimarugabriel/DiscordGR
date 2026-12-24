@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dgr-persist-'));
-process.env.DISCORDGR_DADOS = DIR;
+process.env.NITEGR_DADOS = process.env.DISCORDGR_DADOS = DIR;
 const database = require('../server/database');
 
 const ctx = { isAdmin: () => false, isBanned: () => false };
@@ -37,9 +37,7 @@ if (!p) throw new Error('SQLite indisponível neste Node.js');
 p.save(db);
 
 const checks = {
-  buscaHistorico: p.searchMessages('geral', 'AGULHA_UNICA', 20).some(m => m.id === 'm000001'),
-  buscaSemAcento: p.searchMessages('geral', 'acao', 20).some(m => m.id === 'm000002'),
-  buscaEditada: false
+  nadaMudouNadaGrava: p.save(db) === 0 && p.save(db, { full: true }) === 0
 };
 
 function measure(fn, n = 8) {
@@ -65,12 +63,13 @@ for (const m of db.messages.geral) {
 }
 db.messages.geral.splice(db.messages.geral.findIndex(m => m.id === ids.apagada), 1);
 p.save(db);
-checks.buscaEditada = p.searchMessages('geral', 'EDITADA', 10).some(m => m.id === ids.editada);
 p.close();
 
 p = database.createPersistence(ctx);
 {
-  const list = p.load().db.messages.geral;
+  const reopened = p.load().db;
+  checks.reabrirNaoRegrava = p.save(reopened) === 0;
+  const list = reopened.messages.geral;
   const byId = new Map(list.map(m => [m.id, m]));
   Object.assign(checks, {
     edicao: byId.get(ids.editada)?.content === 'EDITADA',
@@ -94,10 +93,43 @@ p = database.createPersistence(ctx);
   Object.assign(checks, {
     poda: list.length === 5000 && list.some(m => m.id === ids.editada),
     canalRemovido: !loaded.messages.temp,
-    indiceAposPoda: !p.searchMessages('geral', 'AGULHA_UNICA', 20).some(m => m.id === 'm000001'),
+    podaTiraAsAntigas: !list.some(m => m.id === 'm000001'),
     ordem: list.every((m, i) => i === 0 || m.id >= list[i - 1].id || m.id.startsWith('nova')),
     pixOrdersPersistem: loaded.meta?.pixOrders?.some(o => o.id === 'pix-teste' && o.status === 'under_review' && o.paidAt === 2)
   });
+}
+// apaga e acrescenta no mesmo intervalo, com o tamanho igual: as duas mudanças chegam ao disco
+{
+  const live = p.load().db;
+  p.save(live);
+  const g = live.messages.geral;
+  const removed = g.splice(100, 1)[0].id;
+  g.push({ id: 'troca', channelId: 'geral', authorId: '1', content: 'entrou', createdAt: 5 });
+  p.save(live);
+  const seen = p.load().db.messages.geral;
+  checks.trocaMesmoTamanho = seen.length === g.length && !seen.some(m => m.id === removed) && seen.some(m => m.id === 'troca');
+
+  // gravação que falha no meio: o que foi apagado da memória não pode voltar depois
+  const other = require('node:sqlite').DatabaseSync;
+  const lock = new other(p.path);
+  lock.exec("CREATE TRIGGER falha BEFORE INSERT ON sessoes BEGIN SELECT RAISE(ABORT, 'disco cheio (teste)'); END");
+  const gone = g.pop().id;
+  g[0].content = 'mudou durante a falha';
+  p.markMessage('geral', g[0].id);
+  live.sessions.s1 = { uid: '1', expiresAt: 1 };
+  live.shopItems = [];
+  let failed = false;
+  try { p.save(live); } catch { failed = true; }
+  lock.exec('DROP TRIGGER falha');
+  lock.close();
+  p.save(live);
+  const after = p.load().db;
+  checks.falhaNaoRessuscita = failed && !after.messages.geral.some(m => m.id === gone)
+    && after.messages.geral[0].content === 'mudou durante a falha' && !!after.sessions.s1;
+}
+{
+  const name = p.backup('teste');
+  checks.nomeDoBackup = /^nitegr-.*-teste\.db$/.test(name) && p.listBackups()[0] === name;
 }
 p.close();
 
