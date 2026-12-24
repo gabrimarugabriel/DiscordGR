@@ -718,7 +718,7 @@ function doReload() {
 }
 function updateAvailable(force = false) {
   S.updatePending = true;
-  if (force && !voice.channelId && S.socket?.connected && !S.pendingRpc && !myOutbox().length) return doReload();
+  if (force && !voice.channelId && !chamada.atual && S.socket?.connected && !S.pendingRpc && !myOutbox().length) return doReload();
   renderUpdateBar();
 }
 function renderUpdateBar() {
