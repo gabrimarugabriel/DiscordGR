@@ -172,6 +172,8 @@ const resumo = (m) => `volume ouvido ${m.a.som.toFixed(3)}/${m.b.som.toFixed(3)}
     for (const nome of ['Dona', 'Ana', 'Beto', 'Caio', 'Duda', 'Edu']) contas.push(await conta(nome));
     const [, , , caio, duda, edu] = contas;
     for (const [x, y] of [[caio, duda], [duda, edu]]) { await chamar(x.s, 'friends:request', { id: y.id }); await chamar(y.s, 'friends:accept', { id: x.id }); }
+    // no servidor de suporte só fala quem aceitou as regras
+    for (const c of contas) await chamar(c.s, 'rules:accept', {});
     for (const c of contas.slice(0, 5)) c.s.close();
     [a, b] = await Promise.all([abrir(caio), abrir(duda)]);
     for (const p of [a, b]) await p.run(SEM_FILTRO);
