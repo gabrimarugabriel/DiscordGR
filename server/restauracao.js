@@ -133,6 +133,8 @@ const objeto = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const texto = (v) => typeof v === 'string';
 const idSimples = (v) => texto(v) && /^[\w:.-]{1,120}$/.test(v) && !v.includes('..') && v !== '__proto__';
 
+const numeroDeConta = (v) => texto(v) && /^\d{1,9}$/.test(v);
+
 // campo com o tipo errado volta ao valor padrão: um registro torto não pode derrubar o servidor depois
 function consertar(alvo, padrao) {
   for (const [k, v] of Object.entries(padrao)) {
@@ -171,17 +173,24 @@ const CONFERIR = {
     consertar(s, { members: {}, timeouts: {}, bans: [], auditLog: [], invites: [] });
     s.channels = s.channels.filter(c => objeto(c) && idSimples(c.id) && texto(c.name));
     s.roles = s.roles.filter(r => objeto(r) && idSimples(r.id) && Array.isArray(r.permissions));
+    if (s.invites) s.invites = s.invites.filter(i => objeto(i) && texto(i.code));
     for (const [k, v] of Object.entries(s.members || {})) if (!Array.isArray(v)) delete s.members[k];
     return true;
   },
   grupos: (g) => objeto(g) && idSimples(g.id) && Array.isArray(g.members),
   ideias(i) {
     if (!objeto(i) || !idSimples(i.id) || !texto(i.titulo)) return false;
-    if (!texto(i.uid)) i.uid = null;
-    i.votos = Array.isArray(i.votos) ? i.votos.filter(texto) : [];
+    if (!numeroDeConta(i.uid)) i.uid = null;
+    i.votos = Array.isArray(i.votos) ? [...new Set(i.votos.filter(numeroDeConta))] : [];
     if (!texto(i.texto)) i.texto = '';
     if (!texto(i.resposta)) i.resposta = '';
     if (!['aberta', 'fazendo', 'pronta', 'nao'].includes(i.situacao)) i.situacao = 'aberta';
+    return true;
+  },
+  // a tela Hoje conta os pedidos quando a equipe entra: um torto impediria o dono de entrar
+  pedidos_suporte(t) {
+    if (!objeto(t) || !idSimples(t.id) || !texto(t.title) || !texto(t.text) || !(numeroDeConta(t.uid) || objeto(t.visitante))) return false;
+    t.replies = Array.isArray(t.replies) ? t.replies.filter(r => objeto(r) && texto(r.text)) : [];
     return true;
   },
   // o id vira nome de arquivo: fora do formato, não entra
@@ -189,6 +198,7 @@ const CONFERIR = {
   moderacao: (f) => objeto(f) && /^[\w-]{1,80}$/.test(String(f.id)),
   config(v, chave) {
     if (!idSimples(chave)) return false;
+    if (chave === 'pixOrders' && Array.isArray(v)) v.splice(0, v.length, ...v.filter(objeto));
     if (['pixOrders', 'extraAdmins', 'hiddenItems'].includes(chave)) return Array.isArray(v);
     if (chave === 'nextUserId') return Number.isSafeInteger(v) && v > 0;
     if (chave === 'automod') return objeto(v) && ['sexual', 'gore'].every(k => v[k] === undefined || objeto(v[k]));

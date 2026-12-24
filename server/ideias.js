@@ -30,6 +30,7 @@ module.exports = function criarMural(s) {
     return titulo.length < 5 ? { erro: 'Escreva um título com pelo menos 5 letras.' } : { titulo, texto };
   }
   // O mural não cresce para sempre: saem primeiro as recusadas mais antigas, depois as prontas.
+  const temVaga = () => lista().length < MAXIMO || lista().some(i => ['nao', 'pronta'].includes(i.situacao));
   function abrirVaga() {
     if (lista().length < MAXIMO) return true;
     for (const sit of ['nao', 'pronta']) {
@@ -86,8 +87,9 @@ module.exports = function criarMural(s) {
       if (!s.adm(me.id)) {
         if (lista().filter(i => i.uid === me.id && i.situacao === 'aberta').length >= ABERTAS_POR_PESSOA) return fail('Você já tem 5 ideias abertas. Espere a equipe responder alguma delas.');
       }
-      if (!abrirVaga()) return fail('O mural está cheio. Vote nas ideias que já estão lá.');
+      if (!temVaga()) return fail('O mural está cheio. Vote nas ideias que já estão lá.');
       if (!s.adm(me.id) && !s.espera(`ideia:${me.id}`, INTERVALO)) return fail('Espere 10 minutos entre uma ideia e outra.');
+      abrirVaga(); // só depois de tudo conferido: um pedido recusado não pode tirar a ideia de ninguém
       return { ok: true, ideia: ver(guardar(me.id, novo), me), text: 'Sua ideia está no mural.' };
     }, { limit: 5, flush: true });
 
