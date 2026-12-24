@@ -325,7 +325,7 @@ function renderTopbar() {
   if (cid.startsWith('dm:')) {
     const other = dmOther(cid);
     bar.innerHTML = withMenu(`<div class="tb-title">${avatarHtml(other, 26, { status: true })}<h1 data-user="${esc(other)}">${esc(prof(other).displayName)}</h1><span class="tb-id">#${esc(other)}</span></div>
-      <div class="tb-actions">${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('dm-profile', 'circle-user-round', 'Perfil', S.panel === 'profile')}</div>`);
+      <div class="tb-actions">${S.me.friends.includes(other) ? btn('call', 'phone', 'Ligar') : ''}${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('dm-profile', 'circle-user-round', 'Perfil', S.panel === 'profile')}</div>`);
     return;
   }
   if (cid.startsWith('gdm-')) {
@@ -538,6 +538,7 @@ const ACTIONS = {
   'pins': () => togglePanel('pins'),
   'search': () => togglePanel('search'),
   'dm-profile': () => togglePanel('profile'),
+  'call': (el) => { closePop(); ligarPara(el.dataset.uid || dmOther(S.activeChannelId)); },
   'invite': () => inviteDialog(activeServer()),
   'server-menu': (el) => serverMenu(el),
   'add-friend': () => addFriendDialog(),
@@ -613,7 +614,6 @@ function bindGlobalClicks() {
 }
 
 // Busca geral (Ctrl+K): conversas, servidores, canais e as ações mais usadas.
-const semAcento = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 function quickSwitcher() {
   if ($('#qs-input')) return;
   const naoLidas = (cid) => S.unread.get(cid)?.count || 0;
@@ -706,7 +706,7 @@ document.addEventListener('DOMContentLoaded', () => {
 let updateTimer = null, updateSnoozeUntil = 0;
 function canAutoReload() {
   return S.socket?.connected && !S.pendingRpc && !myOutbox().length &&
-    !voice.channelId && !$('#composer-input').value.trim() && !modalStack.length && !chat.uploads.length && !chat.recorder;
+    !voice.channelId && !voice.voltando && !chamada.atual && !$('#composer-input').value.trim() && !modalStack.length && !chat.uploads.length && !chat.recorder;
 }
 function doReload() {
   try { sessionStorage.setItem('dgr_after_update', '1'); } catch {}

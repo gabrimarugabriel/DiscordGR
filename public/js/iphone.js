@@ -335,9 +335,10 @@ if (document.documentElement.classList.contains('iphone')) (() => {
   // "Apertar para falar" depende de uma tecla que o iPhone não tem: ligado, o microfone nunca abriria
   voice.ptt = false;
 
-  let desde = 0, salaDoTempo = null;
-  function abrirCall() {
+  // ligação entre dois amigos tem tela própria (chamada.js); esta aqui é a das salas
+  function abrirCall(video = false) {
     if (!voice.channelId) return;
+    if (salaPrivada() && !video) return abrirChamada();
     document.activeElement?.blur?.();
     html.classList.add('call-aberta');
     pintarRelogio();
@@ -345,34 +346,36 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     $$('#stage video').forEach(v => v.play?.()?.catch?.(() => {}));
   }
   function fecharCall() { if (html.classList.contains('call-aberta')) { html.classList.remove('call-aberta'); pintarRelogio(); } }
-  const tempoCall = () => $$('.call-tempo').forEach(el => { el.textContent = desde ? relogio(Date.now() - desde) : ''; });
+  const tempoCall = () => $$('.call-tempo').forEach(el => { el.textContent = tempoDeChamada(); });
   setInterval(() => { if (voice.channelId && !document.hidden) tempoCall(); }, 1000);
 
   function desenharCall() {
-    const id = voice.channelId, entrando = !id && voice.joining;
-    if (id !== salaDoTempo) { salaDoTempo = id; desde = id ? Date.now() : 0; }
-    html.classList.toggle('em-call', !!id || entrando);
-    barras.forEach(b => b.classList.toggle('hidden', !id && !entrando));
-    if (entrando) { barras.forEach(b => { b.innerHTML = `<span class="barra-abrir">${icon('loader-circle', 19, 'spin')}<span><b>Entrando na call</b></span></span>`; }); return; }
+    const id = voice.channelId, entrando = !id && (voice.joining || voice.voltando);
+    html.classList.toggle('em-call', !!id || !!entrando);
+    const sit = situacaoDaVoz();
+    barras.forEach(b => { b.classList.toggle('hidden', !id && !entrando); b.dataset.tipo = sit.tipo; });
+    if (entrando) { barras.forEach(b => { b.innerHTML = `<span class="barra-abrir">${icon('loader-circle', 19, 'spin')}<span><b>${voice.voltando ? 'Reconectando…' : 'Entrando na call'}</b></span></span>${voice.voltando ? `<button type="button" class="barra-btn sair" data-call="sair" aria-label="Sair da call">${icon('phone-off', 20)}</button>` : ''}`; }); return; }
     if (!id) return fecharCall();
-    const f = findChannel(id), gente = S.voiceStates[id] || [], mudo = voice.muted, surdo = voice.deafened;
+    const f = findChannel(id), gente = S.voiceStates[id] || [], mudo = semVoz(), surdo = voice.deafened;
     const aoVivo = gente.some(u => u.streaming);
-    const conteudo = `<button type="button" class="barra-abrir" data-call="abrir">${icon('volume-2', 19)}<span><b>${esc(f?.ch.name || 'Call')}</b><small><span class="call-tempo"></span>${gente.length > 1 ? ` <span>${gente.length} pessoas</span>` : ''}</small></span>${aoVivo ? '<span class="live">AO VIVO</span>' : ''}</button>
+    const conteudo = `<button type="button" class="barra-abrir" data-call="abrir">${icon('volume-2', 19)}<span><b>${esc(nomeDaSala(id))}</b><small>${sit.tipo === 'boa' ? '<span class="call-tempo"></span>' : esc(sit.titulo)}${gente.length > 1 && !salaPrivada() ? ` <span>${gente.length} pessoas</span>` : ''}</small></span>${aoVivo ? '<span class="live">AO VIVO</span>' : ''}</button>
       <button type="button" class="barra-btn ${mudo ? 'desligado' : ''}" data-call="mudo" aria-pressed="${mudo}" aria-label="${mudo ? 'Ativar microfone' : 'Silenciar microfone'}">${icon(mudo ? 'mic-off' : 'mic', 20)}</button>
       <button type="button" class="barra-btn sair" data-call="sair" aria-label="Sair da call">${icon('phone-off', 20)}</button>`;
     barras.forEach(b => { b.innerHTML = conteudo; });
-    call.querySelector('.call-sala').textContent = f?.ch.name || 'Call';
+    call.querySelector('.call-sala').textContent = nomeDaSala(id);
     call.querySelector('.call-info').innerHTML = `<span>${esc(f?.srv.name || '')}</span> <span class="call-tempo"></span>`;
     const falando = new Set($$('.call-pessoa.speaking', call).map(e => e.dataset.voiceUser));
     const grade = call.querySelector('.call-gente');
     grade.dataset.n = Math.min(gente.length, 9);
     grade.innerHTML = gente.map(u => `<div class="call-pessoa ${falando.has(u.uid) ? 'speaking' : ''}" data-user="${esc(u.uid)}" data-voice-user="${esc(u.uid)}">
         ${avatarHtml(u.uid, 76)}<span class="call-nome">${u.deafened ? icon('headphone-off', 15) : u.muted ? icon('mic-off', 15) : ''}<span>${esc(prof(u.uid).displayName)}</span></span>${u.streaming ? '<span class="live">AO VIVO</span>' : ''}</div>`).join('')
-      + (gente.length < 2 ? '<p class="call-sozinho">Só você por aqui. Quem entrar na sala aparece nesta tela.</p>' : '');
+      + avisosDaVoz(sit)
+      + (gente.length < 2 && !salaPrivada() ? '<p class="call-sozinho">Só você por aqui. Quem entrar na sala aparece nesta tela.</p>' : '');
     const botao = (acao, ic, nome, cls = '') => `<button type="button" class="${cls}" data-call="${acao}"><i>${icon(ic, 25)}</i><span>${nome}</span></button>`;
     call.querySelector('footer').innerHTML = botao('mudo', mudo ? 'mic-off' : 'mic', mudo ? 'Ativar mic' : 'Silenciar', mudo ? 'desligado' : '')
       + botao('surdo', surdo ? 'headphone-off' : 'headphones', surdo ? 'Ouvir' : 'Não ouvir', surdo ? 'desligado' : '')
       + botao('sons', 'sticker', 'Sons') + botao('sair', 'phone-off', 'Sair', 'sair');
+    ligarAvisos(grade);
     tempoCall();
   }
   document.addEventListener('click', (e) => {
@@ -399,13 +402,17 @@ if (document.documentElement.classList.contains('iphone')) (() => {
   const painelDeVoz = renderVoicePanel, palco = renderStage, entrar = joinVoice;
   renderVoicePanel = function (...a) { const r = painelDeVoz(...a); desenharCall(); return r; };
   renderStage = function (...a) { const r = palco(...a); $('#stage').classList.toggle('hidden', !$('#stage-grid').children.length); return r; };
-  joinVoice = async function (id) {
-    if (voice.channelId === id) return abrirCall();
-    const indo = entrar(id);
+  joinVoice = async function (id, opcoes = {}) {
+    if (voice.channelId === id) { abrirCall(); return false; }
+    const indo = entrar(id, opcoes);
     desenharCall();
-    try { await indo; } finally { desenharCall(); }
-    if (voice.channelId === id) abrirCall();
+    let entrou = false;
+    try { entrou = await indo; } finally { desenharCall(); }
+    // voltando de uma queda ou numa ligação particular, a tela que está aberta continua
+    if (entrou && !opcoes.volta && !salaPrivada()) abrirCall();
+    return entrou;
   };
+  assistirTransmissao = function () { minimizarChamada(); abrirCall(true); };
 
   // ---------- gestos ----------
   // O iPhone não envia "botão direito": segurar o dedo faz esse papel no app inteiro.

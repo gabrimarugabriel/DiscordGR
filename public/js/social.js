@@ -54,7 +54,7 @@ function profileActionsHtml(p) {
   else if (inc) fbtn = `<button class="btn sm primary" data-pc="accept">${icon('user-check', 15)} Aceitar pedido</button>`;
   else if (out) fbtn = `<button class="btn sm" disabled>${icon('clock', 15)} Pedido enviado</button>`;
   else fbtn = `<button class="btn sm" data-pc="add">${icon('user-plus', 15)} Adicionar</button>`;
-  return `<div class="pc-actions">${!blocked ? `<button class="btn sm primary" data-pc="dm">${icon('message-circle', 15)} Mensagem</button>` : ''}${fbtn}<button class="ghost-icon" data-pc="more" title="Mais">${icon('ellipsis', 18)}</button></div>`;
+  return `<div class="pc-actions">${!blocked ? `<button class="btn sm primary" data-pc="dm">${icon('message-circle', 15)} Mensagem</button>` : ''}${friend ? `<button class="ghost-icon" data-act="call" data-uid="${esc(p.id)}" title="Ligar">${icon('phone', 18)}</button>` : ''}${fbtn}<button class="ghost-icon" data-pc="more" title="Mais">${icon('ellipsis', 18)}</button></div>`;
 }
 
 function bindProfileCard(root, uid, onDone) {
@@ -104,6 +104,7 @@ function userContextMenu(uid, x, y, inVoice = false) {
   items.push({ label: 'Ver perfil', icon: 'user', fn: () => openProfilePopover(uid, { left: x, right: x, top: y, bottom: y }) });
   if (!isMe) {
     items.push({ label: 'Mensagem', icon: 'message-circle', fn: () => openDM(uid) });
+    if (me.friends.includes(uid)) items.push({ label: 'Ligar', icon: 'phone', fn: () => ligarPara(uid) });
     if (inVoice) items.push({ label: voice.localMutes.has(uid) ? 'Ouvir de novo' : 'Silenciar para mim', icon: 'volume-x', fn: () => toggleLocalMute(uid) });
     if (me.friends.includes(uid)) items.push({ label: 'Remover amizade', icon: 'user-x', danger: true, fn: async () => { if (await confirmDialog('Remover amizade', `Remover ${p.displayName} dos seus amigos?`, { ok: 'Remover', danger: true })) rpc('friends:remove', { id: uid }); } });
     else if (!me.outgoing.includes(uid) && !me.blocked.includes(uid)) items.push({ label: 'Adicionar amigo', icon: 'user-plus', fn: () => rpc('friends:request', { id: uid }) });
@@ -135,7 +136,7 @@ function friendRow(uid, kind) {
   const p = prof(uid);
   const sub = kind === 'incoming' ? 'Pedido recebido' : kind === 'outgoing' ? 'Pedido enviado' : kind === 'blocked' ? 'Bloqueado' : (p.customStatus || (p.richPresence ? `Jogando ${p.richPresence.game}` : STATUS_LABEL[p.status] || 'Offline'));
   let actions = '';
-  if (kind === 'friend') actions = `<button class="round-btn" data-f="dm" title="Mensagem">${icon('message-circle', 18)}</button><button class="round-btn" data-f="more" title="Mais">${icon('ellipsis', 18)}</button>`;
+  if (kind === 'friend') actions = `<button class="round-btn" data-f="dm" title="Mensagem">${icon('message-circle', 18)}</button><button class="round-btn" data-act="call" data-uid="${esc(uid)}" title="Ligar">${icon('phone', 18)}</button><button class="round-btn" data-f="more" title="Mais">${icon('ellipsis', 18)}</button>`;
   if (kind === 'incoming') actions = `<button class="round-btn ok" data-f="accept" title="Aceitar">${icon('check', 18)}</button><button class="round-btn no" data-f="decline" title="Recusar">${icon('x', 18)}</button>`;
   if (kind === 'outgoing') actions = `<button class="round-btn no" data-f="cancel" title="Cancelar pedido">${icon('x', 18)}</button>`;
   if (kind === 'blocked') actions = `<button class="btn sm" data-f="unblock">Desbloquear</button>`;

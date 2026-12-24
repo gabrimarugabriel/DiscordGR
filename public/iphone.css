@@ -75,7 +75,7 @@ html.iphone[data-tela="pagina"] .topbar { padding: 0 12px 0 16px; }
 html.iphone .topbar .tb-title { flex: 1 1 auto; min-width: 0; min-height: 46px; }
 html.iphone .topbar .tb-title h1 { flex: 0 1 auto; min-width: 0; }
 html.iphone .topbar .ghost-icon { width: 44px; height: 44px; }
-html.iphone[data-tela="conversa"] .tb-actions [data-act]:not([data-act="search"], [data-act="chat-more"]) { display: none; }
+html.iphone[data-tela="conversa"] .tb-actions [data-act]:not([data-act="call"], [data-act="search"], [data-act="chat-more"]) { display: none; }
 html.iphone #btn-mobile-menu { display: grid !important; place-content: center; width: 42px; height: 48px; flex-shrink: 0; padding: 0; background: none; box-shadow: none; font-size: 0; }
 html.iphone :is(#btn-mobile-menu, .painel-volta)::before { content: ""; width: 12px; height: 12px; margin-left: 6px; border: solid var(--accent-text); border-width: 0 0 3px 3px; border-radius: 1px; transform: rotate(45deg); }
 html.iphone[data-tela="pagina"] #btn-mobile-menu { display: none !important; }
@@ -254,6 +254,9 @@ html.iphone .switch-row { min-height: 52px; }
 
 /* ----- call ----- */
 html.iphone .barra-call { display: flex; align-items: center; gap: 6px; min-height: 52px; padding: 4px 6px 4px 14px; border-radius: 16px; background: #1f6b34; color: #fff; }
+html.iphone .barra-call[data-tipo="espera"] { background: #7a4d00; }
+html.iphone .barra-call[data-tipo="ruim"] { background: var(--solid-danger); }
+html.iphone .call-bar { display: none !important; } /* a do iPhone vale em todas as telas */
 html.iphone .barra-call.fora { position: absolute; left: 10px; right: 10px; bottom: calc(var(--abas) + 5px); z-index: 6; }
 html.iphone:is([data-tela="conversa"], .teclado) .barra-call.fora, html.iphone:not([data-tela="conversa"]) .barra-call.dentro { display: none; }
 html.iphone .barra-call.dentro { flex-shrink: 0; margin: 0 8px 4px; }
