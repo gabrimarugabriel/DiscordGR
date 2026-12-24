@@ -3192,6 +3192,17 @@ process.on('uncaughtException', (err) => { console.error('[erro não tratado]', 
 // Registrar aqui deixa o problema visível no journalctl em vez de sumir silently.
 process.on('unhandledRejection', (err) => { console.error('[promessa rejeitada]', err && err.stack ? err.stack : err); avisarDono('servidor', err?.message || err); });
 
+// O plano grátis do Render dorme após 15 min sem visitas e volta com o disco vazio.
+// Uma visita ao próprio endereço público a cada 10 min mantém o servidor acordado.
+// Para desligar: NITEGR_ACORDADO=0. Não protege os dados em publicações ou reinícios do Render.
+const minutosAcordado = Number(env('ACORDADO') ?? 10);
+if (process.env.RENDER_EXTERNAL_URL && minutosAcordado > 0) {
+  setInterval(() => {
+    fetch(process.env.RENDER_EXTERNAL_URL + '/api/version', { signal: AbortSignal.timeout(20000) })
+      .then(r => r.arrayBuffer()).catch(e => console.warn('[acordado]', e.message));
+  }, minutosAcordado * 60000).unref();
+}
+
 // ====================== HTTPS OPCIONAL (voz no navegador fora de localhost) ======================
 // O navegador só libera microfone/câmera em contexto seguro. Em localhost o HTTP já serve;
 // para acessar pelo IP da LAN, ligue NITEGR_HTTPS=1 (ou informe seu próprio certificado).
