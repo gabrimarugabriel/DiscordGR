@@ -1206,7 +1206,7 @@ async function buscarMensagens() {
   bindSearchResults();
 }
 function searchResultsHtml() {
-  if (!chat.searchFeita) return '<p class="muted small pad">Digite pelo menos 2 letras e aperte Enter, ou escolha um filtro.</p>';
+  if (!chat.searchFeita) return `<p class="muted small pad">${document.documentElement.classList.contains('iphone') ? 'Digite pelo menos 2 letras ou escolha um filtro.' : 'Digite pelo menos 2 letras e aperte Enter, ou escolha um filtro.'}</p>`;
   if (!chat.searchResults.length) return '<p class="muted small pad">Nenhuma mensagem encontrada.</p>';
   const termos = semAcento(chat.searchQuery).split(/\s+/).filter(Boolean).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const pattern = termos.length ? new RegExp(termos.join('|'), 'gi') : null;

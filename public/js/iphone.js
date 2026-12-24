@@ -93,9 +93,15 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     const secao = corpo.querySelector('.side-section');
     if (secao) secao.after(...corpo.querySelectorAll('.side-item.dm.unread'));
     const vazio = corpo.querySelector('.side-empty');
-    if (vazio) vazio.outerHTML = emptyState('users', 'Nenhuma conversa ainda', 'Adicione um amigo pelo número dele ou entre num servidor.', `<button class="btn primary" data-act="add-friend">${icon('user-plus', 16)} Adicionar amigo</button>`);
+    if (vazio) vazio.outerHTML = emptyState('users', 'Nenhuma conversa ainda', S.me.friends.length ? 'Escolha um amigo e mande um oi.' : 'Adicione um amigo pelo número dele ou entre num servidor.',
+      S.me.friends.length ? `<button class="btn primary" data-act="home">${icon('users', 16)} Ver todos os amigos</button>` : `<button class="btn primary" data-act="add-friend">${icon('user-plus', 16)} Adicionar amigo</button>`);
+    // quem chegou agora cai nesta tela: os primeiros passos não podem ficar só na aba Amigos
+    corpo.querySelector('.passos')?.remove();
+    if (corpo.querySelector('.empty')) corpo.insertAdjacentHTML('beforeend', primeirosPassos());
     return r;
   };
+  const esconderPassos = ACTIONS['hide-steps'];
+  ACTIONS['hide-steps'] = (...a) => { esconderPassos(...a); renderSidebar(); };
   // No topo da conversa só cabem dois botões sem espremer o nome: o resto vai para uma folha.
   renderTopbar = function (...a) {
     const r = topo(...a), acoes = S.activeChannelId && $('#topbar .tb-actions');
@@ -124,6 +130,13 @@ if (document.documentElement.classList.contains('iphone')) (() => {
   renderAdmin = function (...a) {
     const r = painelAdm(...a), aba = $('.adm-tab.active'), faixa = aba?.parentElement;
     if (faixa) faixa.scrollLeft = aba.offsetLeft - (faixa.clientWidth - aba.offsetWidth) / 2;
+    return r;
+  };
+  // a ficha da pessoa abre embaixo da lista, fora da tela: leva até ela
+  const inspecionar = admInspect;
+  admInspect = async function (id) {
+    const antes = A.inspectId, r = await inspecionar(id);
+    if (A.inspectId && A.inspectId !== antes) $('.adm-profile')?.scrollIntoView({ block: 'start', behavior: semMovimento.matches ? 'auto' : 'smooth' });
     return r;
   };
 
@@ -253,18 +266,58 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     caixa.insertAdjacentHTML('afterbegin', `<header class="set-topo"><button type="button" class="painel-volta">Voltar</button><b>${esc(titulo)}</b></header>`);
     caixa.classList.toggle('so-lista', lista);
     caixa.querySelector('.set-topo .painel-volta').onclick = () => { document.activeElement?.blur?.(); caixa.classList.add('so-lista'); };
-    caixa.querySelector('.settings-nav').addEventListener('click', (e) => { if (e.target.closest('[data-stab], [data-sstab]')) caixa.classList.remove('so-lista'); });
+    caixa.querySelector('.settings-nav').addEventListener('click', (e) => { if (e.target.closest('[data-stab], [data-sstab], [data-ajuste]')) caixa.classList.remove('so-lista'); });
   }
   openSettings = function (aba) { ajustes(aba); emDuasTelas(settingsModal, 'Configurações', !aba); };
-  openServerSettings = function (id, aba, uid) { ajustesServidor(id, aba, uid); if (srvSettings) emDuasTelas(srvSettings.modal, S.servers.find(s => s.id === id)?.name || '', !aba); };
+  openServerSettings = function (id, aba, uid) { ajustesServidor(id, aba, uid); if (srvSettings) emDuasTelas(srvSettings.modal, 'Configurações do servidor', !aba); };
 
-  // tocar na foto aumenta (dá para arrastar pela imagem); o resto do visor é o mesmo do PC
+  // tocar na foto ou abrir com dois dedos aumenta (aí ela rola); o resto do visor é o mesmo do PC
   const verFoto = lightbox;
   lightbox = function (fotos, atual) {
     verFoto(fotos, atual);
-    const m = modalStack[modalStack.length - 1];
-    m.el.querySelector('.lb-palco img').onclick = () => m.el.classList.toggle('zoom');
+    const m = modalStack[modalStack.length - 1], palco = m.el.querySelector('.lb-palco'), img = palco.querySelector('img');
+    let normal = 0, pinca = null, pincou = 0;
+    // muda o tamanho sem tirar do lugar o ponto que está embaixo do dedo
+    const tamanho = (largura, x, y) => {
+      if (!m.el.classList.contains('zoom')) normal = img.offsetWidth;
+      const a = img.getBoundingClientRect(), fx = (x - a.left) / a.width, fy = (y - a.top) / a.height;
+      const perto = largura > normal * 1.05;
+      m.el.classList.toggle('zoom', perto);
+      img.style.width = perto ? `${Math.min(largura, normal * 5)}px` : '';
+      if (!perto) return;
+      const b = img.getBoundingClientRect();
+      palco.scrollLeft += b.left + fx * b.width - x;
+      palco.scrollTop += b.top + fy * b.height - y;
+    };
+    img.onclick = (e) => { if (Date.now() - pincou > 400) tamanho(m.el.classList.contains('zoom') ? 0 : img.offsetWidth * 2.6, e.clientX, e.clientY); };
+    // outra foto começa inteira
+    img.addEventListener('load', () => {
+      m.el.classList.remove('zoom');
+      img.style.width = '';
+      if (!semMovimento.matches) img.animate([{ opacity: .3 }, { opacity: 1 }], 160);
+    });
+    const dois = (t) => ({ d: Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY), x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2 });
+    palco.addEventListener('touchstart', (e) => { pinca = e.touches.length === 2 ? { d: dois(e.touches).d, largura: img.offsetWidth } : null; }, { passive: true });
+    palco.addEventListener('touchmove', (e) => {
+      if (!pinca || e.touches.length !== 2) return;
+      if (e.cancelable) e.preventDefault();
+      const t = dois(e.touches);
+      pincou = Date.now();
+      tamanho(pinca.largura * t.d / pinca.d, t.x, t.y);
+    }, { passive: false });
+    palco.addEventListener('touchend', () => { pinca = null; });
   };
+  // convite: a folha de compartilhar do iPhone manda direto para qualquer app de conversa
+  const convidar = inviteDialog;
+  inviteDialog = async function (...a) {
+    await convidar(...a);
+    const link = $('#inv-link');
+    if (!link || !navigator.share) return;
+    link.closest('.link-row').insertAdjacentHTML('afterend', `<button type="button" class="btn wide compartilhar">${icon('forward', 16)} Compartilhar</button>`);
+    $('.compartilhar').onclick = () => navigator.share({ url: link.value }).catch(() => {});
+  };
+  // dentro do app o iPhone não tem avisos de página: a opção morta some das configurações
+  html.classList.toggle('sem-avisos', !('Notification' in window));
   // fora da página o iPhone às vezes esquece de avisar que o arquivo foi escolhido
   pickFile = (accept = 'image/*') => new Promise((resolve) => {
     const inp = document.createElement('input');
@@ -358,7 +411,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     if (!id) return fecharCall();
     const f = findChannel(id), gente = S.voiceStates[id] || [], mudo = semVoz(), surdo = voice.deafened;
     const aoVivo = gente.some(u => u.streaming);
-    const conteudo = `<button type="button" class="barra-abrir" data-call="abrir">${icon('volume-2', 19)}<span><b>${esc(nomeDaSala(id))}</b><small>${sit.tipo === 'boa' ? '<span class="call-tempo"></span>' : esc(sit.titulo)}${gente.length > 1 && !salaPrivada() ? ` <span>${gente.length} pessoas</span>` : ''}</small></span>${aoVivo ? '<span class="live">AO VIVO</span>' : ''}</button>
+    const conteudo = `<button type="button" class="barra-abrir" data-call="abrir">${icon('volume-2', 19)}<span><b>${esc(nomeDaSala(id))}</b><small>${sit.tipo === 'boa' ? '<span class="call-tempo"></span>' : esc(sit.titulo)}${gente.length > 1 && !salaPrivada() ? ` · <span>${gente.length} pessoas</span>` : ''}</small></span>${aoVivo ? '<span class="live">AO VIVO</span>' : ''}</button>
       <button type="button" class="barra-btn ${mudo ? 'desligado' : ''}" data-call="mudo" aria-pressed="${mudo}" aria-label="${mudo ? 'Ativar microfone' : 'Silenciar microfone'}">${icon(mudo ? 'mic-off' : 'mic', 20)}</button>
       <button type="button" class="barra-btn sair" data-call="sair" aria-label="Sair da call">${icon('phone-off', 20)}</button>`;
     barras.forEach(b => { b.innerHTML = conteudo; });
@@ -412,6 +465,24 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     if (entrou && !opcoes.volta && !salaPrivada()) abrirCall();
     return entrou;
   };
+  const chamadaNaTela = desenharChamada, minimizar = minimizarChamada;
+  desenharChamada = function (...a) {
+    const estava = $('#chamada')?.classList.contains('ativa'), r = chamadaNaTela(...a);
+    if (estava) $('#chamada')?.classList.add('sem-entrada'); // só redesenhou: não sobe de novo
+    if ($('#chamada')) { closeMenu(); closePop(); document.activeElement?.blur?.(); }
+    pintarRelogio();
+    return r;
+  };
+  minimizarChamada = function (...a) {
+    const el = $('#chamada'), copia = el && chamada.atual?.fase === 'ativa' && !semMovimento.matches ? el : null;
+    const r = minimizar(...a);
+    // a tela desce em vez de sumir
+    if (copia) { copia.removeAttribute('id'); copia.classList.add('indo'); document.body.appendChild(copia); void copia.offsetWidth; copia.style.transform = 'translate3d(0, 100%, 0)'; setTimeout(() => copia.remove(), 260); }
+    pintarRelogio();
+    return r;
+  };
+  const fimDaTela = fecharTelaDaChamada;
+  fecharTelaDaChamada = function (...a) { const r = fimDaTela(...a); pintarRelogio(); return r; };
   assistirTransmissao = function () { minimizarChamada(); abrirCall(true); };
 
   // ---------- gestos ----------
@@ -447,6 +518,11 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     for (const [nome, fn] of g.extras) el.addEventListener(nome, fn, { passive: false });
     if (el.closest('input, textarea, select, [contenteditable]')) return;
 
+    const ligacaoAtiva = el.closest('#chamada');
+    if (ligacaoAtiva) {
+      if (ligacaoAtiva.classList.contains('ativa')) { g.modo = 'fechar'; g.alvo = ligacaoAtiva; }
+      return;
+    }
     if (folhaAberta) {
       if (folhaAberta.contains(el) && noTopo(el, folhaAberta)) { g.modo = 'folha'; g.alvo = folhaAberta; g.folga = 5; }
       return;
@@ -537,7 +613,11 @@ if (document.documentElement.classList.contains('iphone')) (() => {
       else if (alvo.id === 'side-panel') { alvo.style.transform = `translateX(${dx}px)`; void alvo.offsetWidth; fecharPainel(); }
       else voltar();
     }
-    if (modo === 'fechar' && passou(dy, vy)) { if (alvo === call) fecharCall(); else modalStack.find(m => m.el === alvo)?.close(); }
+    if (modo === 'fechar' && passou(dy, vy)) {
+      if (alvo === call) fecharCall();
+      else if (alvo.id === 'chamada') { alvo.style.transform = `translate3d(0, ${dy}px, 0)`; minimizarChamada(); }
+      else modalStack.find(m => m.el === alvo)?.close();
+    }
     if (modo === 'responder' && !cancelado && dx < -56) { const msg = msgById(alvo.dataset.mid); if (msg) startReply(msg); }
   }
   document.addEventListener('touchstart', comecar, { passive: true });
@@ -571,8 +651,8 @@ if (document.documentElement.classList.contains('iphone')) (() => {
   let corDoRelogio = '';
   function pintarRelogio() {
     const auth = $('#auth');
-    const topo = !auth.classList.contains('hidden') ? $('.auth-art') : html.classList.contains('call-aberta') ? call
-      : S.panel && !$('#side-panel').classList.contains('hidden') ? $('#side-panel') : html.dataset.tela === 'lista' ? $('.rail') : principal;
+    const topo = $('#chamada') || (!auth.classList.contains('hidden') ? $('.auth-art') : html.classList.contains('call-aberta') ? call
+      : S.panel && !$('#side-panel').classList.contains('hidden') ? $('#side-panel') : html.dataset.tela === 'lista' ? $('.rail') : principal);
     const [r, gr, b] = (getComputedStyle(topo).backgroundColor.match(/[\d.]+/g) || [0, 0, 0]).map(Number);
     // folhas e janelas escurecem o que está atrás do relógio
     const estilo = !fundo && !modalStack.length && r * .299 + gr * .587 + b * .114 > 150 ? 'LIGHT' : 'DARK';
