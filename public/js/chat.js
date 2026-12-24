@@ -121,6 +121,7 @@ function channelContextInfo(channelId = S.activeChannelId) {
   return f ? { kind: 'server', srv: f.srv, ch: f.ch } : null;
 }
 
+const abrindo = new Set(); // canais esperando a resposta do servidor
 async function openChannel(channelId, { force = false } = {}) {
   const info = channelContextInfo(channelId);
   if (!info) return toast('Canal não encontrado.', 'error');
@@ -162,7 +163,11 @@ async function openChannel(channelId, { force = false } = {}) {
   renderAll();
   renderOutboxBar();
   if (!changed && !force && S.channelCache.has(channelId)) return;
+  // o que chegar antes da resposta não está nela nem na tela: guarda e junta depois
+  const vieram = { channelId, list: [] };
+  abrindo.add(vieram);
   const res = await rpc('channel:open', { channelId, lendo: lendoAgora() });
+  abrindo.delete(vieram);
   if (S.activeChannelId !== channelId) return;
   if (!res.ok) {
     const offline = isTransient(res.error);
@@ -171,6 +176,7 @@ async function openChannel(channelId, { force = false } = {}) {
     $('#messages').innerHTML = offline ? emptyState('refresh-cw', 'Não carregou', 'O servidor não respondeu. A conversa volta quando a conexão voltar.') : emptyState('lock', 'Sem acesso', res.error || '');
     return;
   }
+  res.messages.push(...vieram.list.filter(m => !res.messages.some(x => x.id === m.id)));
   cacheChannel(channelId, { list: res.messages, hasMore: res.hasMore });
   chat.novas = res.novas || null;
   chat.newMarkerId = res.novas?.id || null;
@@ -243,7 +249,7 @@ function messageHtml(msg, prev, info) {
   if (msg.forwardedFrom) ref = `<div class="msg-ref fwd">${icon('forward', 13)}<span>Encaminhada · ${esc(msg.forwardedFrom.authorName)}</span></div>`;
   const head = grouped ? '' : `<div class="msg-head">
       ${bot ? `<span class="uname">${esc(bot.name)}</span><span class="bot-tag">BOT</span>` : nameHtml(msg.authorId, { color: role?.color })}
-      <span class="msg-time" title="${esc(formatos.completo.format(msg.createdAt))}">${esc(fmtStamp(msg.createdAt))}</span>
+      <span class="msg-time" title="${esc(FMT.completo.format(msg.createdAt))}">${esc(fmtStamp(msg.createdAt))}</span>
     </div>`;
   const reactions = Object.entries(msg.reactions || {}).map(([em, users]) =>
     `<button class="react ${users.includes(S.me.id) ? 'mine' : ''}" data-mact="react" data-emoji="${esc(em)}" title="${esc(users.map(u => prof(u).displayName).join(', '))}">${esc(em)}<b>${users.length}</b></button>`).join('');
@@ -475,6 +481,7 @@ async function scrollToMessage(id) {
 function onMessageNew({ channelId, serverId, message }) {
   const mine = message.authorId === S.me?.id && !message.isBot && !message.isSystem;
   const isActive = channelId === S.activeChannelId;
+  for (const a of abrindo) if (a.channelId === channelId) a.list.push(message);
   if (isActive) {
     const cache = S.channelCache.get(channelId);
     if (cache && !cache.list.some(m => m.id === message.id)) {
@@ -1109,7 +1116,7 @@ function renderThreadPanel(panel) {
   if (!msg) { S.panel = null; panel.classList.add('hidden'); return; }
   const name = msg.isBot ? msg.botName : prof(msg.authorId).displayName;
   const field = keepField('thread-input', msg.id);
-  panel.innerHTML = `<header class="panel-head">${icon('messages-square', 18)}<h3>Tópico</h3><button class="ghost-icon" id="thread-close">${icon('x', 18)}</button></header>
+  panel.innerHTML = `<header class="panel-head">${icon('messages-square', 18)}<h3>Tópico</h3><button class="ghost-icon" id="thread-close" title="Fechar">${icon('x', 18)}</button></header>
     <div class="panel-scroll thread">
       <div class="thread-root"><b>${esc(name)}</b><div>${renderMarkdown(msg.content || '(anexo)', mdCtx())}</div></div>
       ${(msg.thread || []).map(t => `<div class="thread-msg">${avatarHtml(t.authorId, 28)}<div><div>${nameHtml(t.authorId, { withBadges: false })} <span class="msg-time">${esc(fmtStamp(t.createdAt))}</span></div><div>${renderMarkdown(t.content, mdCtx())}</div></div></div>`).join('') || '<p class="muted small pad">Nenhuma resposta ainda.</p>'}
@@ -1148,7 +1155,7 @@ function renderPinsPanel(panel) {
   const channelId = S.activeChannelId;
   const known = chat.pins?.channelId === channelId;
   const pins = known ? chat.pins.list : currentList().filter(m => m.pinned).reverse();
-  panel.innerHTML = `<header class="panel-head">${icon('pin', 18)}<h3>Fixadas</h3><button class="ghost-icon" data-act="pins">${icon('x', 18)}</button></header>
+  panel.innerHTML = `<header class="panel-head">${icon('pin', 18)}<h3>Fixadas</h3><button class="ghost-icon" data-act="pins" title="Fechar">${icon('x', 18)}</button></header>
     <div class="panel-scroll">${pins.length ? pins.map(m => `<button class="result" data-jump-to="${esc(m.id)}">${avatarHtml(m.authorId, 28)}<div><div><b>${esc(m.isBot ? m.botName : prof(m.authorId).displayName)}</b> <span class="msg-time">${esc(fmtStamp(m.createdAt))}</span></div><div class="result-text">${renderMarkdown((m.content || '(anexo)').slice(0, 300), mdCtx())}</div></div></button>`).join('')
       : known ? emptyState('pin', 'Nada fixado', document.documentElement.classList.contains('iphone') ? 'Segure uma mensagem e escolha Fixar.' : 'Clique com o botão direito numa mensagem e escolha Fixar.') : `<div class="msg-loading">${icon('loader-circle', 22, 'spin')}</div>`}</div>`;
   panel.querySelectorAll('[data-jump-to]').forEach(b => b.onclick = () => irDoPainel(b.dataset.jumpTo));
@@ -1171,7 +1178,7 @@ function pessoasDoCanal() {
 }
 function renderSearchPanel(panel) {
   const field = keepField('search-input', S.activeChannelId);
-  panel.innerHTML = `<header class="panel-head">${icon('search', 18)}<h3>Buscar</h3><button class="ghost-icon" data-act="search">${icon('x', 18)}</button></header>
+  panel.innerHTML = `<header class="panel-head">${icon('search', 18)}<h3>Buscar</h3><button class="ghost-icon" data-act="search" title="Fechar">${icon('x', 18)}</button></header>
     <form id="search-form" class="panel-search"><input id="search-input" placeholder="Buscar neste canal" value="${esc(chat.searchQuery)}" enterkeyhint="search" />
       <select id="search-de" aria-label="Quem enviou"><option value="">De qualquer pessoa</option>${pessoasDoCanal().map(([id, nome]) => `<option data-nt value="${esc(id)}" ${id === chat.searchDe ? 'selected' : ''}>${esc(nome)}</option>`).join('')}</select>
       <div class="search-tipos">${[['image', 'image', 'Foto'], ['link', 'link', 'Link'], ['file', 'file', 'Arquivo']].map(([id, ic, nome]) => `<button type="button" class="chip ${chat.searchTem === id ? 'active' : ''}" aria-pressed="${chat.searchTem === id}" data-tem="${id}">${icon(ic, 14)}${nome}</button>`).join('')}</div></form>

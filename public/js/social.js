@@ -190,7 +190,7 @@ function renderHome() {
   const today = new Date().toISOString().slice(0, 10);
   const claimed = me.daily?.last === today;
 
-  view.innerHTML = `<div class="home-grid">
+  pintar(view, `<div class="home-grid">
     <div class="home-main">
       <div class="id-banner">
         <div><div class="id-number sm">#${esc(me.id)}</div></div>
@@ -212,7 +212,7 @@ function renderHome() {
         ...active.map(f => `<div class="activity-card" data-user="${esc(f)}">${avatarHtml(f, 32, { status: true })}<div><b>${esc(prof(f).displayName)}</b><small>${icon('swords', 12)} ${esc(prof(f).richPresence.game)}</small></div></div>`)].join('')
         : '<p class="muted small">Está tudo quieto. Quando amigos jogarem ou entrarem em call, aparece aqui.</p>'}
     </aside>
-  </div>`;
+  </div>`);
   hydrateIcons(view);
   tornarTeclavel(view);
   view.querySelectorAll('[data-copy-id]').forEach(b => b.onclick = () => copyText(`#${b.dataset.copyId}`, 'ID copiado.'));
@@ -326,11 +326,11 @@ function renderMembersPanel(panel) {
   for (const uid of online) {
     const r = srv ? topRole(srv, uid) : null;
     const key = r?.separate ? r.id : '_online';
-    if (!groups.has(key)) groups.set(key, { title: r?.separate ? r.name : 'Online', pos: r?.separate ? r.pos : -1, list: [] });
+    if (!groups.has(key)) groups.set(key, { id: key, title: r?.separate ? r.name : 'Online', pos: r?.separate ? r.pos : -1, list: [] });
     groups.get(key).list.push(uid);
   }
   const ordered = Array.from(groups.values()).sort((a, b) => b.pos - a.pos);
-  if (offline.length) ordered.push({ title: 'Offline', list: offline, off: true });
+  if (offline.length) ordered.push({ id: '_offline', title: 'Offline', list: offline, off: true });
   const row = (uid, off) => {
     const p = prof(uid);
     const r = srv ? topRole(srv, uid) : null;
@@ -341,6 +341,11 @@ function renderMembersPanel(panel) {
       <div class="member-text"><span class="member-name">${nameHtml(uid, { color: r?.color })}${srv?.ownerId === uid ? `<span class="owner" title="Dono do servidor">${icon('crown', 12)}</span>` : ''}${timed ? `<span title="De castigo">${icon('timer', 12, 'dim')}</span>` : ''}</span>${sub ? `<small>${sub}</small>` : ''}</div>
     </div>`;
   };
-  panel.innerHTML = `<div class="panel-scroll members-list">${ordered.map(g => `<div class="members-title"><span>${esc(g.title)}</span><span>${g.list.length}</span></div>${g.list.sort((a, b) => prof(a).displayName.localeCompare(prof(b).displayName)).map(u => row(u, g.off)).join('')}`).join('')}</div>`;
+  // linha por linha: trocar a lista inteira a cada entrada e saída a fazia pular para o topo
+  let box = panel.querySelector('.members-list');
+  if (!box) { panel.innerHTML = '<div class="panel-scroll members-list"></div>'; box = panel.querySelector('.members-list'); }
+  if (box._de !== S.activeChannelId) { box._de = S.activeChannelId; box.scrollTop = 0; }
+  paintRows(box, ordered.flatMap(g => [[`grupo ${g.id}`, `<div class="members-title"><span>${esc(g.title)}</span><span>${g.list.length}</span></div>`],
+    ...g.list.sort((a, b) => ordemAlfabetica(prof(a).displayName, prof(b).displayName)).map(u => [u, row(u, g.off)])]));
   tornarTeclavel(panel);
 }

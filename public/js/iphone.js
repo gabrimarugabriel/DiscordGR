@@ -99,7 +99,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
   // No topo da conversa só cabem dois botões sem espremer o nome: o resto vai para uma folha.
   renderTopbar = function (...a) {
     const r = topo(...a), acoes = S.activeChannelId && $('#topbar .tb-actions');
-    if (acoes) acoes.insertAdjacentHTML('beforeend', `<button class="ghost-icon mais-conversa" data-act="chat-more" title="Mais opções" aria-label="Mais opções">${icon('ellipsis', 22)}</button>`);
+    if (acoes && !acoes.querySelector('.mais-conversa')) acoes.insertAdjacentHTML('beforeend', `<button class="ghost-icon mais-conversa" data-act="chat-more" title="Mais opções" aria-label="Mais opções">${icon('ellipsis', 22)}</button>`);
     return r;
   };
   ACTIONS['chat-more'] = (el) => {

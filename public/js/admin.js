@@ -253,6 +253,7 @@ function drawServerSettings() {
   if (!srv) return srvSettings.modal.close();
   const el = srvSettings.modal.el;
   el.querySelectorAll('[data-sstab]').forEach(b => { b.classList.toggle('active', b.dataset.sstab === srvSettings.tab); b.toggleAttribute('aria-current', b.dataset.sstab === srvSettings.tab); });
+  el.querySelector('[data-sstab].active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   const box = el.querySelector('#ss-content');
   const scroll = box.scrollTop;
   ({ overview: ssOverview, roles: ssRoles, members: ssMembers, invites: ssInvites, bans: ssBans, reports: ssReports, audit: ssAudit })[srvSettings.tab](box, srv);
