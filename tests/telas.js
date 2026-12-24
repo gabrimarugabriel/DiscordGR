@@ -1,23 +1,31 @@
 // Percorre o app de verdade no Edge sem janela, como uma pessoa faria: no PC e no iPhone.
 // Falha com erro de script, erro no console, pedido que não chegou, tela mais larga que o
 // aparelho e botão sem nome. Roda com `npm run test:telas`; pula se não houver Edge.
-//   NITEGR_FOTOS=<pasta>  guarda uma foto de cada tela    TELAS_PORTA=<n>  fixa a porta
-//   TELAS_SO=pc|iphone    percorre só um dos aparelhos
+//   NITEGR_FOTOS=<pasta>  guarda uma foto de cada tela    TELAS_PORTA=<n>  fixa a porta (o iPhone usa a seguinte)
+//   node tests/telas.js pc|iphone   percorre só um aparelho; sem nada, os dois ao mesmo tempo
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
+const SO = ['pc', 'iphone'].includes(process.argv[2]) ? process.argv[2] : '';
 const { io } = require('socket.io-client');
 const { abrirNavegador, acharEdge, sleep } = require('./navegador');
 
 if (!acharEdge()) { console.log('  telas: PULADO (o Microsoft Edge não está instalado; aponte NITEGR_EDGE para o msedge)'); process.exit(0); }
 
 const ROOT = path.join(__dirname, '..');
+// cada aparelho tem o seu servidor e o seu navegador, em processos separados
+if (!SO) {
+  Promise.all(['pc', 'iphone'].map(so => new Promise(fim => spawn(process.execPath, [__filename, so], { stdio: 'inherit' }).once('exit', fim))))
+    .then(saidas => process.exit(saidas.some(Boolean) ? 1 : 0));
+  return;
+}
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'nitegr-telas-'));
-const PORTA = Number(process.env.TELAS_PORTA) || 36000 + Math.floor(Math.random() * 900);
+const PORTA = Number(process.env.TELAS_PORTA) + (SO === 'iphone' ? 1 : 0) || 36000 + Math.floor(Math.random() * 900);
 const URL_APP = `http://127.0.0.1:${PORTA}`;
 const FOTOS = process.env.NITEGR_FOTOS || '';
 const IMAGEM = path.join(ROOT, 'public', 'icon-192.png');
+const FOTOS_DO_ANEXO = [IMAGEM, path.join(ROOT, 'public', 'icon-512.png'), path.join(ROOT, 'public', 'apple-touch-icon.png')];
 if (FOTOS) fs.mkdirSync(FOTOS, { recursive: true });
 fs.mkdirSync(path.join(DIR, 'baixados'));
 
@@ -56,6 +64,28 @@ async function criarEquipe() {
   if (!r.ok) throw new Error(r.error);
   ultimaConta = Date.now();
 }
+// o servidor aceita uma conta a cada 8 s por endereço
+async function vezDeCriarConta() {
+  const falta = Math.max(0, 8100 - (Date.now() - ultimaConta));
+  ultimaConta = Date.now() + falta;
+  await sleep(falta);
+}
+// com o PC ocupado o clique atrasa e a conta cai dentro dos 8 s da anterior: espera a vez e tenta de novo
+async function enviarConta(p) {
+  for (let vez = 0; vez < 4; vez++) {
+    await vezDeCriarConta();
+    await p.tocar('#form-register [type=submit]');
+    const cedo = await p.rodar(async () => {
+      for (let i = 0; i < 50; i++) {
+        if (document.querySelector('#auth-credentials .code-grid')) return false;
+        if (document.querySelector('#form-register')?.innerText.includes('Aguarde alguns segundos')) return true;
+        await new Promise(r => setTimeout(r, 100));
+      }
+      return false;
+    });
+    if (!cedo) return;
+  }
+}
 async function entrar(p, id, senha) {
   await p.digitar('#login-id', id);
   await p.digitar('#login-password', senha);
@@ -72,7 +102,14 @@ async function escrever(p, texto) {
 async function percorrer(p, adm) {
   const nome = p.iphone ? 'Bia' : 'Caio', aba = (n) => p.tocar(`[data-aba="${n}"]`);
   const abrirAmigos = () => (p.iphone ? aba('amigos') : p.tocar('#rail-home'));
-  const abrirConfig = async () => { if (p.iphone) { await aba('eu'); await p.tocar('.menu-item', 'Configurações'); } else await p.tocar('#me-bar [data-act="settings"]'); await p.ver('.settings-layout'); };
+  const abrirConfig = async () => { if (p.iphone) { await aba('eu'); await p.tocar('.menu-item:last-of-type'); } else await p.tocar('#me-bar [data-act="settings"]'); await p.ver('.settings-layout'); };
+  // no iPhone a lista de assuntos e o assunto são duas telas
+  const abrirAjuste = async (sel) => { if (p.iphone && await p.rodar(() => !document.querySelector('.settings-layout').classList.contains('so-lista'))) await p.tocar('.set-topo .painel-volta'); await p.tocar(sel); };
+  const ajustes = (nome) => p.rodar((n) => [...document.querySelectorAll(`[data-${n}]`)].filter(b => getComputedStyle(b).display !== 'none').map(b => b.dataset[n]), nome);
+  // no iPhone fixadas e membros ficam no "…" da conversa, e o painel cobre a tela
+  const abrirPainel = async (qual, nomeNoMenu) => { if (p.iphone && nomeNoMenu) { await p.tocar('[data-act="chat-more"]'); await p.tocar('.menu-item', nomeNoMenu); } else await p.tocar(`.topbar [data-act="${qual}"]`); };
+  const fecharPainel = async (qual) => { await p.tocar(p.iphone ? '#side-panel .painel-volta' : `.topbar [data-act="${qual}"]`); await p.esperar('fechar o painel', () => !S.panel); };
+  const semJanela = () => p.esperar('fechar a janela', () => !document.querySelector('.modal-backdrop'));
   const fecharJanela = async () => { await p.tocar('.modal-backdrop:last-child [data-close]'); await p.esperar('fechar a janela', () => !document.querySelector('.modal-backdrop')); };
   const voltar = async () => { if (p.iphone) { await p.tocar('#btn-mobile-menu'); await p.esperar('voltar para a lista', () => document.documentElement.dataset.tela === 'lista' && !S.activeChannelId); } };
   const sair = async () => { await abrirConfig(); await p.tocar('#st-logout'); await p.tocar('.modal-foot .btn', 'Sair'); await p.ver('#form-login'); };
@@ -88,12 +125,10 @@ async function percorrer(p, adm) {
     await p.digitar('#reg-name', nome);
     await p.digitar('#reg-password', senha);
     await conferir(p, 'conta nova');
-    const falta = 8100 - (Date.now() - ultimaConta); // o servidor aceita uma conta a cada 8 s por endereço
-    ultimaConta = Date.now() + Math.max(0, falta);
-    await sleep(Math.max(0, falta));
-    await p.tocar('#form-register [type=submit]');
+    await enviarConta(p);
     await p.ver('#auth-credentials .code-grid');
     await conferir(p, 'códigos de recuperação');
+    if (!p.iphone && await p.rodar(() => document.querySelector('#cred-continue').getBoundingClientRect().bottom > innerHeight)) anotar('PC › códigos de recuperação', 'PC: o botão "Continuar" fica abaixo da tela de 768 px');
     id = (await p.rodar(() => document.querySelector('#auth-credentials .id-number').textContent)).slice(1);
     codigos = await p.rodar(() => [...document.querySelectorAll('.code-grid code')].map(c => c.textContent));
     if (codigos.length !== 8) throw new Error(`esperava 8 códigos de recuperação, vieram ${codigos.length}`);
@@ -105,8 +140,10 @@ async function percorrer(p, adm) {
     await p.tocar('#cred-continue');
     await p.ver('.modal .welcome');
     await conferir(p, 'boas-vindas');
-    await p.tocar('.modal-foot .btn', 'Começar');
-    await p.some('.modal .welcome');
+    if (await p.rodar(() => document.querySelectorAll('.escolha').length) !== 3) throw new Error('as boas-vindas não têm as três escolhas');
+    await p.tocar('.escolha', 'Adicionar um amigo');
+    await p.ver('#af-id');
+    await fecharJanela();
   });
 
   await passo(p, 'sair, entrar e recuperar a senha', async () => {
@@ -114,7 +151,7 @@ async function percorrer(p, adm) {
     await p.digitar('#login-id', id);
     await p.digitar('#login-password', 'SenhaErrada9');
     await p.tocar('#form-login [type=submit]');
-    await p.ver('.toast.error', 'ID ou senha incorretos');
+    await p.ver('#form-login .auth-erro', 'ID ou senha incorretos');
     await entrar(p, id, senha);
     await sair();
     await p.tocar('[data-auth-go="recover"]');
@@ -145,8 +182,10 @@ async function percorrer(p, adm) {
   });
 
   await passo(p, 'conversa particular', async () => {
+    await p.ver('.friend-row [data-act="call"]');
     await p.tocar('.friend-row [data-f="dm"]');
     await p.ver('.chan-intro', 'Equipe');
+    await p.ver('.topbar [data-act="call"]'); // ligar para o amigo
     await escrever(p, `Oi, aqui é ${nome}`);
     await adm.tocar(`[data-open-dm="${id}"]`);
     await adm.ver('.msg-content', `aqui é ${nome}`);
@@ -165,10 +204,17 @@ async function percorrer(p, adm) {
     if (p.iphone) await aba('conversas');
     await p.tocar('#rail-add');
     await p.digitar('#ns-name', srv);
+    await p.tocar('[data-modelo="jogos"]');
+    await p.ver('#ns-salas .sala', 'montar time');
     await conferir(p, 'criar servidor');
-    await p.tocar('.modal-foot .btn', 'Criar');
+    await p.tocar('.modal-foot .btn', 'Criar servidor');
+    await p.ver('#inv-link'); // o servidor nasce já oferecendo o convite
+    await conferir(p, 'convite');
+    const codigo = await p.rodar(() => document.querySelector('#inv-link').value);
+    if (!/\/\?convite=\w+$/.test(codigo)) throw new Error('link de convite estranho: ' + codigo);
+    await fecharJanela();
     await p.ver('.srv-title', srv);
-    await p.esperar('fechar a janela', () => !document.querySelector('.modal-backdrop'));
+    for (const c of ['geral', 'montar-time', 'clipes', 'Sala principal']) await p.ver('.side-item.ch', c);
     await conferir(p, 'servidor novo');
     await p.tocar('[data-create-channel="text"]');
     await p.digitar('#cd-name', 'jogos');
@@ -176,13 +222,9 @@ async function percorrer(p, adm) {
     await p.tocar('.modal-foot .btn', 'Criar canal');
     await p.ver('.topbar h1', 'jogos');
     await p.esperar('fechar a janela', () => !document.querySelector('.modal-backdrop'));
-    await p.tocar('.topbar [data-act="invite"]');
-    await p.ver('.secret.big');
-    await conferir(p, 'convite');
-    const codigo = await p.rodar(() => document.querySelector('.secret.big').textContent);
-    await fecharJanela();
     await adm.tocar('#rail-join');
     await adm.digitar('#js-code', codigo);
+    await adm.ver('#js-prev .convite-card', srv);
     await adm.tocar('.modal-foot .btn', 'Entrar');
     await adm.ver('.srv-title', srv);
     await adm.esperar('fechar a janela', () => !document.querySelector('.modal-backdrop'));
@@ -226,12 +268,12 @@ async function percorrer(p, adm) {
 
     await menuDaMensagem('primeira mensagem', 'Fixar');
     await p.ver('.msg.pinned', 'primeira mensagem');
-    await p.tocar('.topbar [data-act="pins"]');
+    await abrirPainel('pins', 'Mensagens fixadas');
     await p.ver('#side-panel .result', 'primeira mensagem');
     await conferir(p, 'fixadas');
-    await p.tocar(p.iphone ? '.painel-volta' : '#side-panel [data-act="pins"]');
+    await fecharPainel('pins');
 
-    await p.tocar('#btn-poll');
+    if (p.iphone) { await p.tocar('.tool.mais'); await p.tocar('.menu-item', 'Enquete'); } else await p.tocar('#btn-poll');
     await p.digitar('#poll-q', 'Qual jogo hoje?');
     await p.digitar('.poll-o:nth-child(1)', 'Damas');
     await p.digitar('.poll-o:nth-child(2)', 'Xadrez');
@@ -246,7 +288,7 @@ async function percorrer(p, adm) {
     await p.tecla('Enter');
     await p.ver('.thread-msg', 'dentro do tópico');
     await conferir(p, 'tópico');
-    await p.tocar(p.iphone ? '.painel-volta' : '#thread-close');
+    await p.tocar(p.iphone ? '#side-panel .painel-volta' : '#thread-close');
     await p.ver('.thread-pill', '1 resposta');
 
     await p.tocar('.topbar [data-act="search"]');
@@ -254,26 +296,57 @@ async function percorrer(p, adm) {
     await p.tecla('Enter');
     await p.ver('#search-results .result', 'mensagem corrigida');
     await conferir(p, 'busca');
-    await p.tocar(p.iphone ? '.painel-volta' : '#side-panel [data-act="search"]');
-    await p.tocar('.topbar [data-act="members"]');
+    await fecharPainel('search');
+    await abrirPainel('members', 'Membros');
     await p.ver('.member', 'Equipe');
     await conferir(p, 'membros');
-    await p.tocar(p.iphone ? '.painel-volta' : '.topbar [data-act="members"]');
+    await fecharPainel('members');
 
-    p.arquivo = IMAGEM;
-    await p.tocar('.composer label.tool');
-    await p.ver('#attach-bar .up-card');
-    await p.esperar('o anexo subir', () => chat.uploads.every(u => u.id));
-    await conferir(p, 'anexo pronto');
+    await p.tocar('#btn-emoji');
+    await p.tocar('[data-aba-emoji="figurinhas"]');
+    await conferir(p, 'figurinhas');
+    await p.tocar('[data-figurinha="capivara"]');
+    await p.ver('.msg.own .figurinha');
+    await adm.ver('.msg:not(.own) .figurinha');
+  });
+
+  await passo(p, 'várias fotos e filtros da busca', async () => {
+    p.arquivo = FOTOS_DO_ANEXO;
+    if (p.iphone) { await p.tocar('.tool.mais'); await p.tocar('.menu-item', 'Foto ou vídeo'); }
+    else {
+      // pelo teclado: Shift+Tab a partir do campo de texto chega no anexo
+      await p.tocar('#composer-input');
+      await p.tecla('Tab', 'Tab', 9, 8);
+      if (await p.rodar(() => document.activeElement.id) !== 'file-input') anotar('PC › anexo', 'PC: anexar arquivo não é alcançado pelo Tab');
+      await p.tocar('.composer label.tool');
+    }
+    await p.esperar('os três anexos subirem', () => chat.uploads.length === 3 && chat.uploads.every(u => u.id));
+    await conferir(p, 'anexos prontos');
     await p.tocar('.composer .send');
-    await p.esperar('a imagem aparecer', () => [...document.querySelectorAll('.att-media img')].some(i => i.naturalWidth === 192));
-    await adm.esperar('a imagem para quem recebe', () => [...document.querySelectorAll('.att-media img')].some(i => i.naturalWidth === 192));
+    for (const quem of [p, adm]) await quem.esperar('as três fotos', () => { const f = [...document.querySelectorAll('.fotos .att-media img')]; return f.length === 3 && f.every(i => i.naturalWidth); });
+    await escrever(adm, 'recado da equipe');
     await conferir(p, 'canal cheio');
-    await p.tocar('.att-media img', '', { ultimo: true });
-    await p.ver('.lightbox img');
-    await conferir(p, 'imagem aberta');
-    if (p.iphone) await p.rodar(() => modalStack.at(-1).close()); else await p.tecla('Escape');
-    await p.esperar('fechar a imagem', () => !document.querySelector('.modal-backdrop'));
+    await p.tocar('.fotos .att-media img');
+    await p.ver('.lb-conta', '1 / 3');
+    await conferir(p, 'fotos abertas');
+    if (p.iphone) await p.arrastar('.lb-palco img', '', -120); else await p.tecla('ArrowRight', 'ArrowRight', 39);
+    await p.ver('.lb-conta', '2 / 3');
+    if (p.iphone) await sleep(400); // logo depois de um arrasto o navegador trata o toque como "pare de deslizar"
+    await p.tocar('[data-lb="1"]');
+    await p.ver('.lb-conta', '3 / 3');
+    await p.tocar('.lb-barra [data-close]');
+    await semJanela();
+
+    await abrirPainel('search');
+    await p.rodar(() => { document.querySelector('#search-input').value = ''; }); // o texto da busca anterior continua valendo junto
+    await p.tocar('[data-tem="image"]');
+    await p.esperar('só a mensagem com fotos', () => document.querySelectorAll('#search-results .result').length === 1 && document.querySelectorAll('#search-results .result-foto').length === 3);
+    await conferir(p, 'busca por foto');
+    await p.tocar('[data-tem="image"]');
+    await p.escolher('#search-de', '1');
+    await p.esperar('só o que a equipe escreveu', () => { const r = [...document.querySelectorAll('#search-results .result')]; return r.length === 1 && r[0].innerText.includes('recado da equipe'); });
+    await p.escolher('#search-de', '');
+    await fecharPainel('search');
     await voltar();
   });
 
@@ -282,13 +355,45 @@ async function percorrer(p, adm) {
     await conferir(p, 'menu do servidor');
     await p.tocar('.menu-item', 'Configurações do servidor');
     await p.ver('.modal [data-sstab]');
-    for (const t of await p.rodar(() => [...document.querySelectorAll('[data-sstab]')].map(b => b.dataset.sstab))) { await p.tocar(`[data-sstab="${t}"]`); await conferir(p, `servidor › ${t}`); }
+    await conferir(p, 'configurações do servidor');
+    for (const t of await ajustes('sstab')) { await abrirAjuste(`[data-sstab="${t}"]`); await conferir(p, `servidor › ${t}`); }
     await fecharJanela();
+  });
+
+  await passo(p, 'sala de voz', async () => {
+    await p.tocar('.side-item.ch', 'Sala principal');
+    await p.esperar('entrar na call', () => voice.channelId && !voice.joining);
+    if (p.iphone) {
+      await p.ver('.tela-call .call-pessoa', nome);
+      await conferir(p, 'call aberta');
+      await p.tocar('.tela-call [data-call="fechar"]');
+      await p.ver('.barra-call.fora .call-tempo');
+      await conferir(p, 'barra da call na lista');
+      await p.tocar('.side-item.ch', 'jogos');
+      await p.ver('.barra-call.dentro .call-tempo');
+      await conferir(p, 'barra da call na conversa');
+      await p.tocar('.barra-call.dentro [data-call="mudo"]');
+      await p.esperar('silenciar', () => voice.muted);
+      await p.tocar('.barra-call.dentro [data-call="sair"]');
+    } else {
+      await p.ver('#voice-panel');
+      await conferir(p, 'painel de voz');
+      await p.rodar(() => leaveVoice());
+    }
+    await p.esperar('sair da call', () => !voice.channelId && !document.querySelector('.barra-call:not(.hidden)'));
+    await voltar();
   });
 
   await passo(p, 'perfil e tema', async () => {
     if (p.iphone) await aba('conversas');
     await abrirConfig();
+    await conferir(p, 'configurações');
+    await p.digitar('#st-busca', 'idioma');
+    await p.tocar('[data-ajuste="Idioma"]');
+    await p.ver('#ap-idioma');
+    await abrirAjuste('#st-busca');
+    await p.rodar(() => { const b = document.querySelector('#st-busca'); b.value = ''; b.oninput(); b.blur(); });
+    await abrirAjuste('[data-stab="profile"]');
     p.arquivo = IMAGEM;
     await p.tocar('#pe-avatar');
     await p.ver('#pe-card .avatar img');
@@ -296,8 +401,14 @@ async function percorrer(p, adm) {
     await p.tocar('#pe-save');
     await p.ver('.toast', 'Perfil salvo');
     await adm.esperar('o perfil novo chegar para os outros', (i, n) => S.profiles[i].about === `Sobre ${n}` && S.profiles[i].avatar, [id, nome]);
-    for (const t of await p.rodar(() => [...document.querySelectorAll('[data-stab]')].map(b => b.dataset.stab))) { await p.tocar(`[data-stab="${t}"]`); await conferir(p, `configurações › ${t}`); }
-    await p.tocar('[data-stab="appearance"]');
+    const abasDeAjuste = await p.rodar(() => [...document.querySelectorAll('[data-stab]')].map(b => b.dataset.stab)).then(async (todas) => {
+      if (p.iphone) await p.tocar('.set-topo .painel-volta');
+      const visiveis = await ajustes('stab');
+      if (p.iphone && visiveis.includes('keys')) anotar('iPhone › configurações', 'iPhone: a aba Atalhos aparece onde não há teclado');
+      return todas.filter(t => visiveis.includes(t));
+    });
+    for (const t of abasDeAjuste) { await abrirAjuste(`[data-stab="${t}"]`); await conferir(p, `configurações › ${t}`); }
+    await abrirAjuste('[data-stab="appearance"]');
     await p.tocar('[data-theme-opt="light"]');
     await p.esperar('o tema claro', () => document.documentElement.dataset.theme === 'light');
     await conferir(p, 'tema claro');
@@ -306,13 +417,36 @@ async function percorrer(p, adm) {
   await passo(p, 'idioma', async () => {
     await p.escolher('#ap-idioma', 'en');
     await p.esperar('o app em inglês', () => document.documentElement.lang === 'en' && S.ready);
-    if (p.iphone) await aba('amigos'); else await p.tocar('#rail-home');
+    await abrirAmigos();
     await p.ver('[data-home-tab="all"]', 'All');
+    await p.some('.daily small', 'seguido');
     if (await p.rodar(() => document.documentElement.dataset.theme) !== 'light') throw new Error('o tema se perdeu ao recarregar');
     await conferir(p, 'inglês');
-    if (p.iphone) { await aba('eu'); await p.tocar('.menu-item:last-of-type'); } else await p.tocar('#me-bar [data-act="settings"]');
-    await p.tocar('[data-stab="appearance"]');
-    await conferir(p, 'aparência em inglês');
+    // alemão tem as palavras mais compridas; árabe vira a tela da direita para a esquerda
+    for (const [cod, lingua] of [['de', 'alemão'], ['ar', 'árabe']]) {
+      await p.rodar((c) => { mudarIdioma(c); }, cod).catch(() => {});
+      await p.esperar(`o app em ${lingua}`, (c) => document.documentElement.lang === c && S.ready && document.querySelector('#app:not(.hidden)'), [cod]);
+      if (await p.rodar(() => document.documentElement.dir) !== (cod === 'ar' ? 'rtl' : '')) throw new Error(`direção errada em ${lingua}`);
+      await abrirAmigos();
+      await conferir(p, `amigos em ${lingua}`);
+      if (p.iphone) await aba('conversas');
+      await servidorAberto(srv);
+      if (p.iphone) await conferir(p, `canais em ${lingua}`);
+      await p.tocar('.side-item.ch', 'jogos');
+      await p.ver('.msg-content', 'mensagem corrigida');
+      await conferir(p, `conversa em ${lingua}`);
+      await voltar();
+      if (p.iphone) await aba('loja'); else await p.tocar('#rail-shop');
+      await p.ver('.shop-hero');
+      await conferir(p, `loja em ${lingua}`);
+      if (p.iphone) await aba('planos'); else await p.tocar('#rail-gr');
+      await p.ver('.gr-page');
+      await conferir(p, `planos em ${lingua}`);
+      await abrirConfig();
+      await conferir(p, `configurações em ${lingua}`);
+      for (const t of ['security', 'appearance']) { await abrirAjuste(`[data-stab="${t}"]`); await conferir(p, `${t} em ${lingua}`); }
+      if (cod === 'de') await fecharJanela();
+    }
     await p.escolher('#ap-idioma', 'pt');
     await p.esperar('o app em português', () => document.documentElement.lang === 'pt-BR' && S.ready);
   });
@@ -371,11 +505,61 @@ async function percorrer(p, adm) {
     await conferir(p, 'planos');
   });
 
-  await passo(p, 'voltar para a conversa', async () => {
-    if (p.iphone) await aba('conversas');
-    await servidorAberto(srv);
-    await p.tocar('.side-item.ch', 'jogos');
+  await passo(p, 'não lidas continuam depois de recarregar', async () => {
+    await adm.tocar(`.rail-srv[title="${srv}"]`);
+    await adm.tocar('.side-item.ch', 'jogos');
+    await escrever(adm, 'chegou enquanto você estava fora');
+    await p.ver(`.rail-srv.unread[title="${srv}"]`);
+    await p.rodar(() => { window.antiga = true; location.reload(); });
+    await p.esperar('o app reabrir', () => !window.antiga && S.ready);
+    if (p.iphone) await aba('conversas'); else await p.tocar('#rail-home');
+    await p.ver(`.rail-srv.unread[title="${srv}"]`);
+    if (p.iphone) {
+      await servidorAberto(srv);
+      await p.ver('.side-item.ch.unread', 'jogos');
+      await conferir(p, 'canal com não lidas');
+      await p.tocar('.side-item.ch', 'jogos');
+    } else await p.rodar((n) => { // dois cliques antes de o servidor responder: a marca de novas não pode sumir
+      const s = S.servers.find(x => x.name === n), c = s.channels.find(x => x.name === 'jogos');
+      openServer(s.id); openChannel(c.id); openChannel(c.id);
+    }, srv);
+    await p.ver('.new-sep', 'Novas');
+    await p.ver('.msg-content', 'chegou enquanto você estava fora');
+    await p.esperar('deixar de ser não lida', () => !S.unread.has(S.activeChannelId));
     await p.ver('.msg-content', 'mensagem corrigida');
+  });
+}
+
+// quem chega por link: vê de onde veio, cria a conta e cai direto no que o link pedia
+async function chegarPorLink(p, link, titulo, nome) {
+  await p.abrir(`${URL_APP}/?${link}`);
+  await p.ver('#auth-link', titulo);
+  await p.ver('#form-register h1');
+  if (await p.rodar(() => location.search)) throw new Error('o link continuou no endereço');
+  await conferir(p, `conta nova pelo link de ${p.passo}`);
+  await p.digitar('#reg-name', nome);
+  await p.digitar('#reg-password', 'SenhaDoLink1');
+  await enviarConta(p);
+  await p.tocar('#cred-ok');
+  await p.tocar('#cred-continue');
+}
+async function links(nova, adm, iphone) {
+  const codigo = await adm.rodar(async () => { const r = await rpc('server:create', { name: 'Clube do link' }); return (await rpc('invite:create', { serverId: r.serverId })).code; });
+  const convidado = await nova({ nome: 'convidado', iphone });
+  await passo(convidado, 'convite', async () => {
+    await chegarPorLink(convidado, `convite=${codigo}`, 'Clube do link', 'Davi');
+    await convidado.ver('#js-prev .convite-card', 'Clube do link');
+    await conferir(convidado, 'convite recebido');
+    await convidado.tocar('.modal-foot .btn', 'Entrar');
+    await convidado.ver('.srv-title', 'Clube do link');
+  });
+  const amigo = await nova({ nome: 'amigo', iphone });
+  await passo(amigo, 'amizade', async () => {
+    await chegarPorLink(amigo, 'amigo=1', '#1', 'Elis');
+    await amigo.ver('#af-preview .af-card', 'Equipe');
+    await conferir(amigo, 'link de amizade');
+    await amigo.tocar('.modal-foot .btn', 'Enviar pedido');
+    await adm.esperar('o pedido de quem veio pelo link', () => S.me.incoming.some(i => S.profiles[i]?.displayName === 'Elis'));
   });
 }
 
@@ -386,6 +570,7 @@ async function servidorCaiEVolta(pessoas, todos) {
   await Promise.all(pessoas.map(p => passo(p, 'servidor cai', async () => {
     await p.ver('.conn-banner');
     await conferir(p, 'sem conexão');
+    if (p.iphone && await p.rodar(() => document.querySelector('.conn-banner').getBoundingClientRect().top < document.querySelector('#topbar').getBoundingClientRect().bottom)) anotar('iPhone › sem conexão', 'iPhone: o aviso de conexão cobre a barra de cima');
     await p.digitar('#composer-input', 'escrita sem conexão');
     await p.tocar('.composer .send');
     await p.ver('#outbox-bar', '1 mensagem na fila');
@@ -409,6 +594,13 @@ async function percorrerPainel(p) {
     await p.tocar(`[data-atab="${t}"]`);
     await p.esperar(`painel ${t}`, () => { const b = document.querySelector('#adm-body'); return b?.childElementCount && !/Carregando/.test(b.innerText); });
     await conferir(p, `painel › ${t}`);
+    if (t === 'platform') {
+      await p.tocar('#db-restaurar');
+      await p.ver('.restaurar [data-arquivo]');
+      await conferir(p, 'restaurar backup');
+      await p.tocar('.restaurar [data-nao]');
+      await p.esperar('fechar a janela', () => !document.querySelector('.modal-backdrop'));
+    }
   }
 }
 
@@ -418,14 +610,6 @@ async function passo(p, titulo, fn) {
   try { await fn(); } catch (e) { e.message = `em "${titulo}": ${e.message}`; throw e; }
   if (process.env.TELAS_TEMPO) console.log(`    ${((Date.now() - inicio) / 1000).toFixed(1)}s ${p.nome} · ${titulo}: ${Date.now() - t} ms`);
 }
-// como Promise.all, mas espera todos pararem antes de contar o primeiro erro
-async function todos(lista) {
-  const r = await Promise.allSettled(lista);
-  const falha = r.find(x => x.status === 'rejected');
-  if (falha) throw falha.reason;
-  return r.map(x => x.value);
-}
-
 (async () => {
   let navegador = null, erro = null;
   const paginas = [];
@@ -445,17 +629,19 @@ async function todos(lista) {
       await p.tocar('.modal-foot .btn', 'Entendi');
       return p;
     };
-    // os dois aparelhos andam ao mesmo tempo e se encontram na queda do servidor
-    const pessoas = await todos(['pc', 'iphone'].filter(so => !process.env.TELAS_SO || process.env.TELAS_SO === so).map(async (so) => {
-      const p = await nova({ nome: so === 'pc' ? 'PC' : 'iPhone', iphone: so === 'iphone' });
-      await percorrer(p, await abrirEquipe({ nome: `equipe (com ${p.nome})` }));
-      return p;
-    }));
-    await servidorCaiEVolta(pessoas, paginas);
-    await todos([paginas.find(p => p.nome.startsWith('equipe')), abrirEquipe({ nome: 'equipe no iPhone', iphone: true })].map(async (x) => { const p = await x; await passo(p, 'painel da equipe', () => percorrerPainel(p)); }));
+    const iphone = SO === 'iphone';
+    const adm = await abrirEquipe({ nome: 'equipe' });
+    const pessoa = await nova({ nome: iphone ? 'iPhone' : 'PC', iphone });
+    const chegando = links(nova, adm, iphone);
+    chegando.catch(() => {}); // o erro é contado no await lá embaixo
+    await percorrer(pessoa, adm);
+    await chegando;
+    await servidorCaiEVolta([pessoa], paginas);
+    const painel = iphone ? await abrirEquipe({ nome: 'equipe no iPhone', iphone }) : adm;
+    await passo(painel, 'painel da equipe', () => percorrerPainel(painel));
   } catch (e) {
     erro = e;
-    for (const p of paginas) await p.foto(path.join(FOTOS || os.tmpdir(), `nitegr-falha-${p.nome.replace(/\W+/g, '-')}.png`)).catch(() => {});
+    for (const p of paginas) await p.foto(path.join(FOTOS || os.tmpdir(), `nitegr-falha-${SO}-${p.nome.replace(/\W+/g, '-')}.png`)).catch(() => {});
   }
   for (const p of paginas) for (const t of p.problemas) anotar(`${p.nome} › ${p.passo || ''}`, t);
   await navegador?.fechar();
@@ -463,9 +649,9 @@ async function todos(lista) {
   for (let i = 0; i < 10; i++) { try { fs.rmSync(DIR, { recursive: true, force: true }); break; } catch { await sleep(200); } }
 
   for (const [texto, telas] of defeitos) console.error(`  DEFEITO ${texto}\n          em ${telas.join(', ')}`);
-  if (erro) console.error(`  PAROU ${erro.message}\n          fotos em ${FOTOS || os.tmpdir()}/nitegr-falha-*.png`);
+  if (erro) console.error(`  PAROU ${erro.message}\n          fotos em ${FOTOS || os.tmpdir()}/nitegr-falha-${SO}-*.png`);
   const s = ((Date.now() - inicio) / 1000).toFixed(0);
-  if (erro || defeitos.size) { console.error(`  telas: FALHOU (${defeitos.size} defeito(s), ${s} s)`); process.exit(1); }
-  console.log(`  telas: OK (PC e iPhone, ${s} s)`);
+  if (erro || defeitos.size) { console.error(`  telas ${SO}: FALHOU (${defeitos.size} defeito(s), ${s} s)`); process.exit(1); }
+  console.log(`  telas ${SO}: OK (${s} s)`);
   process.exit(0);
 })();
