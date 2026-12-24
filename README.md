@@ -118,7 +118,7 @@ Quer criar um bot? Comece pelo [`bot-example.js`](bot-example.js). O resto está
 ## Como ajudar
 
 - **Achou um erro?** Abra uma [issue](https://github.com/gabrimarugabriel/DiscordGR/issues) contando o que fez, o que esperava e o que aconteceu.
-- **Fala outro idioma?** As traduções foram feitas por computador. Corrija o arquivo do seu idioma em `public/i18n/`, sem mudar a ordem das linhas, e rode `node tests/idiomas.js`.
+- **Fala outro idioma?** As traduções foram feitas por computador. Corrija o arquivo do seu idioma em `public/i18n/`, sem mudar a ordem das frases, e rode `node tests/idiomas.js`.
 - **Quer mandar código?** Faça um fork, rode `npm test` e abra um pull request.
 
 ## O que ainda falta

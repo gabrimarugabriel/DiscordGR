@@ -22,7 +22,7 @@ na primeira vez e a antiga fica intacta. As variáveis antigas `DISCORDGR_*` con
 
 Em Painel ADM > Plataforma, **Baixar backup** guarda contas, mensagens, fotos e anexos num arquivo só, e
 **Restaurar backup** põe tudo de volta (só a conta #1, com a senha). Num servidor sem nenhuma conta, o mesmo botão
-aparece na tela de entrada. No plano grátis do Render, siga [docs/ATUALIZAR-SEM-PERDER.md](ATUALIZAR-SEM-PERDER.md)
+aparece na tela de entrada. No plano grátis do Render, siga [ATUALIZAR-SEM-PERDER.md](ATUALIZAR-SEM-PERDER.md)
 **antes** de cada atualização.
 
 | Variável | Para que serve | Padrão |
