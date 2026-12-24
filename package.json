@@ -2,6 +2,7 @@
   "name": "nitegr",
   "version": "1.0.0-beta",
   "private": true,
+  "license": "MIT",
   "description": "NiteGR - conversas, chamadas, comunidades e loja",
   "main": "server.js",
   "scripts": {
