@@ -295,6 +295,8 @@ function openModal({ title = '', label = title, body = '', size = '', actions = 
   });
   hydrateIcons(wrap);
   onMount?.(api);
+  // no iPhone o foco abre o teclado: numa janela grande ele taparia o que a pessoa quer ler
+  if (size !== 'sm' && document.documentElement.classList.contains('iphone')) { api.el.tabIndex = -1; api.el.focus({ preventScroll: true }); return api; }
   setTimeout(() => { const f = $('input:not([type=hidden]), textarea, [data-modal-action], [data-close]', api.el); f?.focus?.(); }, 20);
   const first = wrap.querySelector('input:not([type=hidden]):not([type=checkbox]), textarea, select');
   if (first) setTimeout(() => first.focus(), 30);
@@ -560,7 +562,7 @@ function lightbox(fotos, atual = 0) {
       // dedo: para os lados troca de foto, para baixo fecha
       let inicio = null;
       const andou = (t) => [t.clientX - inicio.clientX, t.clientY - inicio.clientY];
-      palco.addEventListener('touchstart', (e) => { inicio = e.touches.length === 1 ? e.touches[0] : null; }, { passive: true });
+      palco.addEventListener('touchstart', (e) => { inicio = e.touches.length === 1 && !m.el.classList.contains('zoom') ? e.touches[0] : null; }, { passive: true });
       palco.addEventListener('touchmove', (e) => {
         if (!inicio || e.touches.length !== 1) { inicio = null; img.style.transform = ''; return; }
         const [dx, dy] = andou(e.touches[0]);
