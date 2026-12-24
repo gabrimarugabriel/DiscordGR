@@ -121,7 +121,7 @@ function showCredentials({ id, tempPassword, passwordExpiresAt, recoveryCodes, t
       <button class="btn" type="button" id="cred-copy-all">${icon('copy', 16)} Copiar tudo</button>
       <button class="btn" type="button" id="cred-download">${icon('download', 16)} Baixar .txt</button>
     </div>
-    <label class="check"><input type="checkbox" id="cred-ok" /> Guardei meu número${tempPassword ? ', a senha' : ''}${recoveryCodes?.length ? ' e os códigos' : ''}</label>
+    <label class="check"><input type="checkbox" id="cred-ok" /> Já guardei tudo em um lugar seguro</label>
     <button class="btn primary wide" type="button" id="cred-continue" disabled>Continuar</button>`;
   $('#cred-copy-id').onclick = () => copyText(`#${id}`, 'Número copiado.');
   if (tempPassword) $('#cred-copy-pw').onclick = () => copyText(tempPassword, 'Senha copiada.');
