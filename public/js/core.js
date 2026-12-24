@@ -132,19 +132,29 @@ const asset = (p) => (!p ? '' : /^(https?:|data:|blob:)/.test(p) ? p : S.serverU
 const uploadUrl = (id) => `${S.serverUrl}/uploads/${id}`;
 
 // ---------- formatação ----------
-function fmtTime(ts) { return new Date(ts).toLocaleTimeString(LOCAL, { hour: '2-digit', minute: '2-digit' }); }
+// Criar um formatador custa caro e uma conversa pede milhares: cada um é criado uma vez só.
+const FMT = {
+  hora: new Intl.DateTimeFormat(LOCAL, { hour: '2-digit', minute: '2-digit' }),
+  data: new Intl.DateTimeFormat(LOCAL),
+  completo: new Intl.DateTimeFormat(LOCAL, { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }),
+  dia: new Intl.DateTimeFormat(LOCAL, { day: 'numeric', month: 'long' }),
+  diaEAno: new Intl.DateTimeFormat(LOCAL, { day: 'numeric', month: 'long', year: 'numeric' }),
+  relativo: new Intl.RelativeTimeFormat(LOCAL, { numeric: 'auto' })
+};
+const ordemAlfabetica = new Intl.Collator(LOCAL).compare;
+function fmtTime(ts) { return FMT.hora.format(new Date(ts)); }
 // "hoje", "ontem", "em 3 dias" no idioma da pessoa
-const relativo = (n, unidade) => { const t = new Intl.RelativeTimeFormat(LOCAL, { numeric: 'auto' }).format(n, unidade); return t[0].toLocaleUpperCase(LOCAL) + t.slice(1); };
+const relativo = (n, unidade) => { const t = FMT.relativo.format(n, unidade); return t[0].toLocaleUpperCase(LOCAL) + t.slice(1); };
 function fmtDay(ts) {
   const d = new Date(ts), today = new Date();
   const y = new Date(); y.setDate(today.getDate() - 1);
   if (d.toDateString() === today.toDateString()) return relativo(0, 'day');
   if (d.toDateString() === y.toDateString()) return relativo(-1, 'day');
-  return d.toLocaleDateString(LOCAL, { day: 'numeric', month: 'long', year: d.getFullYear() !== today.getFullYear() ? 'numeric' : undefined });
+  return (d.getFullYear() !== today.getFullYear() ? FMT.diaEAno : FMT.dia).format(d);
 }
 function fmtStamp(ts) {
   const day = fmtDay(ts);
-  return (day === relativo(0, 'day') || day === relativo(-1, 'day') ? `${day}${IDIOMA === 'pt' ? ' às ' : ' '}` : `${new Date(ts).toLocaleDateString(LOCAL)} `) + fmtTime(ts);
+  return (day === relativo(0, 'day') || day === relativo(-1, 'day') ? `${day}${IDIOMA === 'pt' ? ' às ' : ' '}` : `${FMT.data.format(new Date(ts))} `) + fmtTime(ts);
 }
 function fmtSize(b) {
   if (b < 1024) return `${b} B`;
@@ -230,6 +240,15 @@ function findChannel(channelId) {
 }
 function dmChannelId(otherId) { return 'dm:' + [S.me.id, String(otherId)].sort((a, b) => a - b).join(':'); }
 function dmOther(channelId) { return channelId.split(':').slice(1).find(x => x !== S.me.id); }
+
+// Só mexe na tela se o conteúdo mudou. Redesenhar um botão enquanto o dedo está nele perde o toque,
+// e com muita gente entrando e saindo isso acontecia toda hora.
+function pintar(el, html) {
+  if (el._pintado === html && el._ultimo?.parentNode === el) return;
+  el.innerHTML = html;
+  el._pintado = html;
+  el._ultimo = el.lastElementChild; // se outra função trocou o conteúdo, este já saiu daqui
+}
 
 // ---------- toasts ----------
 function toast(text, kind = 'info') {

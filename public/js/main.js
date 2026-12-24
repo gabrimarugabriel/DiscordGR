@@ -155,7 +155,7 @@ function renderRail() {
   const hb = homeBadge();
   $('#rail-home').querySelector('.pill-badge')?.remove();
   if (hb) $('#rail-home').insertAdjacentHTML('beforeend', `<span class="pill-badge">${hb > 99 ? '99+' : hb}</span>`);
-  $('#rail-servers').innerHTML = S.servers.map(s => {
+  pintar($('#rail-servers'), S.servers.map(s => {
     const u = serverUnread(s.id);
     const inVoice = voice.channelId && s.channels.some(c => c.id === voice.channelId);
     return `<button class="rail-srv ${S.activeServerId === s.id ? 'active' : ''} ${u.count ? 'unread' : ''}" data-server="${esc(s.id)}" title="${esc(s.name)}">
@@ -164,7 +164,7 @@ function renderRail() {
       ${u.mention ? `<span class="pill-badge">${u.mention}</span>` : ''}
       ${inVoice ? `<span class="rail-voice">${icon('volume-2', 11)}</span>` : ''}
     </button>`;
-  }).join('');
+  }).join(''));
 }
 
 // ---------------- barra lateral ----------------
@@ -172,7 +172,7 @@ function renderSidebar() {
   if (S.view === 'server' && activeServer()) return renderServerSidebar();
   const head = $('#side-head');
   head.className = 'side-head';
-  head.innerHTML = `<button class="search-fake" data-act="quick-switch">${icon('search', 15)}<span>Encontrar conversa</span><kbd>Ctrl K</kbd></button>`;
+  pintar(head, `<button class="search-fake" data-act="quick-switch">${icon('search', 15)}<span>Encontrar conversa</span><kbd>Ctrl K</kbd></button>`);
   const dmRows = (S.me.dms || []).filter(id => S.profiles[id]).map(id => {
     const cid = dmChannelId(id);
     const u = S.unread.get(cid);
@@ -191,10 +191,10 @@ function renderSidebar() {
     </div>`;
   }).join('');
   const incoming = (S.me.incoming || []).length;
-  $('#side-body').innerHTML = `
+  pintar($('#side-body'), `
     <div class="side-item nav ${S.view === 'home' && !S.activeChannelId ? 'active' : ''}" data-act="home">${icon('users', 19)}<span>Amigos</span>${incoming ? `<span class="pill-badge">${incoming}</span>` : ''}</div>
     <div class="side-section"><span>Papos</span><button class="ghost-icon xs" data-act="new-group" title="Criar grupo">${icon('plus', 15)}</button></div>
-    ${dmRows || groupRows ? groupRows + dmRows : '<p class="side-empty">Suas conversas aparecem aqui. Abra o perfil de um amigo e mande uma mensagem.</p>'}`;
+    ${dmRows || groupRows ? groupRows + dmRows : '<p class="side-empty">Suas conversas aparecem aqui. Abra o perfil de um amigo e mande uma mensagem.</p>'}`);
 }
 
 function channelIcon(ch) {
@@ -207,7 +207,7 @@ function renderServerSidebar() {
   const srv = activeServer();
   const head = $('#side-head');
   head.className = 'side-head server';
-  head.innerHTML = `<button class="srv-title" data-act="server-menu"><span>${esc(srv.name)}</span>${icon('chevron-down', 16)}</button>`;
+  pintar(head, `<button class="srv-title" data-act="server-menu"><span>${esc(srv.name)}</span>${icon('chevron-down', 16)}</button>`);
   const manage = canI('MANAGE_CHANNELS', srv);
   const text = srv.channels.filter(c => c.type !== 'voice');
   const voiceCh = srv.channels.filter(c => c.type === 'voice');
@@ -231,7 +231,7 @@ function renderServerSidebar() {
   };
   const section = (title, list, type) => `<div class="side-section"><span>${title}</span>${manage ? `<button class="ghost-icon xs" data-create-channel="${type}" title="Criar canal">${icon('plus', 15)}</button>` : ''}</div>${list.map(row).join('')}`;
   const equipe = srv.id === 'srv-geral' ? `<button class="side-equipe" data-act="support">${icon('hand', 19)}<span><b>Falar com a equipe</b><small>Só você e a equipe veem</small></span></button>` : '';
-  $('#side-body').innerHTML = equipe + section('Canais de texto', text, 'text') + section('Salas de voz', voiceCh, 'voice');
+  pintar($('#side-body'), equipe + section('Canais de texto', text, 'text') + section('Salas de voz', voiceCh, 'voice'));
 }
 
 // ---------------- barra superior ----------------
@@ -240,49 +240,49 @@ function renderTopbar() {
   const btn = (act, ic, title, active = false) => `<button class="ghost-icon ${active ? 'on' : ''}" data-act="${act}" title="${title}" aria-label="${title}">${icon(ic, 19)}</button>`;
   const mobileBtn = '<button id="btn-mobile-menu" data-act="mobile-menu" aria-label="Abrir canais" title="Canais">☰</button>';
   const withMenu = (html) => mobileBtn + html;
-  if (S.view === 'shop') { bar.innerHTML = withMenu(`<div class="tb-title">${icon('shopping-bag', 20)}<h1>Loja</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`); return; }
-  if (S.view === 'admin') { bar.innerHTML = withMenu(`<div class="tb-title">${icon('diamond', 20)}<h1>Painel ADM</h1><span class="tb-topic">Só a equipe ADM do NiteGR vê esta área</span></div>`); return; }
-  if (S.view === 'gr') { bar.innerHTML = withMenu(`<div class="tb-title">${icon('gem', 20)}<h1>Planos GR</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`); return; }
+  if (S.view === 'shop') { pintar(bar, withMenu(`<div class="tb-title">${icon('shopping-bag', 20)}<h1>Loja</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`)); return; }
+  if (S.view === 'admin') { pintar(bar, withMenu(`<div class="tb-title">${icon('diamond', 20)}<h1>Painel ADM</h1><span class="tb-topic">Só a equipe ADM do NiteGR vê esta área</span></div>`)); return; }
+  if (S.view === 'gr') { pintar(bar, withMenu(`<div class="tb-title">${icon('gem', 20)}<h1>Planos GR</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`)); return; }
   const cid = S.activeChannelId;
   if (!cid) {
     if (S.view === 'home') {
       const tabs = [['online', 'Online'], ['all', 'Todos'], ['pending', 'Pendentes'], ['blocked', 'Bloqueados']];
       const pending = (S.me.incoming || []).length;
-      bar.innerHTML = withMenu(`<div class="tb-title">${icon('users', 20)}<h1>Amigos</h1></div>
+      pintar(bar, withMenu(`<div class="tb-title">${icon('users', 20)}<h1>Amigos</h1></div>
         <nav class="tabs">${tabs.map(([k, l]) => `<button class="tab ${S.homeTab === k ? 'active' : ''}" data-home-tab="${k}">${l}${k === 'pending' && pending ? ` <span class="pill-badge">${pending}</span>` : ''}</button>`).join('')}
-        <button class="btn primary sm" data-act="add-friend">${icon('user-plus', 15)} Adicionar amigo</button></nav>`);
-    } else bar.innerHTML = mobileBtn;
+        <button class="btn primary sm" data-act="add-friend">${icon('user-plus', 15)} Adicionar amigo</button></nav>`));
+    } else pintar(bar, mobileBtn);
     return;
   }
   if (cid.startsWith('dm:')) {
     const other = dmOther(cid);
-    bar.innerHTML = withMenu(`<div class="tb-title">${avatarHtml(other, 26, { status: true })}<h1 data-user="${esc(other)}">${esc(prof(other).displayName)}</h1><span class="tb-id">#${esc(other)}</span></div>
-      <div class="tb-actions">${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('dm-profile', 'circle-user-round', 'Perfil', S.panel === 'profile')}</div>`);
+    pintar(bar, withMenu(`<div class="tb-title">${avatarHtml(other, 26, { status: true })}<h1 data-user="${esc(other)}">${esc(prof(other).displayName)}</h1><span class="tb-id">#${esc(other)}</span></div>
+      <div class="tb-actions">${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('dm-profile', 'circle-user-round', 'Perfil', S.panel === 'profile')}</div>`));
     return;
   }
   if (cid.startsWith('gdm-')) {
     const g = S.groups.find(x => x.id === cid);
-    bar.innerHTML = withMenu(`<div class="tb-title">${icon('users', 20)}<h1>${esc(g?.name || 'Grupo')}</h1></div>
-      <div class="tb-actions">${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('group-menu', 'ellipsis', 'Opções do grupo')}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`);
+    pintar(bar, withMenu(`<div class="tb-title">${icon('users', 20)}<h1>${esc(g?.name || 'Grupo')}</h1></div>
+      <div class="tb-actions">${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('group-menu', 'ellipsis', 'Opções do grupo')}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`));
     return;
   }
   const found = findChannel(cid);
-  if (!found) { bar.innerHTML = mobileBtn; return; }
-  bar.innerHTML = withMenu(`<div class="tb-title">${icon(channelIcon(found.ch), 20)}<h1>${esc(found.ch.name)}</h1>${found.ch.topic ? `<span class="tb-topic">${esc(found.ch.topic)}</span>` : ''}${found.ch.slowmode ? `<span class="tb-chip" title="Modo lento">${icon('timer', 13)} ${found.ch.slowmode}s</span>` : ''}</div>
-    <div class="tb-actions">${btn('invite', 'user-plus', 'Convidar pessoas')}${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`);
+  if (!found) { pintar(bar, mobileBtn); return; }
+  pintar(bar, withMenu(`<div class="tb-title">${icon(channelIcon(found.ch), 20)}<h1>${esc(found.ch.name)}</h1>${found.ch.topic ? `<span class="tb-topic">${esc(found.ch.topic)}</span>` : ''}${found.ch.slowmode ? `<span class="tb-chip" title="Modo lento">${icon('timer', 13)} ${found.ch.slowmode}s</span>` : ''}</div>
+    <div class="tb-actions">${btn('invite', 'user-plus', 'Convidar pessoas')}${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`));
 }
 
 // ---------------- barra do usuário ----------------
 function renderMeBar() {
   const me = S.me;
-  $('#me-bar').innerHTML = `
+  pintar($('#me-bar'), `
     <button class="me-main" data-act="status-menu" title="Mudar status">
       ${avatarHtml(me.id, 34, { status: true })}
       <span class="me-text"><span class="me-name">${esc(me.displayName)}</span><span class="me-id">#${esc(me.id)} · ${STATUS_LABEL[me.status] || ''}</span></span>
     </button>
     <button class="ghost-icon ${voice.muted ? 'danger-on' : ''}" data-act="toggle-mute" title="${voice.muted ? 'Ativar microfone' : 'Silenciar microfone'}">${icon(voice.muted ? 'mic-off' : 'mic', 18)}</button>
     <button class="ghost-icon ${voice.deafened ? 'danger-on' : ''}" data-act="toggle-deafen" title="${voice.deafened ? 'Voltar a ouvir' : 'Desativar áudio'}">${icon(voice.deafened ? 'headphone-off' : 'headphones', 18)}</button>
-    <button class="ghost-icon" data-act="settings" title="Configurações">${icon('settings', 18)}</button>`;
+    <button class="ghost-icon" data-act="settings" title="Configurações">${icon('settings', 18)}</button>`);
 }
 
 function statusMenu(e) {
@@ -339,7 +339,10 @@ function hideConnBanner() { $('#conn-banner')?.remove(); }
 // então nada é desenhado até ela voltar.
 const renderBackground = () => renderAll({ background: true });
 const renderLists = () => { renderRail(); renderSidebar(); };
-const renderProfiles = () => { renderLists(); renderTopbar(); renderMeBar(); renderSidePanel(); if (S.activeChannelId) renderMessages(); if (S.view === 'home' && !S.activeChannelId) renderHome(); };
+const renderPresence = () => { renderLists(); renderTopbar(); renderMeBar(); renderSidePanel(); if (S.view === 'home' && !S.activeChannelId) renderHome(); };
+const renderProfiles = () => { renderPresence(); if (S.activeChannelId) renderMessages(); };
+// o que a conversa mostra de uma pessoa: entrar, sair e mudar de status não a redesenham
+const naConversa = (p) => p && JSON.stringify([p.displayName, p.avatar, p.equipped, p.gr, p.isCreator, p.isAdmin, p.level]);
 const renderVoiceLists = () => { renderLists(); if (S.view === 'home' && !S.activeChannelId) renderHome(); };
 const renderCatalog = () => { if (S.view === 'shop') renderShop(); if (S.view === 'gr') renderGR(); if (S.activeChannelId) renderMessages(); renderSidePanel(); };
 const renderQueue = new Set();
@@ -386,8 +389,9 @@ function bindSocketEvents(sock) {
     queueRender();
   });
   sock.on('profile:update', (p) => {
+    const antes = naConversa(S.profiles[p.id]);
     S.profiles[p.id] = p;
-    queueRender(renderProfiles);
+    queueRender(antes === naConversa(p) ? renderPresence : renderProfiles);
   });
   sock.on('wallet:update', ({ points, added, reason }) => {
     if (!S.me) return;

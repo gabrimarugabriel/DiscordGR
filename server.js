@@ -212,12 +212,30 @@ app.use((req, res, next) => {
 });
 app.use(express.json({ limit: '200kb' }));
 const PUBLIC_DIR = path.join(ROOT, 'public');
-app.use(express.static(PUBLIC_DIR));
+// A página leva a versão da interface no endereço de cada arquivo (?v=). Enquanto a versão for a
+// mesma, o aparelho nem pergunta de novo; quando algo muda, o endereço muda junto.
+const CACHE_FIXO = 'public, max-age=31536000, immutable';
+const daVersaoAtual = (req) => req.query.v === APP_VERSION;
+let pagina = { versao: null, html: '' };
+app.get(['/', '/index.html'], (req, res, next) => {
+  try {
+    if (pagina.versao !== APP_VERSION) pagina = { versao: APP_VERSION, html: fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8').replace(/\?v=[^"]*/g, `?v=${APP_VERSION}`) };
+  } catch (err) { return next(err); }
+  res.setHeader('Cache-Control', 'no-cache');
+  res.type('html').send(pagina.html);
+});
+app.use(express.static(PUBLIC_DIR, {
+  index: false,
+  setHeaders: (res, file) => {
+    if (daVersaoAtual(res.req)) res.setHeader('Cache-Control', CACHE_FIXO);
+    else if (file.endsWith('.woff2')) res.setHeader('Cache-Control', 'public, max-age=2592000');
+  }
+}));
 // cliente do Socket.IO: a cópia pronta em public/js, se existir, ou a de node_modules
 app.get(['/js/socket.io.min.js', '/node_modules/socket.io-client/dist/socket.io.min.js'], (req, res, next) => {
   const file = [path.join(PUBLIC_DIR, 'js', 'socket.io.min.js'), path.join(ROOT, 'node_modules', 'socket.io-client', 'dist', 'socket.io.min.js')].find(f => fs.existsSync(f));
   if (!file) return next();
-  res.sendFile(file, { dotfiles: 'allow' });
+  res.sendFile(file, { dotfiles: 'allow', ...(daVersaoAtual(req) ? { maxAge: '365d', immutable: true } : {}) });
 });
 
 function sessionUser(token) {

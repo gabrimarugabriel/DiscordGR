@@ -112,6 +112,7 @@ function channelContextInfo(channelId = S.activeChannelId) {
   return f ? { kind: 'server', srv: f.srv, ch: f.ch } : null;
 }
 
+const abrindo = new Set(); // canais esperando a resposta do servidor
 async function openChannel(channelId, { force = false } = {}) {
   const info = channelContextInfo(channelId);
   if (!info) return toast('Canal não encontrado.', 'error');
@@ -151,7 +152,11 @@ async function openChannel(channelId, { force = false } = {}) {
   renderAll();
   renderOutboxBar();
   if (!changed && !force && S.channelCache.has(channelId)) return;
+  // o que chegar antes da resposta não está nela nem na tela: guarda e junta depois
+  const vieram = { channelId, list: [] };
+  abrindo.add(vieram);
   const res = await rpc('channel:open', { channelId });
+  abrindo.delete(vieram);
   if (S.activeChannelId !== channelId) return;
   if (!res.ok) {
     const offline = isTransient(res.error);
@@ -160,6 +165,7 @@ async function openChannel(channelId, { force = false } = {}) {
     $('#messages').innerHTML = offline ? emptyState('refresh-cw', 'Não carregou', 'O servidor não respondeu. A conversa volta quando a conexão voltar.') : emptyState('lock', 'Sem acesso', res.error || '');
     return;
   }
+  res.messages.push(...vieram.list.filter(m => !res.messages.some(x => x.id === m.id)));
   cacheChannel(channelId, { list: res.messages, hasMore: res.hasMore });
   if (unread?.count && res.messages.length >= unread.count) chat.newMarkerId = res.messages[res.messages.length - unread.count]?.id || null;
   renderMessages({ toBottom: true });
@@ -221,7 +227,7 @@ function messageHtml(msg, prev, info) {
   if (msg.forwardedFrom) ref = `<div class="msg-ref fwd">${icon('forward', 13)}<span>Encaminhada · ${esc(msg.forwardedFrom.authorName)}</span></div>`;
   const head = grouped ? '' : `<div class="msg-head">
       ${bot ? `<span class="uname">${esc(bot.name)}</span><span class="bot-tag">BOT</span>` : nameHtml(msg.authorId, { color: role?.color })}
-      <span class="msg-time" title="${esc(new Date(msg.createdAt).toLocaleString(LOCAL))}">${esc(fmtStamp(msg.createdAt))}</span>
+      <span class="msg-time" title="${esc(FMT.completo.format(new Date(msg.createdAt)))}">${esc(fmtStamp(msg.createdAt))}</span>
     </div>`;
   const reactions = Object.entries(msg.reactions || {}).map(([em, users]) =>
     `<button class="react ${users.includes(S.me.id) ? 'mine' : ''}" data-mact="react" data-emoji="${esc(em)}" title="${esc(users.map(u => prof(u).displayName).join(', '))}">${esc(em)}<b>${users.length}</b></button>`).join('');
@@ -364,6 +370,7 @@ async function scrollToMessage(id) {
 function onMessageNew({ channelId, serverId, message }) {
   const mine = message.authorId === S.me?.id && !message.isBot && !message.isSystem;
   const isActive = channelId === S.activeChannelId;
+  for (const a of abrindo) if (a.channelId === channelId) a.list.push(message);
   if (isActive) {
     const cache = S.channelCache.get(channelId);
     if (cache && !cache.list.some(m => m.id === message.id)) {
