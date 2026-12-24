@@ -147,7 +147,7 @@ function desenharChamada() {
   let botoes = '';
   if (c.fase === 'tocando') botoes = botao('recusar', 'phone-off', 'Recusar', 'lig-nao') + botao('atender', 'phone', 'Atender', 'lig-sim');
   else if (!ativa) botoes = botao('desligar', 'phone-off', 'Cancelar', 'lig-nao');
-  else botoes = botao('mudo', 'mic', 'Microfone') + botao('ouvir', 'headphones', 'Som')
+  else botoes = botao('mudo', 'mic', 'Microfone') + botao('ouvir', 'headphones', 'Som') + botao('camera', 'video', 'Câmera')
     + (podeTransmitir() ? botao('tela', 'monitor-up', 'Tela') : '') + botao('desligar', 'phone-off', 'Desligar', 'lig-nao');
   const vol = Math.round(audioEngine.peerVolume(c.uid) * 100);
   el.innerHTML = `<div class="lig-card">
@@ -162,12 +162,13 @@ function desenharChamada() {
   document.body.appendChild(el);
   const acoes = {
     recusar: desligarChamada, desligar: desligarChamada, atender: atenderChamada, minimizar: minimizarChamada,
-    mudo: toggleMute, ouvir: toggleDeafen, tela: () => { const r = el.querySelector('[data-ch="tela"]').getBoundingClientRect(); if (!transmitindo()) minimizarChamada(); alternarTela(r); }
+    mudo: toggleMute, ouvir: toggleDeafen, camera: alternarCamera, tela: () => { const r = el.querySelector('[data-ch="tela"]').getBoundingClientRect(); if (!transmitindo()) minimizarChamada(); alternarTela(r); }
   };
   el.querySelectorAll('[data-ch]').forEach(b => b.onclick = () => acoes[b.dataset.ch]());
   const range = el.querySelector('.ch-volume input');
   if (range) range.oninput = () => { range.nextElementSibling.textContent = range.value + '%'; audioEngine.setPeerVolume(c.uid, range.value / 100); };
   atualizarChamada();
+  camerasNaLigacao();
 }
 
 // muda só o que mudou, para não atrapalhar quem está com o dedo no volume
@@ -197,5 +198,6 @@ function atualizarChamada() {
   };
   marcar('mudo', semVoz(), semVoz() ? 'mic-off' : 'mic', semVoz() ? 'Ativar microfone' : 'Silenciar microfone');
   marcar('ouvir', voice.deafened, voice.deafened ? 'headphone-off' : 'headphones', voice.deafened ? 'Voltar a ouvir' : 'Desativar áudio');
+  marcar('camera', !!camera.minha, camera.minha ? 'video-off' : 'video', camera.minha ? 'Desligar câmera' : 'Ligar câmera');
   marcar('tela', transmitindo(), transmitindo() ? 'monitor-off' : 'monitor-up', transmitindo() ? 'Parar transmissão' : 'Transmitir tela');
 }

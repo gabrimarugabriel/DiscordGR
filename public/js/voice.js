@@ -129,6 +129,7 @@ async function joinVoice(channelId, { volta = false } = {}) {
     for (const p of res.peers) {
       voice.known.add(p.socketId);
       if (p.streaming && p.streamId) voice.streamMeta.set(p.socketId, p.streamId);
+      if (p.camera) camera.ids.set(p.socketId, p.cameraId);
       getPeer(p.socketId, p.uid, true);
     }
     audioEngine.playTone('join');
@@ -176,11 +177,13 @@ function stopLocalMic() {
 function limparVoz() {
   for (const id of Array.from(voice.peers.keys())) closePeer(id);
   fecharTelas();
+  audioEngine.pararSom();
   voice.telaIphone = false;
   voice.channelId = null;
   voice.serverId = null;
   voice.ping = null;
   voice.streamMeta.clear();
+  camera.ids.clear();
   voice.known.clear();
 }
 function desenharVoz() {
@@ -194,6 +197,7 @@ function leaveVoice({ silent = false } = {}) {
   if (voice.voltando) { voice.lastChannelId = null; desistirDeVoltar(); return; }
   if (!voice.channelId) return;
   stopScreenShare({ notify: false });
+  desligarCamera({ avisar: false });
   rpc('voice:leave', {}, { silent: true });
   limparVoz();
   voice.lastChannelId = null;
@@ -216,6 +220,8 @@ function voiceHardReset() {
     voice.screenQuality = null;
     removeVideoTile('local');
   } else stopScreenShare({ notify: false });
+  if (volta && camera.minha) { camera.guardada = camera.minha; camera.minha = null; tirarCamera('local'); }
+  else desligarCamera({ avisar: false });
   limparVoz();
   voice.lastChannelId = id;
   if (volta) voice.voltando = { id, timer: setTimeout(desistirDeVoltar, ESPERA_VOLTA) };
@@ -229,6 +235,8 @@ function cancelarVolta() {
 function soltarTela() {
   voice.tela?.stream.getTracks().forEach(t => t.stop());
   voice.tela = null;
+  camera.guardada?.getTracks().forEach(t => t.stop());
+  camera.guardada = null;
 }
 function desistirDeVoltar() {
   cancelarVolta();
@@ -249,6 +257,9 @@ async function offerVoiceRejoin() {
     if (!(await joinVoice(id, { volta: true }))) { voice.lastChannelId = null; desistirDeVoltar(); return toast('A chamada acabou enquanto você estava sem conexão.'); }
     voice.tela = null;
     if (tela?.stream.getVideoTracks()[0]?.readyState === 'live') publicarTela(tela.stream, tela.quality);
+    const cam = camera.guardada;
+    camera.guardada = null;
+    if (cam?.getVideoTracks()[0]?.readyState === 'live') publicarCamera(cam);
     return;
   }
   const id = voice.lastChannelId;
@@ -291,6 +302,7 @@ function getPeer(socketId, uid, starts = false) {
   peer.vigia = setTimeout(() => religar(socketId, peer), 12000);
   pc.ontrack = ({ track, streams }) => {
     const stream = streams[0] || new MediaStream([track]);
+    if (track.kind === 'video' && camera.ids.get(socketId) === stream.id) return cameraDoOutro(socketId, peer.uid, stream, track);
     const isScreen = stream.getVideoTracks().length > 0 || voice.streamMeta.get(socketId) === stream.id;
     if (track.kind === 'video') {
       renderVideoTile(socketId, peer.uid, stream);
@@ -324,6 +336,7 @@ function sendMyTracks(peer) {
   const sent = new Set(peer.pc.getSenders().map(s => s.track));
   if (voice.localStream) for (const t of voice.localStream.getTracks()) if (!sent.has(t)) peer.pc.addTrack(t, voice.localStream);
   if (voice.screenStream && !voice.screenStream.getTracks().some(t => sent.has(t))) addScreenTracks(peer.pc);
+  mandarCamera(peer.pc);
 }
 
 // ---------- quando a conexão com alguém não sai ou cai ----------
@@ -364,6 +377,8 @@ function closePeer(socketId) {
   voice.streamMeta.delete(socketId);
   audioEngine.detachPeer(socketId);
   removeVideoTile(socketId);
+  esquecerCamera(socketId);
+  ajustarCamera();
 }
 
 async function onSignal({ from, description, candidate }) {
@@ -394,6 +409,7 @@ async function onSignal({ from, description, candidate }) {
 function bindVoiceEvents(sock) {
   bindChamadaEvents(sock);
   bindTelaEvents(sock);
+  bindCameraEvents(sock);
   sock.on('webrtc:signal', onSignal);
   sock.on('me:update', calarQuemPrecisa);
   sock.on('voice:state', ({ channelId, users }) => {
@@ -410,6 +426,7 @@ function bindVoiceEvents(sock) {
     if (!sala || (channelId && channelId !== sala)) return;
     voice.known.add(socketId);
     getPeer(socketId, uid);
+    ajustarCamera();
     audioEngine.playTone('join');
   });
   sock.on('voice:peer-left', ({ socketId }) => {
@@ -424,11 +441,16 @@ function bindVoiceEvents(sock) {
     // o servidor nos removeu (expulso, canal apagado, etc.)
     if (voice.channelId === channelId) leaveVoiceLocalOnly();
   });
-  sock.on('voice:play-sound', ({ soundId }) => { if (!voice.deafened) playItemSound(soundId); });
+  sock.on('voice:play-sound', ({ soundId, som, uid }) => {
+    if (voice.deafened || !voice.channelId) return;
+    if (som) audioEngine.playUrl(asset(som), uid); else playItemSound(soundId, uid);
+  });
+  sock.on('voice:stop-sound', ({ uid }) => audioEngine.pararSom(uid));
 }
 
 function leaveVoiceLocalOnly() {
   stopScreenShare({ notify: false });
+  desligarCamera({ avisar: false });
   limparVoz();
   voice.lastChannelId = null;
   voice.desde = 0;
@@ -574,7 +596,8 @@ function nomeDaSala(id = voice.channelId) {
   return findChannel(id)?.ch.name || 'Sala';
 }
 const podeTransmitir = () => !!navigator.mediaDevices?.getDisplayMedia || ehIphone(); // no iPhone quem captura é o app; o Android não deixa
-const temTransmissao = () => $('#stage-grid').children.length > 0;
+const temTransmissao = () => !!$('#stage-grid').querySelector('.tile:not(.camera)');
+const temVideo = () => $('#stage-grid').children.length > 0;
 
 // Situação da chamada em uma frase, com a explicação quando algo está errado.
 function situacaoDaVoz() {
@@ -664,8 +687,9 @@ function renderVoicePanel() {
       <button class="ghost-icon danger" id="vp-leave" title="${privada ? 'Desligar' : 'Sair da sala'}">${icon('phone-off', 18)}</button>
     </div>
     ${avisosDaVoz(sit)}
-    ${videos && (narrowScreen() || !S.activeChannelId) ? `<button class="btn sm primary wide vp-assistir" id="vp-assistir">${icon('monitor', 16)} Assistir transmissão</button>` : ''}
+    ${temVideo() && (narrowScreen() || !S.activeChannelId) ? `<button class="btn sm primary wide vp-assistir" id="vp-assistir">${videos ? `${icon('monitor', 16)} Assistir transmissão` : `${icon('video', 16)} Ver vídeo`}</button>` : ''}
     <div class="vp-actions">
+      <button class="vp-btn ${camera.minha ? 'on' : ''}" id="vp-camera" aria-pressed="${!!camera.minha}" title="${camera.minha ? 'Desligar câmera' : 'Ligar câmera'}">${icon(camera.minha ? 'video-off' : 'video', 18)}</button>
       ${transmite ? `<button class="vp-btn ${transmitindo() ? 'on' : ''}" id="vp-screen" title="${transmitindo() ? 'Parar transmissão' : 'Transmitir tela'}">${icon(transmitindo() ? 'monitor-off' : 'monitor-up', 18)}</button>` : ''}
       <button class="vp-btn ${voice.noiseSuppression ? 'on' : ''}" id="vp-ns" title="Supressão de ruído">${icon('wand-sparkles', 18)}</button>
       <button class="vp-btn" id="vp-sound" title="Soundboard">${icon('sticker', 18)}</button>
@@ -684,6 +708,7 @@ function renderVoicePanel() {
   if (privada) $('#vp-abrir').onclick = () => abrirChamada();
   if ($('#vp-assistir')) $('#vp-assistir').onclick = () => assistirTransmissao();
   if (transmite) $('#vp-screen').onclick = (e) => alternarTela(e.currentTarget.getBoundingClientRect());
+  $('#vp-camera').onclick = () => alternarCamera();
   $('#vp-ns').onclick = () => { setNoiseSuppression(!voice.noiseSuppression); renderVoicePanel(); toast(voice.noiseSuppression ? 'Supressão de ruído ligada.' : 'Supressão de ruído desligada.'); };
   $('#vp-sound').onclick = (e) => soundboardPopover(e.currentTarget.getBoundingClientRect());
   $('#vp-quality').onclick = (e) => qualityPopover(e.currentTarget.getBoundingClientRect());
@@ -715,17 +740,59 @@ function renderVoicePanel() {
   };
 }
 
+const MAX_MEUS_SONS = 20, MAX_SOM_MB = 15;
 function soundboardPopover(rect) {
-  const owned = S.me.inventory || [];
-  const sounds = [{ id: 'sound-free', name: 'Buzina', icon: 'megaphone' }, ...S.shop.items.filter(i => i.category === 'sound' && (!i.hidden || owned.includes(i.id)))];
-  const el = openPopover(rect, `<div class="sb-title">Soundboard</div><div class="sb-grid">${sounds.map(s => {
+  const owned = S.me.inventory || [], meus = S.me.sons || [];
+  const sounds = [{ id: 'sound-free', name: 'Corneta', icon: 'megaphone' }, ...S.shop.items.filter(i => i.category === 'sound' && (!i.hidden || owned.includes(i.id)))];
+  const el = openPopover(rect, `<div class="sb-title">Soundboard</div>
+    <div class="sb-rolar">
+      <div class="sb-sub">Meus sons <small>${meus.length}/${MAX_MEUS_SONS}</small></div>
+      <div class="sb-meus">${meus.map(s => `<div class="sb-meu"><button class="sb-item" data-sound="${esc(s.id)}">${icon('music', 18)}<span data-nt>${esc(s.nome)}</span></button><button class="ghost-icon" data-tirar="${esc(s.id)}" title="Remover som" aria-label="Remover som">${icon('trash-2', 16)}</button></div>`).join('')}</div>
+      <button class="btn sm wide" data-act="som-novo" ${meus.length >= MAX_MEUS_SONS ? 'disabled' : ''}>${icon('plus', 16)} Adicionar som ou música</button>
+      <div class="sb-sub">Sons do NiteGR</div>
+      <div class="sb-grid">${sounds.map(s => {
     const has = s.id === 'sound-free' || owned.includes(s.id);
     return `<button class="sb-item ${has ? '' : 'locked'}" data-sound="${esc(s.id)}">${icon(has ? s.icon : 'lock', 18)}<span>${esc(s.name)}</span></button>`;
-  }).join('')}</div><button class="link small" data-act="shop">Mais sons na Loja</button>`, { cls: 'sb-pop', side: 'top' });
+  }).join('')}</div>
+    </div>
+    <div class="sb-pe"><button class="btn sm" data-act="som-parar">${icon('square', 14)} Parar som</button><button class="link small" data-act="shop">Mais sons na Loja</button></div>`, { cls: 'sb-pop', side: 'top' });
   el.querySelectorAll('[data-sound]').forEach(b => b.onclick = () => {
     if (b.classList.contains('locked')) { closePop(); openShop(); return; }
     rpc('voice:soundboard', { soundId: b.dataset.sound });
   });
+  el.querySelector('[data-act="som-novo"]').onclick = () => { closePop(); escolherMeuSom(rect); };
+  // o meu para para todo mundo; o dos outros para só para mim
+  el.querySelector('[data-act="som-parar"]').onclick = () => { audioEngine.pararSom(); rpc('voice:stop-sound', {}, { silent: true }); };
+  el.querySelectorAll('[data-tirar]').forEach(b => b.onclick = async () => {
+    const som = meus.find(s => s.id === b.dataset.tirar);
+    closePop();
+    if (await confirmDialog('Remover som', som.nome, { ok: 'Remover', danger: true })) rpc('sons:tirar', { id: som.id });
+  });
+}
+
+const TIPOS_DE_SOM = { mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', m4a: 'audio/mp4', webm: 'audio/webm' };
+function escolherMeuSom(rect) {
+  const campo = document.createElement('input');
+  campo.type = 'file';
+  campo.accept = 'audio/*,' + Object.keys(TIPOS_DE_SOM).map(e => '.' + e).join(',');
+  campo.onchange = () => { if (campo.files[0]) guardarMeuSom(campo.files[0], rect); };
+  campo.click();
+}
+async function guardarMeuSom(file, rect) {
+  const tipo = TIPOS_DE_SOM[file.name.split('.').pop().toLowerCase()];
+  if (!tipo) return toast('Escolha um arquivo MP3, WAV, OGG ou M4A.', 'error');
+  if (file.size > MAX_SOM_MB * 1048576) return toast('O som pode ter até 15 MB.', 'error');
+  toast('Enviando o som…');
+  try {
+    const r = await fetch(`${S.serverUrl}/api/upload?name=${encodeURIComponent(file.name)}&type=${encodeURIComponent(tipo)}`, { method: 'POST', headers: { Authorization: `Bearer ${S.token}` }, body: file });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.id) return toast(d.error || 'Falha no envio.', 'error');
+    const res = await rpc('sons:guardar', { arquivo: d.id, nome: file.name.replace(/\.[^.]+$/, '') });
+    if (!res.ok) return;
+    S.me.sons = res.sons;
+    toast('Som salvo na sua conta.', 'success');
+    if (voice.channelId && !popEl) soundboardPopover(rect);
+  } catch { toast('Falha na conexão.', 'error'); }
 }
 
 // ---------------- transmissão de tela ----------------

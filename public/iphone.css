@@ -35,7 +35,7 @@ html.iphone .rail-list { flex: 1; min-width: 0; padding: 8px 0; gap: 6px; }
 html.iphone .rail-btn, html.iphone .rail-srv { min-width: 46px; height: 46px; }
 html.iphone .rail-btn.soft { padding: 0; }
 html.iphone .rail-srv { padding: 0 7px; }
-html.iphone .rail-srv.unread:not(.active)::before { content: ""; position: absolute; top: 3px; inset-inline-end: 3px; z-index: 1; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--accent); background: var(--punch-deep); }
+html.iphone .rail-srv.unread:not(.active)::before { content: ""; position: absolute; top: 3px; inset-inline-end: 3px; z-index: 1; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--bg0); background: var(--punch-deep); }
 html.iphone .rail-srv:has(.pill-badge)::before { display: none; }
 html.iphone .rail-srv .pill-badge { position: absolute; top: 0; inset-inline-end: 0; }
 html.iphone .rail-voice { position: absolute; right: 1px; bottom: 1px; width: 19px; height: 19px; }
@@ -357,9 +357,9 @@ html.iphone .announce-bar .ghost-icon { width: 44px; height: 36px; }
 html.iphone .lig-acoes .round-btn { width: 72px; height: 72px; }
 /* com o botão de tela são quatro: cabem em uma linha até no iPhone mais estreito */
 @media (orientation: portrait) {
-  html.iphone .chamada.ativa .lig-acoes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  html.iphone .chamada.ativa .lig-acoes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
   html.iphone .chamada.ativa .ch-botao { min-width: 0; }
-  html.iphone .chamada.ativa .round-btn { width: 64px; height: 64px; }
+  html.iphone .chamada.ativa .round-btn { width: 58px; height: 58px; }
 }
 
 /* ----- entrada ----- */

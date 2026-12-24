@@ -630,6 +630,7 @@ app.get('/api/health', (req, res) => res.json({
   version: APP_VERSION,
   release: VERSION,
   uptime: Math.round(process.uptime()),
+  ia: ia.modo(),
   online: presence.size,
   https: httpsListenerEnabled,
   turn: TURN_URLS.length > 0,
@@ -747,7 +748,7 @@ const own = (obj, key) => (typeof key === 'string' && Object.hasOwn(obj, key) ? 
 // comparação de texto sem acento e sem diferença de maiúsculas
 const fold = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 // nomes que passariam por aviso do app ou pela equipe
-const OFFICIAL_NAME = /^(sistema|nitegr|(equipe|suporte|staff|adm|admin|administracao|moderacao|dono)(do|da|de)?nitegr)$/;
+const OFFICIAL_NAME = /^(sistema|nitegr|assistente|assistente(do|da|de)?nitegr|(equipe|suporte|staff|adm|admin|administracao|moderacao|dono)(do|da|de)?nitegr)$/;
 const nameError = (uid, name) => (!isPlatformAdmin(uid) && OFFICIAL_NAME.test(fold(name).replace(/[^a-z0-9]/g, '')) ? 'Esse nome é reservado para a equipe do NiteGR.' : null);
 const fmtNumBR = (n) => Number(n || 0).toLocaleString('pt-BR');
 const msgId = () => `${now()}${crypto.randomBytes(3).toString('hex')}`;
@@ -906,6 +907,7 @@ function privateUser(u) {
     points: u.points,
     xp: u.xp,
     inventory: u.inventory,
+    sons: u.sons || [],
     friends: u.friends,
     incoming: u.incoming,
     outgoing: u.outgoing,
@@ -938,6 +940,7 @@ const LIGACOES = {
   banco: ['O banco não está gravando', 'Oi! Aqui é o NiteGR. O banco de dados não está conseguindo gravar. As mensagens novas podem se perder se o servidor fechar agora. Confira se o disco está cheio. Eu continuo tentando sozinho.', 10],
   servidor: ['Erro no servidor', 'Oi! Aqui é o NiteGR. Aconteceu um erro no servidor. Ele continua ligado, mas alguma função pode ter falhado. O detalhe está escrito na tela.', 10],
   cliente: ['O app falhou para alguém', 'Oi! Aqui é o NiteGR. O aplicativo deu erro na tela de uma pessoa. O detalhe está escrito na tela.', 60],
+  ia: ['A IA completa parou', 'Oi! Aqui é o NiteGR. A IA completa do canal de dúvidas parou. Confira a chave e os créditos na Anthropic. Enquanto isso, a IA simples continua respondendo.', 720],
   teste: ['Ligação de teste', 'Oi! Aqui é o NiteGR. Isto é só um teste. Quando o app der algum erro, eu ligo assim para te contar.', 0]
 };
 const ultimaLigacao = {};
@@ -1495,6 +1498,45 @@ const servicosDoCartao = {
 const combinados = criarCombinados(servicosDoCartao);
 const jogos = criarJogos(servicosDoCartao);
 const pergunta = require('./server/pergunta')({ db, now, cleanName, salvar: scheduleSave, emitir: emitToUser });
+
+// ---------- assistente do suporte (server/ia.js) ----------
+const ia = require('./server/ia')({
+  chave: env('IA_CHAVE') || '', modelo: env('IA_MODELO') || 'claude-opus-5-6', porDia: Number(env('IA_POR_DIA')) >= 0 && env('IA_POR_DIA') ? Number(env('IA_POR_DIA')) : 100,
+  meta: () => db.meta, now, salvar: scheduleSave, cota, avisar: avisarDono,
+  planos: () => catalog.GR_TIER_ORDER.filter(t => t !== 'none').map(t => grTiersView()[t]).map(t => `- **${t.name}**: R$ ${t.priceBRL.toFixed(2).replace('.', ',')}. ${t.perks.slice(0, 3).join(', ')}.`).join('\n'),
+  limites: () => catalog.GR_TIER_ORDER.map(t => catalog.GR_TIERS[t]).map(t => `${fmtLimit(t.uploadMB)} no ${t.name}`).join(', ')
+});
+const CANAIS_DA_IA = new Set(['ch-duvidas', 'ch-ajuda']);
+const canalDaIA = (ctx) => ctx.kind === 'server' && ctx.srv.id === 'srv-geral' && !ctx.ch.isPrivate && ctx.ch.type === 'text' &&
+  (CANAIS_DA_IA.has(ctx.ch.id) || (ctx.ch.id === 'ch-geral' && fold(ctx.ch.name).includes('duvida'))); // o "geral" de fábrica virou "dúvidas"
+const iaOcupada = new Set();
+
+async function chamarIA(ctx, me, msg) {
+  if (!msg.content || iaOcupada.has(me.id) || iaOcupada.size >= 5) return;
+  const original = msg.replyTo && findMessage(ctx.id, msg.replyTo.id);
+  if (!ia.deveResponder({ conteudo: msg.content, respondeuA: msg.replyTo ? (original?.isIA ? 'ia' : 'pessoa') : '' })) return;
+  // vai só a conversa desta pessoa com a IA, na última meia hora: sem nomes, números de conta nem mensagens dos outros
+  const conversa = (db.messages[ctx.id] || []).slice(-60).filter(m => m.createdAt > now() - 1800000 && m.content && m.createdAt <= msg.createdAt &&
+    (m.id === msg.id || (m.isIA && m.replyTo?.authorId === me.id)
+      || (m.authorId === me.id && !m.isBot && (db.messages[ctx.id] || []).some(r => r.isIA && r.replyTo?.id === m.id)))).slice(-7);
+  while (conversa[0]?.isIA) conversa.shift();
+  const historico = conversa.map(m => ({ role: m.isIA ? 'assistant' : 'user', content: str(m.content, 2000).replace(/<@&?\d+>/g, '@alguém') }));
+  const digitando = (on) => io.to(`channel:${ctx.id}`).emit('typing', { channelId: ctx.id, uid: SYSTEM_ID, on });
+  iaOcupada.add(me.id);
+  digitando(true);
+  const pulso = setInterval(() => digitando(true), 4000);
+  try {
+    const [content] = await Promise.all([ia.responder(me.id, historico, !!original?.isIA), new Promise(r => setTimeout(r, 900))]);
+    const atual = resolveChannel(ctx.id);
+    if (!content || !atual || !canalDaIA(atual) || !findMessage(ctx.id, msg.id)) return digitando(false); // o canal ou a pergunta foi apagado
+    const resposta = { id: msgId(), channelId: ctx.id, authorId: SYSTEM_ID, botName: ia.NOME, isBot: true, isIA: true, content,
+      replyTo: { id: msg.id, authorId: me.id, content: str(msg.content, 120) }, attachments: [], reactions: {}, thread: [], createdAt: now() };
+    db.messages[ctx.id].push(resposta);
+    trimChannel(ctx.id);
+    scheduleSave();
+    deliver(atual, 'message:new', { channelId: ctx.id, serverId: atual.srv.id, message: resposta });
+  } finally { clearInterval(pulso); iaOcupada.delete(me.id); }
+}
 setInterval(() => { try { combinados.avisar(); } catch (e) { console.error('[combinados]', e); } }, 15000);
 
 // ====================== ECONOMIA ======================
@@ -1556,7 +1598,7 @@ function qualidadeCabe(me, q) {
 }
 function voiceStateList(channelId) {
   const room = voiceRooms.get(channelId);
-  return room ? Array.from(room.entries()).map(([socketId, s]) => ({ socketId, uid: s.uid, muted: s.muted, deafened: s.deafened, streaming: s.streaming || telaDoIphone.aoVivo(s.uid, channelId) })) : [];
+  return room ? Array.from(room.entries()).map(([socketId, s]) => ({ socketId, uid: s.uid, muted: s.muted, deafened: s.deafened, streaming: s.streaming || telaDoIphone.aoVivo(s.uid, channelId), camera: !!s.cameraId })) : [];
 }
 
 function broadcastVoice(channelId) {
@@ -2523,6 +2565,7 @@ io.on('connection', (socket) => {
     scheduleSave();
     deliver(ctx, 'message:new', { channelId: ctx.id, serverId: ctx.srv?.id || null, message: msg });
     if (ctx.kind === 'server' && !ctx.ch.isPrivate) botNamespace.emit('messageCreate', { channelId: ctx.id, serverId: ctx.srv.id, authorId: me.id, author: me.displayName, content });
+    if (canalDaIA(ctx)) chamarIA(ctx, me, msg).catch(e => console.error('[ia]', e));
     return ok({ id: msg.id });
   }, { limit: 25 });
 
@@ -3301,8 +3344,8 @@ io.on('connection', (socket) => {
     leaveVoice(socket, { caiu: !!target?.has(socket.id) });
     if (!voiceRooms.has(ctx.id)) voiceRooms.set(ctx.id, new Map());
     const room = voiceRooms.get(ctx.id);
-    const peers = Array.from(room.entries()).map(([socketId, s]) => ({ socketId, uid: s.uid, streaming: s.streaming, streamId: s.streamId }));
-    room.set(socket.id, { uid: me.id, muted: !!data.muted, deafened: !!data.deafened, streaming: false, streamId: null });
+    const peers = Array.from(room.entries()).map(([socketId, s]) => ({ socketId, uid: s.uid, streaming: s.streaming, streamId: s.streamId, camera: !!s.cameraId, cameraId: s.cameraId }));
+    room.set(socket.id, { uid: me.id, muted: !!data.muted, deafened: !!data.deafened, streaming: false, streamId: null, cameraId: null });
     socket.join(`voice:${ctx.id}`);
     socket.to(`voice:${ctx.id}`).emit('voice:peer-joined', { socketId: socket.id, uid: me.id, channelId: ctx.id });
     broadcastVoice(ctx.id);
@@ -3329,6 +3372,12 @@ io.on('connection', (socket) => {
       st.streaming = !!data.streaming;
       st.streamId = st.streaming ? str(data.streamId, 100) : null;
       socket.to(`voice:${vr.channelId}`).emit('voice:peer-stream', { socketId: socket.id, streaming: st.streaming, streamId: st.streamId });
+    }
+    if (data.camera !== undefined) {
+      const ctx = resolveChannel(vr.channelId);
+      if (data.camera && (!ctx || (ctx.kind === 'server' && !hasPerm(ctx.srv, me.id, 'STREAM_SCREEN')))) return fail('Sem permissão para mostrar vídeo aqui.');
+      st.cameraId = data.camera ? str(data.cameraId, 100) || null : null;
+      socket.to(`voice:${vr.channelId}`).emit('voice:peer-camera', { socketId: socket.id, camera: !!st.cameraId, cameraId: st.cameraId });
     }
     broadcastVoice(vr.channelId);
   }, { limit: 30 });
@@ -3365,10 +3414,37 @@ io.on('connection', (socket) => {
     const vr = voiceRoomOf(socket.id);
     if (!vr) return fail('Entre em uma sala de voz primeiro.');
     const soundId = str(data.soundId, 40);
-    if (soundId !== 'sound-free' && !me.inventory.includes(soundId)) return fail('Você não tem este som.');
+    const meu = (me.sons || []).find(s => s.id === soundId);
+    if (!meu && soundId !== 'sound-free' && !me.inventory.includes(soundId)) return fail('Você não tem este som.');
     if (!cooldown(`sb:${me.id}`, 3000)) return fail('Espere alguns segundos entre um som e outro.');
-    io.to(`voice:${vr.channelId}`).emit('voice:play-sound', { soundId, uid: me.id });
+    io.to(`voice:${vr.channelId}`).emit('voice:play-sound', { soundId, som: meu?.som, uid: me.id });
   }, { limit: 10 });
+  on('voice:stop-sound', (data, me) => {
+    const vr = voiceRoomOf(socket.id);
+    if (vr) io.to(`voice:${vr.channelId}`).emit('voice:stop-sound', { uid: me.id });
+  }, { limit: 10 });
+
+  // Sons próprios: o arquivo já veio por /api/upload, aqui ele entra na conta
+  on('sons:guardar', (data, me) => {
+    const id = str(data.arquivo, 24), meta = /^[0-9a-f]{24}$/.test(id) && Object.hasOwn(db.uploads, id) ? db.uploads[id] : null;
+    if (!meta || meta.ownerId !== me.id || meta.semUso) return fail('Arquivo não encontrado. Envie de novo.');
+    const recusar = (m) => { limpeza.soltar(id); return fail(m); };
+    if ((me.sons ||= []).length >= 20) return recusar('Você já tem 20 sons. Remova um para adicionar outro.');
+    if (meta.size > 15 * 1048576) return recusar('O som pode ter até 15 MB.');
+    if (!/^audio\//.test(meta.mime) || !store.ALLOWED_INLINE.test(meta.mime) || !store.pareceSom(store.uploadPath(id))) return recusar('Escolha um arquivo MP3, WAV, OGG ou M4A.');
+    me.sons.push({ id: `meu-${crypto.randomBytes(6).toString('hex')}`, nome: cleanName(data.nome, 40) || 'Som', som: `/uploads/${id}` });
+    scheduleSave();
+    pushMe(me.id);
+    return ok({ sons: me.sons });
+  }, { limit: 10 });
+  on('sons:tirar', (data, me) => {
+    const som = (me.sons || []).find(s => s.id === data.id);
+    if (!som) return fail('Som não encontrado.');
+    me.sons = me.sons.filter(s => s !== som);
+    limpeza.soltar(som.som);
+    scheduleSave();
+    pushMe(me.id);
+  }, { limit: 20 });
 
   // ---------------- LIGAÇÕES PRIVADAS ----------------
   on('call:start', (data, me) => {

@@ -47,6 +47,10 @@ function introSuporte(info) {
   return '';
 }
 
+// os mesmos canais de canalDaIA, no server.js
+const canalDaIA = (info) => info.srv?.id === 'srv-geral' && (['ch-duvidas', 'ch-ajuda'].includes(info.ch.id) || (info.ch.id === 'ch-geral' && semAcento(info.ch.name).includes('duvida')));
+const avisoDaIA = (info) => !canalDaIA(info) ? '' : `<div class="ia-aviso">${icon('sparkles', 20)}<div><b>Escreva sua dúvida e o Assistente responde</b><small>Ele é uma IA e pode errar. Sua pergunta pode ser enviada à Anthropic, sem o seu nome. Nunca poste senha ou comprovante.</small></div></div>`;
+
 const regrasHtml = () => `<ol class="sup-regras">${REGRAS.map(([t, d]) => `<li><div><b>${t}</b><span>${d}</span></div></li>`).join('')}</ol>`;
 
 // Sem o canal de regras (a equipe pode ter apagado) elas abrem numa janela: senão ninguém novo conseguiria aceitar.

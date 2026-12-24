@@ -61,3 +61,20 @@ Nome do recebedor, cidade e preços ficam no Painel ADM (só a conta #1). A chav
 
 `npm install`, `npm run dev` (desenvolver), `npm test` (testes), `npm run build` (gera `dist/NiteGR`; precisa do Rust).
 Atrás de proxy, use HTTPS: fora do `localhost`, microfone e tela só funcionam em endereço seguro.
+
+## Assistente (IA)
+
+Responde nos canais **dúvidas** e **ajuda-com-erros** do servidor de suporte (`server/ia.js`).
+
+| Modo | Quando | O que faz |
+|---|---|---|
+| Simples | Sem chave | Procura a resposta em uma lista de temas do NiteGR. É grátis, só em português, e nada sai do servidor. |
+| Completo | Com `NITEGR_IA_CHAVE` | O Claude lê os mesmos temas e escreve a resposta, em qualquer idioma. Tem custo por pergunta. |
+
+| Variável | Padrão | Para quê |
+|---|---|---|
+| `NITEGR_IA_CHAVE` | vazia | Chave criada em [platform.claude.com](https://platform.claude.com) |
+| `NITEGR_IA_MODELO` | `claude-opus-5-6` | `claude-haiku-5-5` custa bem menos |
+| `NITEGR_IA_POR_DIA` | `100` | Máximo de perguntas por dia. Depois disso, o modo simples responde |
+
+No modo completo vai para a Anthropic só a conversa da pessoa com o Assistente, sem nome nem número da conta. O Claude Opus 5.6 guarda os dados por 30 dias. Se a chave falhar, o modo simples responde no lugar.

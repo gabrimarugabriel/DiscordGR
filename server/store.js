@@ -104,6 +104,16 @@ const HIDDEN_CHARS = /[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u00ad\
 const safeFileName = (name) => String(name || '').replace(HIDDEN_CHARS, '').replace(/[\u0000-\u001f\\/:*?"<>|\u007f]/g, '_').slice(0, 120).toWellFormed() || 'arquivo';
 const ALLOWED_INLINE = /^(image\/(png|jpeg|gif|webp)|video\/(mp4|webm|ogg)|audio\/(webm|ogg|mpeg|mp4|wav|x-wav))$/;
 
+// confere pelo começo do arquivo se ele é mesmo de som (o tipo quem diz é o aparelho da pessoa)
+function pareceSom(arquivo) {
+  if (!arquivo) return false;
+  const b = Buffer.alloc(12), fd = fs.openSync(arquivo, 'r');
+  try { fs.readSync(fd, b, 0, 12, 0); } finally { fs.closeSync(fd); }
+  const t = b.toString('latin1');
+  return t.startsWith('ID3') || t.startsWith('OggS') || (t.startsWith('RIFF') && t.endsWith('WAVE')) || t.slice(4, 8) === 'ftyp'
+    || b.readUInt32BE(0) === 0x1A45DFA3 || (b[0] === 0xFF && (b[1] & 0xE0) === 0xE0);
+}
+
 function saveUploadBuffer(db, ownerId, buffer, mime, name) {
   const id = crypto.randomBytes(12).toString('hex');
   fs.writeFileSync(path.join(UPLOAD_DIR, id), buffer);
@@ -141,6 +151,7 @@ function defaultUserFields() {
     recoveryCodes: [], totp: null, gr: { tier: 'none', expiresAt: 0, lifetime: false },
     daily: { last: '', streak: 0 },
     settings: { friendRequests: 'everyone', quemFala: 'servidores' },
+    sons: [], // sons próprios da soundboard: {id, nome, som}
     silenciados: {}, // servidor ou conversa -> até quando (0 = até a pessoa ligar de novo)
     regras: 0, // quando aceitou as regras do servidor de suporte
     muralVisto: 0, // quando abriu "O que há de novo" no Mural de ideias
@@ -431,7 +442,7 @@ function parseRawDB(raw, file) {
 module.exports = {
   UPLOAD_DIR, uploadPath, rescueUploads, ALLOWED_INLINE, HIDDEN_CHARS, safeFileName,
   hashPassword, verifyPassword, sha256, generateTempPassword, generateRecoveryCodes, newId,
-  saveUploadBuffer, dataUrlToBuffer, createDefaultRoles, defaultUserFields,
+  saveUploadBuffer, pareceSom, dataUrlToBuffer, createDefaultRoles, defaultUserFields,
   DB_VERSION, freshDB, normalize, loadJsonFile, parseRawDB,
   ROOT
 };
