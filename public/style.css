@@ -416,6 +416,10 @@ button.id-chip:hover { color: var(--text); background: var(--bg4); }
 .side-item > .ico:first-child { color: var(--text3); }
 .side-item.active > .ico:first-child { color: inherit; }
 .side-item.nav.adm > .ico { color: var(--cyan); }
+.side-item.silenciado:not(.active, .unread) :is(.side-name, .avatar), .rail-srv.silenciado:not(.active) :is(.rail-ini, img, .rail-name) { opacity: .55; }
+.ico.mudo { flex-shrink: 0; opacity: .7; }
+@media (max-width: 620px) { .tb-actions [data-act="sino"] { display: none; } } /* no celular o silêncio fica no menu de segurar a conversa */
+.menu-aviso { margin: 0; padding: 4px 6px; color: var(--text2); font-size: .82rem; }
 .side-item-text { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.3; }
 .side-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .78rem; font-weight: 400; color: var(--text3); }

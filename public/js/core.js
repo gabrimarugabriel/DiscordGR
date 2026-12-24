@@ -58,7 +58,7 @@ const S = {
   activeChannelId: null,
   lastChannelByServer: safeJson('dgr_last_channels', {}),
   channelCache: new Map(),   // channelId -> {list, hasMore}
-  unread: new Map(),         // channelId -> {count, mention, serverId}
+  unread: new Map(),         // channelId -> {count, mention, direta, serverId}
   voiceStates: {},           // channelId -> [{socketId, uid, muted, deafened, streaming}]
   iceServers: null,          // STUN/TURN enviados pelo servidor (voz fora da LAN)
   typing: new Map(),         // uid -> timeout
@@ -178,7 +178,35 @@ function fmtRelative(ts) {
 }
 
 // ---------- perfis, nomes e avatares ----------
+// Ao entrar chegam só as pessoas próximas. Quem faltar é pedido na hora em que aparece na tela,
+// vários de uma vez, e a tela é redesenhada quando a resposta chega.
+const perfis = { fila: new Set(), semConta: new Set(), espera: [], timer: 0 };
+function pedirPerfil(id) {
+  id = String(id);
+  if (!S.ready || S.profiles[id] || perfis.semConta.has(id) || !/^\d{1,9}$/.test(id)) return;
+  perfis.fila.add(id);
+  perfis.timer ||= setTimeout(buscarPerfis, 30);
+}
+async function buscarPerfis() {
+  const ids = Array.from(perfis.fila).slice(0, 500);
+  const res = ids.length ? await rpc('profiles:get', { ids }, { silent: true }) : { ok: true, profiles: {} };
+  if (res.ok) {
+    Object.assign(S.profiles, res.profiles);
+    for (const id of ids) { perfis.fila.delete(id); if (!res.profiles[id]) perfis.semConta.add(id); }
+    perfis.espera = perfis.espera.filter(({ id, pronto }) => perfis.fila.has(id) || pronto(!!S.profiles[id]));
+  }
+  perfis.timer = perfis.fila.size ? setTimeout(buscarPerfis, res.ok ? 0 : 2000) : 0;
+  if (res.ok && ids.length) queueRender(renderPerfisNovos);
+}
+const conhece = (id) => !!S.profiles[id] || (pedirPerfil(id), false);
+// para avisos, que precisam do nome certo antes de aparecer; desiste em 3 s
+function comPerfil(id) {
+  id = String(id);
+  if (conhece(id) || !perfis.fila.has(id)) return Promise.resolve(!!S.profiles[id]);
+  return new Promise(ok => { perfis.espera.push({ id, pronto: (v) => { ok(v); return false; } }); setTimeout(() => ok(false), 3000); });
+}
 function prof(uid) {
+  if (!S.profiles[uid]) pedirPerfil(uid);
   return S.profiles[uid] || { id: String(uid), displayName: `#${uid}`, avatar: '', equipped: {}, status: 'offline', gr: 'none' };
 }
 const shopItem = (id) => S.shop?.items.find(i => i.id === id);

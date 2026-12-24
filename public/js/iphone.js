@@ -22,7 +22,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
       b.querySelector('.pill-badge')?.remove();
     });
     let novas = 0;
-    for (const [canal, u] of S.unread) if (canal !== S.activeChannelId) novas += Number(u?.count ?? u) || 0;
+    for (const canal of S.unread.keys()) if (canal !== S.activeChannelId) novas += novidades(canal).count;
     const pedidos = (S.me?.incoming || []).length;
     const selo = (aba, n) => { if (n) abas.querySelector(`[data-aba="${aba}"]`).insertAdjacentHTML('beforeend', `<span class="pill-badge">${n > 99 ? '99+' : n}</span>`); };
     selo('conversas', novas);
@@ -110,6 +110,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
       assunto && { html: `<p class="folha-assunto">${esc(assunto)}</p>` },
       info.kind === 'dm' ? { label: 'Ver perfil', icon: 'circle-user-round', fn: () => togglePanel('profile') } : { label: 'Membros', icon: 'users', fn: () => togglePanel('members') },
       { label: 'Mensagens fixadas', icon: 'pin', fn: () => togglePanel('pins') },
+      info.kind !== 'group' && itemDeSilencio(S.activeChannelId),
       info.kind === 'server' && { label: 'Convidar pessoas', icon: 'user-plus', fn: () => inviteDialog(info.srv) },
       info.kind === 'group' && { label: 'Opções do grupo', icon: 'settings', fn: () => groupMenu(el) }
     ]);
@@ -228,21 +229,6 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     linha.onclick = (e) => { const b = e.target.closest('button'); if (b) { closeMenu(); reactTo(msg, b.textContent); } };
     openMenuEl.querySelector('.puxador').after(linha);
   };
-  // segurar uma conversa ou um canal abre o que no PC fica nos botões que aparecem com o mouse
-  document.addEventListener('contextmenu', (e) => {
-    const lido = (id) => S.unread.has(id) && { label: 'Marcar como lida', icon: 'check', fn: () => { S.unread.delete(id); renderLists(); } };
-    const dm = e.target.closest('[data-open-dm]')?.dataset.openDm;
-    const grupo = e.target.closest('[data-open-group]')?.dataset.openGroup;
-    const canal = e.target.closest('[data-channel-open]')?.dataset.channelOpen;
-    let itens = null;
-    if (dm) itens = [lido(dmChannelId(dm)), { label: 'Ver perfil', icon: 'circle-user-round', fn: () => openProfilePopover(dm, app.getBoundingClientRect()) }, { label: 'Fechar conversa', icon: 'x', fn: () => rpc('dm:close', { id: dm }) }];
-    else if (grupo) itens = [lido(grupo), { label: 'Abrir', icon: 'messages-square', fn: () => { S.view = 'home'; S.activeServerId = null; openChannel(grupo); } }];
-    else if (canal) itens = [lido(canal), canI('MANAGE_CHANNELS') && { label: 'Editar canal', icon: 'settings', fn: () => channelDialog(activeServer(), canal) }];
-    itens = itens?.filter(Boolean);
-    if (!itens?.length) return;
-    e.preventDefault();
-    openMenu(0, 0, itens);
-  });
 
   // ---------- janelas ----------
   // Configurações: primeiro a lista de assuntos, depois o assunto em tela cheia, com voltar.

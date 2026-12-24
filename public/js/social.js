@@ -2,7 +2,23 @@
 
 function openDM(uid) {
   uid = String(uid);
-  rpc('dm:open', { id: uid }).then(res => { if (res.ok) openChannel(res.channelId); });
+  rpc('dm:open', { id: uid }, { silent: true }).then(res => {
+    if (res.ok) return openChannel(res.channelId);
+    if (res.precisaAmizade) return oferecerAmizade(uid);
+    toast(res.error === 'timeout' ? 'O servidor não respondeu. Verifique a conexão.' : res.error || 'Não foi possível abrir a conversa.', 'error');
+  });
+}
+
+// A pessoa só recebe mensagem de quem ela conhece: em vez de um erro, o próximo passo.
+async function oferecerAmizade(uid) {
+  await comPerfil(uid);
+  const nome = prof(uid).displayName;
+  if (S.me.outgoing.includes(uid)) return toast('Seu pedido de amizade ainda não foi respondido. Vocês conversam assim que a pessoa aceitar.');
+  const jaPediu = S.me.incoming.includes(uid);
+  const sim = jaPediu
+    ? await confirmDialog('Aceitar o pedido?', `${nome} já te mandou um pedido de amizade. Aceite para vocês conversarem.`, { ok: 'Aceitar pedido' })
+    : await confirmDialog('Vocês ainda não são amigos', `Quer mandar um pedido para ${nome}? Quando a pessoa aceitar, vocês já podem conversar.`, { ok: 'Mandar pedido' });
+  if (sim) rpc('friends:request', { id: uid }); // se ela já tinha pedido, vira amizade
 }
 
 // ---------------- cartão de perfil ----------------
@@ -72,7 +88,7 @@ function bindProfileCard(root, uid, onDone) {
 }
 
 function openProfilePopover(uid, rect) {
-  if (!S.profiles[uid]) return;
+  if (!conhece(uid)) return void comPerfil(uid).then(ok => ok && openProfilePopover(uid, rect));
   const srv = S.view === 'server' ? activeServer() : null;
   const el = openPopover(rect, profileCardHtml(prof(uid), { full: true, srv }), { cls: 'profile-pop', side: rect.left > innerWidth / 2 ? 'left' : 'right' });
   bindProfileCard(el, uid, closePop);
@@ -85,7 +101,7 @@ function renderDmProfilePanel(panel, uid) {
 }
 
 function mutualHtml(uid) {
-  const servers = S.servers.filter(s => s.members[uid]);
+  const servers = S.servers.filter(s => s.id !== 'srv-geral' && s.members[uid]); // no de suporte está todo mundo
   const friends = S.me.friends.filter(f => f !== uid && S.profiles[f] && false); // a lista de amigos dos outros não é pública
   return servers.length ? `<div class="pc-mutual"><span>Servidores em comum · ${servers.length}</span>${servers.map(s => `<button class="mutual-item" data-server="${esc(s.id)}">${s.icon ? `<img src="${esc(asset(s.icon))}" alt="" />` : `<i>${esc(initials(s.name))}</i>`}${esc(s.name)}</button>`).join('')}</div>` : '';
 }
@@ -299,6 +315,7 @@ function groupMenu(el) {
   if (!g) return;
   const r = el.getBoundingClientRect();
   openMenu(r.left - 180, r.bottom + 6, [
+    itemDeSilencio(g.id, r.left - 180, r.bottom + 6),
     { label: 'Renomear grupo', icon: 'pencil', fn: async () => { const n = await promptDialog('Renomear grupo', { label: 'Nome', value: g.name, maxlength: 40 }); if (n) rpc('group:rename', { groupId: g.id, name: n }); } },
     { label: 'Adicionar amigo', icon: 'user-plus', fn: () => {
       const options = S.me.friends.filter(f => !g.members.includes(f));

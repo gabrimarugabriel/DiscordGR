@@ -44,6 +44,7 @@ function renderMarkdown(rawText, ctx = {}) {
   // menções <@ID>, @everyone/@here e canais <#id>
   text = text.replace(/&lt;@(\d{1,9})&gt;/g, (_, id) => {
     const p = profiles[id];
+    if (!p) ctx.pedir?.(id);
     const cls = id === ctx.myId ? 'mention me' : 'mention';
     return hold(`<span class="${cls}" data-user="${id}">@${escapeHtml(p ? p.displayName : 'usuário #' + id)}</span>`);
   });

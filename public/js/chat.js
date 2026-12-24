@@ -276,7 +276,7 @@ function messageHtml(msg, prev, info) {
 
 function mdCtx() {
   const info = channelContextInfo();
-  return { profiles: S.profiles, channels: info?.srv?.channels || [], myId: S.me.id };
+  return { profiles: S.profiles, pedir: pedirPerfil, channels: info?.srv?.channels || [], myId: S.me.id };
 }
 
 // Troca só o que mudou. Recriar a conversa inteira a cada mensagem ou mudança de status
@@ -392,6 +392,8 @@ function enviarLeitura() {
 }
 function onChannelRead({ channelIds }) { // leu em outro aparelho
   for (const id of channelIds) S.unread.delete(id);
+  if (channelIds.includes(S.activeChannelId)) foraDaTela = 0;
+  pintarTitulo();
   queueRender(renderLists);
 }
 function aoVoltarParaTela() {
@@ -506,19 +508,24 @@ function onMessageNew({ channelId, serverId, message }) {
   const blocked = (S.me.blocked || []).includes(message.authorId);
   if (blocked) return;
   const isDM = channelId.startsWith('dm:') || channelId.startsWith('gdm-');
+  const mudo = canalSilenciado(channelId, serverId), direta = !!message.content?.includes(`<@${S.me.id}>`);
   const mention = mentionsMe(message) || channelId.startsWith('dm:');
   if (!isActive || !document.hasFocus()) {
     if (!isActive) {
-      const u = S.unread.get(channelId) || { count: 0, mention: 0, serverId: serverId || null };
+      const u = S.unread.get(channelId) || { count: 0, mention: 0, direta: 0, serverId: serverId || null };
       u.count++;
       if (mention) u.mention++;
+      if (direta) u.direta = (u.direta || 0) + 1;
       S.unread.set(channelId, u);
       queueRender(renderLists);
-    }
-    if ((mention || isDM) && S.me.status !== 'dnd' && !message.isSystem) {
+      pintarTitulo(); // com a janela escondida o redesenho espera, o título não
+    } else if ((mudo ? direta : mention) && !lendoAgora()) contarForaDaTela();
+    if (!mudo && (mention || isDM) && S.me.status !== 'dnd' && !message.isSystem) {
       audioEngine.playTone('mention');
-      const name = message.isBot ? message.botName : prof(message.authorId).displayName;
-      desktopNotify(name, (semMarca(message.content) || 'Enviou um anexo').replace(/<@(\d+)>/g, (_, id) => '@' + prof(id).displayName).slice(0, 140), () => (channelId.startsWith('dm:') || channelId.startsWith('gdm-') || findChannel(channelId)) && openChannel(channelId));
+      comPerfil(message.authorId).then(() => {
+        const name = message.isBot ? message.botName : prof(message.authorId).displayName;
+        desktopNotify(name, (semMarca(message.content) || 'Enviou um anexo').replace(/<@(\d+)>/g, (_, id) => '@' + prof(id).displayName).slice(0, 140), () => (channelId.startsWith('dm:') || channelId.startsWith('gdm-') || findChannel(channelId)) && openChannel(channelId));
+      });
     }
   }
 }
@@ -678,6 +685,7 @@ async function sendComposer() {
     renderReplyBar(); renderAttachBar();
   }
   if (S.activeChannelId !== channelId || inp.value === text) saveDraft(channelId, text);
+  if (res.precisaAmizade) return oferecerAmizade(dmOther(channelId));
   toast(res.error || 'A mensagem não foi enviada.', 'error');
 }
 
@@ -695,6 +703,7 @@ async function enviarFigurinha(id) {
   if (res.ok || !isTransient(res.error)) delete chat.outbox[nonce];
   else { item.status = 'failed'; item.error = 'sem resposta do servidor'; }
   saveOutbox(); renderOutboxBar();
+  if (res.precisaAmizade) return oferecerAmizade(dmOther(channelId));
   if (!res.ok) toast(chat.outbox[nonce] ? 'Sem resposta do servidor. A mensagem ficou na fila e será enviada quando a conexão voltar.' : res.error || 'A mensagem não foi enviada.', 'error');
 }
 

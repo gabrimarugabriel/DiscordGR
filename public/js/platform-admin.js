@@ -680,6 +680,7 @@ async function admTeam(body) {
     const run = async () => {
       const id = input.value.replace(/\D/g, '');
       if (!id) return toast('Coloque o ID do usuário.', 'error');
+      await comPerfil(id);
       const known = S.profiles[id]?.displayName;
       if (await admPromote(id, known)) renderAdmin();
     };
