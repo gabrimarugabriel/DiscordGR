@@ -110,7 +110,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
       assunto && { html: `<p class="folha-assunto">${esc(assunto)}</p>` },
       info.kind === 'dm' ? { label: 'Ver perfil', icon: 'circle-user-round', fn: () => togglePanel('profile') } : { label: 'Membros', icon: 'users', fn: () => togglePanel('members') },
       { label: 'Mensagens fixadas', icon: 'pin', fn: () => togglePanel('pins') },
-      info.kind === 'server' && { label: 'Convidar pessoas', icon: 'user-plus', fn: () => inviteDialog(info.srv) },
+      info.kind === 'server' && info.srv.id !== 'srv-geral' && { label: 'Convidar pessoas', icon: 'user-plus', fn: () => inviteDialog(info.srv) },
       info.kind === 'group' && { label: 'Opções do grupo', icon: 'settings', fn: () => groupMenu(el) }
     ]);
   };

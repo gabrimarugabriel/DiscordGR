@@ -170,6 +170,15 @@ const CONFERIR = {
     return true;
   },
   grupos: (g) => objeto(g) && idSimples(g.id) && Array.isArray(g.members),
+  ideias(i) {
+    if (!objeto(i) || !idSimples(i.id) || !texto(i.titulo)) return false;
+    if (!texto(i.uid)) i.uid = null;
+    i.votos = Array.isArray(i.votos) ? i.votos.filter(texto) : [];
+    if (!texto(i.texto)) i.texto = '';
+    if (!texto(i.resposta)) i.resposta = '';
+    if (!['aberta', 'fazendo', 'pronta', 'nao'].includes(i.situacao)) i.situacao = 'aberta';
+    return true;
+  },
   // o id vira nome de arquivo: fora do formato, não entra
   anexos: (a, chave) => ID_ANEXO.test(chave) && objeto(a) && texto(a.mime) && texto(a.name),
   moderacao: (f) => objeto(f) && /^[\w-]{1,80}$/.test(String(f.id)),
@@ -200,7 +209,7 @@ function lerBanco(file) {
       const tem = tabelas.has(t) ? colunas(t) : new Set();
       if (!tem.has('chave') || !tem.has('dados') || (t === 'mensagens' && !tem.has('canal'))) throw new Recusa(NAO_E_BACKUP);
     }
-    const db = { meta: {}, users: {}, sessions: {}, messages: {}, uploads: {}, servers: [], groups: [], reports: [], platformBans: [], adminLog: [], shopItems: [], flags: [], tickets: [] };
+    const db = { meta: {}, users: {}, sessions: {}, messages: {}, uploads: {}, servers: [], groups: [], reports: [], platformBans: [], adminLog: [], shopItems: [], flags: [], tickets: [], ideias: [] };
     let ignoradas = 0;
     for (const t of database.buildTables({ isAdmin: () => false, isBanned: () => false })) {
       if (!tabelas.has(t.name)) continue; // tabela criada numa versão mais nova

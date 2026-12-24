@@ -16,6 +16,7 @@ const moderation = require('./server/moderation');
 const pix = require('./server/pix');
 const { normIp, clientIp, redeIp, cota, limparCotas, limitarPacote, aliviar } = require('./server/protecao');
 const restauracao = require('./server/restauracao');
+const criarMural = require('./server/ideias');
 
 const database = require('./server/database');
 
@@ -1275,6 +1276,29 @@ function systemMessage(ctx, content) {
   deliver(ctx, 'message:new', { channelId: ctx.id, serverId: ctx.srv?.id || null, message: msg });
 }
 
+// ---------- mural de ideias (server/ideias.js) ----------
+const mural = criarMural({
+  db: () => db, now, str, nome: cleanName, id: () => store.newId('ide'), espera: cooldown, salvar: scheduleSave, registrar: adminLog,
+  adm: (uid) => isPlatformAdmin(uid),
+  impedido(uid, { escrever = false, votar = false } = {}) {
+    const main = findServer('srv-geral');
+    if (!main?.members[uid]) return 'Você não faz parte do servidor de suporte.';
+    if (!escrever && !votar) return null;
+    if ((db.users[uid].globalMuteUntil || 0) > now()) return 'Você foi silenciado pela equipe do NiteGR.';
+    if (isTimedOut(main, uid)) return 'Você está de castigo neste servidor.';
+    return escrever && !db.users[uid].regras && !isPlatformAdmin(uid) ? 'Leia e aceite as regras do servidor de suporte para publicar uma ideia.' : null;
+  },
+  avisar(uid, text) {
+    const u = db.users[uid];
+    if (!u) return;
+    if (isOnline(uid)) emitToUser(uid, 'app:notify', { text });
+    else u.notices = [...u.notices, { id: msgId(), text, from: 'Mural de ideias', createdAt: now() }].slice(-20);
+  },
+  publicar(texto) { const ctx = resolveChannel('ch-anuncios'); if (ctx?.srv?.id === 'srv-geral') systemMessage(ctx, texto); },
+  pedidoMudou(t) { (t.uid ? io.to(`user:${t.uid}`).to('platform-admins') : io.to('platform-admins')).emit('support:changed', { ticket: t, resposta: true }); },
+  novidade: () => emitToAll('ideias:novidade', {})
+});
+
 const findMessage = (channelId, messageId) => (db.messages[channelId] || []).find(m => m.id === String(messageId)) || null;
 
 function attachmentsFrom(uid, list) {
@@ -1618,6 +1642,7 @@ io.on('connection', (socket) => {
       groups: db.groups.filter(g => g.members.includes(uid)),
       voiceStates: voiceStatesForUser(uid),
       naoLidas: todasNaoLidas(u),
+      muralNovo: mural.temNovidade(u),
       shop: shopPayload(),
       permissions: ALL_PERMISSIONS,
       games: GAMES,
@@ -3009,6 +3034,7 @@ io.on('connection', (socket) => {
       if (!ctx || ctx.kind !== 'server' || ctx.ch.type !== 'voice') return fail(ctx?.kind === 'dm' ? 'Essa ligação já terminou.' : 'Sala de voz não encontrada.');
       if (!canViewChannel(ctx.srv, ctx.ch, me.id) || !hasPerm(ctx.srv, me.id, 'CONNECT_VOICE')) return fail('Sem permissão para entrar nesta sala.');
       if (isTimedOut(ctx.srv, me.id)) return fail('Você está de castigo neste servidor.');
+      if (ctx.srv.id === 'srv-geral' && !me.regras && !isPlatformAdmin(me.id)) return fail('Leia e aceite as regras no canal regras para poder falar aqui.');
     }
     // Um aparelho fica em uma sala só. Quando a internet pisca, a conexão velha ainda está na sala: ela sai aqui.
     // Na ligação privada vale para a pessoa inteira, porque só cabem dois.
@@ -3551,6 +3577,8 @@ io.on('connection', (socket) => {
     io.to(`user:${t.uid}`).to('platform-admins').emit('support:changed', { ticket: t, resposta: !!text, situacao: data.status !== undefined });
     return ok({ ticket: t });
   });
+
+  mural.registrar(on, adminOn);
 
   adminOn('admin:announcement', (data, me) => {
     const text = str(data.text, 300).trim();

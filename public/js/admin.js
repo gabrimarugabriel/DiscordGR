@@ -132,7 +132,7 @@ function serverMenu(el, srv = activeServer(), x, y) {
   const r = el.getBoundingClientRect();
   const owner = srv.ownerId === S.me.id;
   const items = [
-    { label: 'Convidar pessoas', icon: 'user-plus', fn: () => inviteDialog(srv) },
+    srv.id !== 'srv-geral' && { label: 'Convidar pessoas', icon: 'user-plus', fn: () => inviteDialog(srv) }, // no suporte todo mundo já está
     (canI('MANAGE_SERVER', srv) || canI('MANAGE_ROLES', srv) || canI('BAN_MEMBERS', srv) || canI('KICK_MEMBERS', srv)) && { label: 'Configurações do servidor', icon: 'settings', fn: () => openServerSettings(srv.id) },
     canI('MANAGE_CHANNELS', srv) && { label: 'Criar canal', icon: 'plus', fn: () => channelDialog(srv, null, 'text') },
     { label: 'Marcar tudo como lido', icon: 'check', fn: () => { for (const [cid, u] of S.unread) if (u.serverId === srv.id) S.unread.delete(cid); rpc('channel:read', { serverId: srv.id }, { silent: true }); renderAll(); } },
