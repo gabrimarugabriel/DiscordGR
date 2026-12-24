@@ -14,6 +14,7 @@ const chat = {
   newMarkerId: null,    // primeira mensagem não lida: a faixa "Novas" fica acima dela
   marcaVista: false,    // a pessoa já viu essa faixa: a próxima mensagem não vista ganha outra
   novas: null,          // {id, count}: enquanto a primeira não lida está acima da tela
+  subindo: false,       // direção da última rolagem
   abaixo: 0,            // chegaram enquanto a pessoa lia mais acima
   leitura: null,        // {channelId, ate, timer}: "li até aqui" esperando para ir ao servidor
   threadMsgId: null,
@@ -242,7 +243,7 @@ function messageHtml(msg, prev, info) {
   if (msg.forwardedFrom) ref = `<div class="msg-ref fwd">${icon('forward', 13)}<span>Encaminhada · ${esc(msg.forwardedFrom.authorName)}</span></div>`;
   const head = grouped ? '' : `<div class="msg-head">
       ${bot ? `<span class="uname">${esc(bot.name)}</span><span class="bot-tag">BOT</span>` : nameHtml(msg.authorId, { color: role?.color })}
-      <span class="msg-time" title="${esc(new Date(msg.createdAt).toLocaleString(LOCAL))}">${esc(fmtStamp(msg.createdAt))}</span>
+      <span class="msg-time" title="${esc(formatos.completo.format(msg.createdAt))}">${esc(fmtStamp(msg.createdAt))}</span>
     </div>`;
   const reactions = Object.entries(msg.reactions || {}).map(([em, users]) =>
     `<button class="react ${users.includes(S.me.id) ? 'mine' : ''}" data-mact="react" data-emoji="${esc(em)}" title="${esc(users.map(u => prof(u).displayName).join(', '))}">${esc(em)}<b>${users.length}</b></button>`).join('');
@@ -401,7 +402,8 @@ async function loadOlder() {
   const channelId = S.activeChannelId;
   const res = await rpc('channel:history', { channelId, before: cache.list[0].id }, { silent: true });
   chat.loadingOlder = false;
-  if (!res.ok || S.activeChannelId !== channelId) return;
+  if (S.activeChannelId !== channelId) return;
+  if (!res.ok) return void setTimeout(() => { if ($('#messages').scrollTop < 120) loadOlder(); }, 2000); // parado no topo não há outra rolagem para tentar de novo
   cache.list = [...res.messages, ...cache.list];
   cache.hasMore = res.hasMore;
   renderMessages({ keepAnchor: true });
@@ -427,16 +429,18 @@ async function preencherLacunas() {
   const caixa = $('#messages').getBoundingClientRect();
   const el = $$('#messages .lacuna').find(x => { const r = x.getBoundingClientRect(); return r.bottom > caixa.top - 150 && r.top < caixa.bottom + 150; });
   if (!el) return;
-  const depois = el.dataset.depois, deBaixo = el.getBoundingClientRect().top < caixa.top + caixa.height / 2;
+  const depois = el.dataset.depois, deBaixo = chat.subindo;
   const proxima = cache.list[cache.list.findIndex(m => m.id === depois) + 1];
   if (!proxima) return;
   chat.enchendo = true;
   const res = await rpc('channel:history', deBaixo ? { channelId, before: proxima.id } : { channelId, after: depois }, { silent: true });
   chat.enchendo = false;
-  if (!res.ok || S.activeChannelId !== channelId) return;
+  if (S.activeChannelId !== channelId) return;
+  if (!res.ok) return void setTimeout(preencherLacunas, 2000); // rolou rápido demais ou caiu a conexão
   if (!deBaixo || !res.messages.length) cache.lacunas.delete(depois);
   juntarTrecho(cache, res.messages, !deBaixo && res.hasMore);
-  renderMessages({ keepAnchor: deBaixo });
+  // segura a posição só se a lacuna ainda está acima do que a pessoa vê (ela pode ter passado enquanto carregava)
+  renderMessages({ keepAnchor: deBaixo && el.isConnected && el.getBoundingClientRect().top < caixa.bottom });
 }
 
 async function scrollToMessage(id) {
@@ -736,7 +740,14 @@ function initComposer() {
   $('#jump-latest').onclick = () => { const b = $('#messages'); b.scrollTop = b.scrollHeight; };
 
   const box = $('#messages');
-  box.addEventListener('scroll', () => { updateJumpButton(); if (box.scrollTop < 120) loadOlder(); preencherLacunas(); });
+  let antes = 0;
+  box.addEventListener('scroll', () => {
+    if (box.scrollTop !== antes) chat.subindo = box.scrollTop < antes;
+    antes = box.scrollTop;
+    updateJumpButton();
+    if (box.scrollTop < 120) loadOlder();
+    preencherLacunas();
+  });
   box.addEventListener('click', onMessagesClick);
   box.addEventListener('contextmenu', (e) => {
     const row = e.target.closest('.msg[data-mid]');
@@ -992,6 +1003,7 @@ function startEdit(id) {
   grow();
   ta.focus();
   ta.selectionStart = ta.selectionEnd = ta.value.length;
+  content.nextElementSibling.scrollIntoView({ block: 'nearest' }); // na última mensagem os botões nasciam fora da tela
   ta.oninput = grow;
   const channelId = S.activeChannelId;
   const sair = () => {
@@ -1188,15 +1200,17 @@ async function buscarMensagens() {
 function searchResultsHtml() {
   if (!chat.searchFeita) return '<p class="muted small pad">Digite pelo menos 2 letras e aperte Enter, ou escolha um filtro.</p>';
   if (!chat.searchResults.length) return '<p class="muted small pad">Nenhuma mensagem encontrada.</p>';
-  const termos = chat.searchQuery.split(/\s+/).filter(Boolean).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const termos = semAcento(chat.searchQuery).split(/\s+/).filter(Boolean).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const pattern = termos.length ? new RegExp(termos.join('|'), 'gi') : null;
   return `<p class="muted small pad">${chat.searchResults.length} resultado(s)</p>` + chat.searchResults.map(m => {
     // corta antes de escapar e marcar, para nunca partir uma tag no meio
-    const inteiro = semMarca(m.content);
-    const at = pattern ? Math.max(0, inteiro.search(pattern) - 80) : 0;
+    const inteiro = semMarca(m.content).normalize('NFC');
+    // o servidor ignora acentos, então o destaque também: "numero" marca "número"
+    const plano = (t) => { const s = semAcento(t); return s.length === t.length ? s : t; };
+    const at = pattern ? Math.max(0, plano(inteiro).search(pattern) - 80) : 0;
     const raw = (at ? '…' : '') + inteiro.slice(at, at + 300) + (inteiro.length > at + 300 ? '…' : '');
     let text = '', last = 0;
-    for (const hit of pattern ? raw.matchAll(pattern) : []) { text += esc(raw.slice(last, hit.index)) + `<mark>${esc(hit[0])}</mark>`; last = hit.index + hit[0].length; }
+    for (const hit of pattern ? plano(raw).matchAll(pattern) : []) { const fim = hit.index + hit[0].length; text += esc(raw.slice(last, hit.index)) + `<mark>${esc(raw.slice(hit.index, fim))}</mark>`; last = fim; }
     text += esc(raw.slice(last));
     const fotos = (m.attachments || []).filter(ehFoto), outros = (m.attachments || []).filter(a => !ehFoto(a));
     const anexos = fotos.slice(0, 4).map(a => a.isSpoiler ? `<span class="result-foto">${icon('eye-off', 18)}</span>` : `<img class="result-foto" src="${esc(uploadUrl(a.id))}" alt="" loading="lazy" decoding="async" />`).join('')

@@ -132,9 +132,11 @@ const asset = (p) => (!p ? '' : /^(https?:|data:|blob:)/.test(p) ? p : S.serverU
 const uploadUrl = (id) => `${S.serverUrl}/uploads/${id}`;
 
 // ---------- formatação ----------
-function fmtTime(ts) { return new Date(ts).toLocaleTimeString(LOCAL, { hour: '2-digit', minute: '2-digit' }); }
+// Os formatadores são criados uma vez: criar um por mensagem era o que mais pesava em conversa longa.
+const formatos = { hora: new Intl.DateTimeFormat(LOCAL, { hour: '2-digit', minute: '2-digit' }), data: new Intl.DateTimeFormat(LOCAL), completo: new Intl.DateTimeFormat(LOCAL, { dateStyle: 'short', timeStyle: 'medium' }), relativo: new Intl.RelativeTimeFormat(LOCAL, { numeric: 'auto' }) };
+function fmtTime(ts) { return formatos.hora.format(ts); }
 // "hoje", "ontem", "em 3 dias" no idioma da pessoa
-const relativo = (n, unidade) => { const t = new Intl.RelativeTimeFormat(LOCAL, { numeric: 'auto' }).format(n, unidade); return t[0].toLocaleUpperCase(LOCAL) + t.slice(1); };
+const relativo = (n, unidade) => { const t = formatos.relativo.format(n, unidade); return t[0].toLocaleUpperCase(LOCAL) + t.slice(1); };
 function fmtDay(ts) {
   const d = new Date(ts), today = new Date();
   const y = new Date(); y.setDate(today.getDate() - 1);
@@ -143,8 +145,9 @@ function fmtDay(ts) {
   return d.toLocaleDateString(LOCAL, { day: 'numeric', month: 'long', year: d.getFullYear() !== today.getFullYear() ? 'numeric' : undefined });
 }
 function fmtStamp(ts) {
-  const day = fmtDay(ts);
-  return (day === relativo(0, 'day') || day === relativo(-1, 'day') ? `${day}${IDIOMA === 'pt' ? ' às ' : ' '}` : `${new Date(ts).toLocaleDateString(LOCAL)} `) + fmtTime(ts);
+  const dia = new Date(ts).toDateString(), ontem = new Date(Date.now()); ontem.setDate(ontem.getDate() - 1);
+  const perto = dia === new Date().toDateString() ? relativo(0, 'day') : dia === ontem.toDateString() ? relativo(-1, 'day') : '';
+  return (perto ? `${perto}${IDIOMA === 'pt' ? ' às ' : ' '}` : `${formatos.data.format(ts)} `) + fmtTime(ts);
 }
 function fmtSize(b) {
   if (b < 1024) return `${b} B`;
@@ -392,7 +395,7 @@ function buscarEmojis(texto) {
   const termos = semAcento(texto).trim().split(/\s+/);
   // palavra igual vem antes de "começa com": "sol" mostra o sol antes de "solitário"
   const nota = ([emoji, palavras, categoria]) => termos.reduce((n, t) => n < 0 ? n
-    : emoji === t || palavras.includes(t) ? n + 3 : palavras.some(p => p.startsWith(t)) ? n + 2 : t.length > 2 && categoria.includes(t) ? n + 1 : -1, 0);
+    : emoji === t || palavras[0] === t ? n + 4 : palavras.includes(t) ? n + 3 : palavras.some(p => p.startsWith(t)) ? n + 2 : t.length > 2 && categoria.includes(t) ? n + 1 : -1, 0);
   const vistos = new Set();
   return emojiIndice.map(e => [e[0], nota(e)]).filter(([e, n]) => n > 0 && !vistos.has(e) && vistos.add(e))
     .sort((x, y) => y[1] - x[1]).map(([e]) => e).slice(0, 64);
@@ -405,9 +408,10 @@ function openEmojiPicker(anchorRect, onPick, { aoFigurinha = null } = {}) {
   const grade = (list) => `<div class="emoji-grid">${list.map(e => `<button type="button" class="emoji" data-emoji="${esc(e)}">${esc(e)}</button>`).join('')}</div>`;
   const section = (title, list) => `<div class="emoji-sec"><div class="emoji-title">${esc(title)}</div>${grade(list)}</div>`;
   const todos = section('Recentes', emojisRecentes()) + Object.entries(EMOJI_LISTA).map(([t, l]) => section(t, l.split('\n').map(x => x.trim().split(' ')[0]))).join('');
+  const primeira = aoFigurinha && safeGet('dgr_aba_emoji') === 'figurinhas' ? 'figurinhas' : 'emojis';
   const abas = !aoFigurinha ? '' : `<div class="emoji-abas" role="tablist"><button type="button" role="tab" data-aba-emoji="emojis">${icon('smile', 16)}Emojis</button><button type="button" role="tab" data-aba-emoji="figurinhas">${icon('sticker', 16)}Figurinhas</button></div>`;
-  const figurinhas = !aoFigurinha ? '' : `<div data-parte="figurinhas" class="fig-grade">${Object.entries(FIGURINHAS).map(([id, [nome]]) => `<button type="button" data-figurinha="${id}" title="${esc(nome)}">${figurinhaHtml(id, 72)}</button>`).join('')}</div>`;
-  const el = openPopover(anchorRect, `${abas}<div data-parte="emojis"><input class="emoji-search" placeholder="Buscar emoji" autocomplete="off" /><div class="emoji-scroll">${todos}</div></div>${figurinhas}`, { cls: 'emoji-pop', side: 'top' });
+  const figurinhas = !aoFigurinha ? '' : `<div data-parte="figurinhas" class="fig-grade ${primeira === 'emojis' ? 'hidden' : ''}">${Object.entries(FIGURINHAS).map(([id, [nome]]) => `<button type="button" data-figurinha="${id}" title="${esc(nome)}">${figurinhaHtml(id, 72)}</button>`).join('')}</div>`;
+  const el = openPopover(anchorRect, `${abas}<div data-parte="emojis" class="${primeira === 'emojis' ? '' : 'hidden'}"><input class="emoji-search" placeholder="Buscar emoji" autocomplete="off" /><div class="emoji-scroll">${todos}</div></div>${figurinhas}`, { cls: 'emoji-pop', side: 'top' });
   const rolo = el.querySelector('.emoji-scroll'), busca = el.querySelector('.emoji-search');
   const escolher = (em) => { lembrarEmoji(em); onPick(em); closePop(); };
   busca.oninput = () => {
@@ -422,7 +426,7 @@ function openEmojiPicker(anchorRect, onPick, { aoFigurinha = null } = {}) {
     if (primeiro) escolher(primeiro.dataset.emoji);
   };
   const abrirAba = (aba) => {
-    safeSet('dgr_aba_emoji', aba);
+    if (aoFigurinha) safeSet('dgr_aba_emoji', aba);
     el.querySelectorAll('[data-parte]').forEach(p => p.classList.toggle('hidden', p.dataset.parte !== aba));
     el.querySelectorAll('[data-aba-emoji]').forEach(b => b.setAttribute('aria-selected', b.dataset.abaEmoji === aba));
   };
@@ -433,7 +437,7 @@ function openEmojiPicker(anchorRect, onPick, { aoFigurinha = null } = {}) {
     if (b.dataset.figurinha) { closePop(); return aoFigurinha(b.dataset.figurinha); }
     abrirAba(b.dataset.abaEmoji);
   });
-  if (aoFigurinha) abrirAba(safeGet('dgr_aba_emoji') === 'figurinhas' ? 'figurinhas' : 'emojis');
+  abrirAba(primeira);
   // no celular o foco abriria o teclado por cima dos emojis
   if (!matchMedia('(pointer: coarse)').matches) busca.focus();
 }

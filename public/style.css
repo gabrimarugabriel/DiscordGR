@@ -509,7 +509,7 @@ html:is([lang=ar], [lang=fa], [lang=ur]) body { unicode-bidi: plaintext; }
 /* figurinha: grande e sem balão */
 .figurinha { display: block; margin: 4px 0; }
 :is(.panel-scroll, .prev-msg) .figurinha { width: 72px; height: 72px; }
-[data-bubbles="bubble"] .messages .msg.com-figurinha:not(.system):not(.blocked) .msg-body { padding: 0; background: none; }
+[data-bubbles="bubble"] .messages .msg.com-figurinha:not(.system):not(.blocked) .msg-body { padding: 0; background: none !important; }
 [data-bubbles="bubble"] .messages .msg.com-figurinha.own .msg-body { --p: var(--bg2); --pi: var(--text); }
 [data-bubbles="bubble"] .messages .msg.com-figurinha.own .msg-head { justify-content: flex-end; }
 .msg.mentioned { background: color-mix(in srgb, var(--warn) 9%, transparent); }
@@ -530,7 +530,8 @@ html:is([lang=ar], [lang=fa], [lang=ur]) body { unicode-bidi: plaintext; }
 .msg:hover .msg-tools, .msg:focus-within .msg-tools { display: flex; }
 .msg-tools button { display: grid; place-items: center; width: 31px; height: 29px; border-radius: var(--r-xs); color: inherit; }
 .msg-tools button:hover { background: color-mix(in srgb, var(--pick-ink) 16%, transparent); }
-.edit-box { margin-top: 2px; resize: none !important; }
+.edit-box { margin-top: 2px; resize: none !important; overflow: hidden; }
+.messages .own .edit-box { background: var(--bg2) !important; color: var(--text) !important; }
 .edit-acoes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
 @media (pointer: coarse) { .edit-hint { display: none; } }
 
@@ -783,7 +784,7 @@ html:is([lang=ar], [lang=fa], [lang=ur]) body { unicode-bidi: plaintext; }
 .emoji-abas { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 10px; padding: 4px; border-radius: var(--r-sm); background: var(--bg2); }
 .emoji-abas button { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; border-radius: var(--r-xs); font-weight: 600; color: var(--text2); }
 .emoji-abas [aria-selected="true"] { background: var(--pick); color: var(--pick-ink); }
-.fig-grade { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; height: 346px; overflow-y: auto; align-content: start; }
+.fig-grade { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; align-content: start; min-height: min(354px, 64dvh); max-height: 64dvh; overflow-y: auto; }
 .fig-grade button { padding: 3px; border-radius: var(--r-sm); }
 .fig-grade button:hover, .fig-grade button:focus-visible { background: var(--accent-soft); }
 .fig-grade .figurinha { width: 100%; height: auto; margin: 0; }
