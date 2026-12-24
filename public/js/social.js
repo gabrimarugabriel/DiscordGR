@@ -192,6 +192,7 @@ function renderHome() {
 
   pintar(view, `<div class="home-grid">
     <div class="home-main">
+      ${proximosHtml()}
       <div class="id-banner">
         <div><div class="id-number sm">#${esc(me.id)}</div></div>
         <p class="muted small">Esse número é só seu. Passa pra galera te adicionar.</p>

@@ -14,6 +14,7 @@
   <!-- antes do CSS: aplica tema, fonte e fundo salvos sem piscar -->
   <script src="js/boot-guard.js?v=4000"></script>
   <link rel="stylesheet" href="style.css?v=4000" />
+  <link rel="stylesheet" href="cartoes.css?v=4000" />
   <link rel="stylesheet" href="iphone.css?v=4000" />
 </head>
 <body>
@@ -149,6 +150,8 @@
               <label class="tool" title="Anexar arquivo (até 10 MB)"><span data-icon="paperclip" data-size="19"></span><input id="file-input" type="file" multiple hidden /></label>
               <textarea id="composer-input" rows="1" placeholder="Mensagem" autocomplete="off"></textarea>
               <button type="button" class="tool" id="btn-poll" title="Enquete" data-icon="chart-column" data-size="19"></button>
+              <button type="button" class="tool" id="btn-combinar" data-act="combinar" title="Combinar dia e hora" data-icon="calendar" data-size="19"></button>
+              <button type="button" class="tool" id="btn-mais" data-act="mais-composer" title="Mais opções" data-icon="plus" data-size="20"></button>
               <button type="button" class="tool" id="btn-record" title="Mensagem de voz" data-icon="audio-lines" data-size="19"></button>
               <button type="button" class="tool" id="btn-emoji" title="Emojis e figurinhas" data-icon="smile" data-size="19"></button>
               <button type="submit" class="tool send" title="Enviar" data-icon="send" data-size="18"></button>
@@ -182,6 +185,7 @@
   <script src="js/audio-engine.js?v=4000"></script>
   <script src="js/auth.js?v=4000"></script>
   <script src="js/chat.js?v=4000"></script>
+  <script src="js/combinados.js?v=4000"></script>
   <script src="js/social.js?v=4000"></script>
   <script src="js/voice.js?v=4000"></script>
   <script src="js/chamada.js?v=4000"></script>

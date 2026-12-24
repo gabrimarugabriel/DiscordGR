@@ -292,6 +292,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     { label: 'Foto ou vídeo', icon: 'image', fn: () => escolher('image/*,video/*') },
     { label: 'Arquivo', icon: 'file', fn: () => escolher('') },
     { label: 'Enquete', icon: 'chart-column', fn: () => pollDialog() },
+    ...opcoesDoCompositor(),
     { label: 'Mensagem de voz', icon: 'mic', fn: () => toggleVoiceRecording() }
   ]);
   // tocar nos botões do compositor não fecha o teclado
