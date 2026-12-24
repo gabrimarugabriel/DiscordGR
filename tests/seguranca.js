@@ -295,7 +295,7 @@ function upload(token, name, type, body, { chunked = false, hold = false } = {})
     checks.somaDasFilasTemTeto = muitos.filter(c => !c.fechada).length <= 8;
   }
   // texto de outras pessoas nunca vira HTML
-  const ctx = vm.createContext({});
+  const ctx = vm.createContext({ document: { body: { insertAdjacentHTML() {} } } });
   for (const a of ['figurinhas.js', 'markdown.js']) vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', 'js', a), 'utf8'), ctx);
   const ruins = ['<img src=x onerror=alert(1)>', '[x](javascript:alert(1))', '[<b>](https://a.b/"onmouseover="alert(1))', '`<script>`', '```"><svg onload=1>\n<script>```', 'https://a.b/"><img/onerror=1>', '**[a](https://x.y/*"*onclick=1)**', '\u00000\u0000<i>', '<@1>', '<#ch-geral>'];
   const nomeRuim = '"><img src=x onerror=alert(1)>';
