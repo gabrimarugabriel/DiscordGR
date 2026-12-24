@@ -24,7 +24,7 @@ html.iphone *::-webkit-scrollbar { display: none; }
 html.iphone kbd { display: none; }
 
 /* ----- telas ----- */
-html.iphone .app { display: block; position: fixed; inset: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); height: auto; padding: 0; overflow: hidden; background: var(--bg1); }
+html.iphone .app { display: block; position: fixed; inset: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); height: auto; padding: 0; overflow: hidden; overflow: clip; background: var(--bg1); } /* clip: nem o foco num campo fora de vista empurra a tela para o lado */
 html.iphone .rail { position: absolute; inset: 0 0 auto; z-index: 2; height: calc(62px + var(--cima)); padding: var(--cima) 8px 0; gap: 4px; }
 html.iphone :is(#rail-busca, #rail-shop, #rail-gr, #rail-admin, #rail-help, .rail-sep, .rail-grow) { display: none; }
 html.iphone .rail-list { flex: 1; min-width: 0; padding: 8px 0; gap: 6px; }
@@ -243,14 +243,18 @@ html.iphone .settings-layout .settings-content { padding: 18px 16px calc(28px + 
 html.iphone .settings-layout:not(.so-lista) .settings-content { animation: tela-entra .26s var(--mola); transition: transform .22s var(--mola); }
 html.iphone .so-lista .set-topo .painel-volta, html.iphone .so-lista .settings-content { display: none; }
 html.iphone .so-lista .set-topo b { display: block; }
-html.iphone .settings-layout.so-lista .settings-nav { display: flex; flex-direction: column; gap: 4px; padding: 10px 14px calc(20px + var(--baixo)); overflow: hidden auto; }
+html.iphone .settings-layout.so-lista .settings-nav { border: 0; display: flex; flex-direction: column; gap: 4px; padding: 10px 14px calc(20px + var(--baixo)); overflow: hidden auto; }
 html.iphone .settings-nav .settings-user { display: flex; }
+html.iphone .settings-nav .set-busca { display: block; }
+html.iphone .settings-nav .set-achados:not(.hidden) { display: flex; }
 html.iphone .settings-nav .settings-user b { max-width: 60vw; }
 html.iphone .settings-nav .settings-tab { width: 100%; min-height: 54px; padding: 0 16px; gap: 16px; background: var(--bg3); color: var(--text); font-size: 1.08rem; }
 html.iphone .settings-nav .settings-tab.danger { margin-top: 14px; color: var(--danger); }
-html.iphone .settings-nav .settings-tab:not(.danger)::before { content: ""; order: 9; width: 9px; height: 9px; margin-left: auto; border: solid var(--text3); border-width: 3px 3px 0 0; border-radius: 1px; transform: rotate(45deg); }
+html.iphone .settings-nav .settings-tab:not(.danger)::before { content: ""; order: 9; width: 9px; height: 9px; margin-inline-start: auto; border: solid var(--text3); border-width: 3px 3px 0 0; border-radius: 1px; transform: rotate(45deg); }
+/* da direita para a esquerda, voltar e abrir apontam para o outro lado */
+html.iphone[dir="rtl"] :is(#btn-mobile-menu, .painel-volta, .settings-nav .settings-tab:not(.danger))::before { transform: rotate(225deg); }
 /* teclas não existem no iPhone */
-html.iphone .settings-tab[data-stab="keys"], html.iphone .switch-row:has(#v-ptt) { display: none; }
+html.iphone .settings-tab:is([data-stab="keys"], [data-aba="keys"]), html.iphone .switch-row:has(#v-ptt) { display: none; }
 html.iphone .switch-row { min-height: 52px; }
 
 /* ----- call ----- */
@@ -299,7 +303,9 @@ html.iphone .tela-call footer .desligado i { background: var(--pick); color: var
 /* ----- avisos ----- */
 html.iphone .toasts { top: calc(var(--cima) + 8px); bottom: auto; left: 12px; right: 12px; }
 html.iphone .toast.out { transform: translateY(-6px); }
-html.iphone .conn-banner { top: calc(var(--cima) + 4px); width: max-content; border-radius: var(--r-pill); }
+/* abaixo da barra de cima: ali ficam voltar, buscar e ligar. Nas listas, logo acima das abas */
+html.iphone .conn-banner { top: calc(var(--topo) + var(--cima) + 60px + var(--barra)); width: max-content; border-radius: var(--r-pill); }
+html.iphone:not([data-tela="conversa"], .teclado) .conn-banner { top: auto; bottom: calc(var(--abas) + var(--barra) + 8px); }
 html.iphone .conn-banner button { min-height: 32px; }
 html.iphone .update-bar { top: calc(var(--cima) + 6px); left: 10px; right: 10px; max-width: none; transform: none; flex-wrap: wrap; }
 html.iphone .update-bar > span { flex: 1; min-width: 60%; }
