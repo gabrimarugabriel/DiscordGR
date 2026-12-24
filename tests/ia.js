@@ -18,7 +18,7 @@ const CERTAS = [
 const erradas = CERTAS.filter(([q, r]) => !fala(q).includes(r));
 if (erradas.length) console.error('  ia: resposta errada para', erradas.map(e => e[0]));
 checks.achaAResposta = !erradas.length;
-checks.naoInventa = ['qual a capital da frança', 'como faço um bolo', 'a economia vai bem?', 'alguém quer jogar?'].every(q => !acharTema(q));
+checks.naoInventa = ['qual a capital da frança', 'como faço um bolo', 'a economia vai bem?', 'alguém quer jogar?', 'me dá uma ideia de presente', 'qual idioma falam na suíça', 'traduz gato para inglês', 'qual o tema da redação', 'me ajuda no plano de aula'].every(q => !acharTema(q));
 
 // ---------- a IA própria, sem servidor e sem internet ----------
 const papo = criarPapo({ buscar: (q) => (q === 'buraco negro' ? 'Um objeto do espaço.' : null), sorte: () => 0, agora: () => new Date('2026-12-24T17:00:00Z') });

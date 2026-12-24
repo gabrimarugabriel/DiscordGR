@@ -16,7 +16,7 @@ A numeração recomeçou em 1.0 na primeira versão aberta para todo mundo. Por 
 
 # 1.1 beta
 
-**24 de dezembro de 2026** · [Baixar](https://github.com/gabrimarugabriel/DiscordGR/releases/tag/v1.1-beta)
+**24 de dezembro de 2026** · [Baixar](https://github.com/gabrimarugabriel/DiscordGR/#readme)
 
 ### Novo
 
