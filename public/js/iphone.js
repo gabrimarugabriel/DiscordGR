@@ -253,7 +253,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     caixa.insertAdjacentHTML('afterbegin', `<header class="set-topo"><button type="button" class="painel-volta">Voltar</button><b>${esc(titulo)}</b></header>`);
     caixa.classList.toggle('so-lista', lista);
     caixa.querySelector('.set-topo .painel-volta').onclick = () => { document.activeElement?.blur?.(); caixa.classList.add('so-lista'); };
-    caixa.querySelector('.settings-nav').addEventListener('click', (e) => { if (e.target.closest('[data-stab], [data-sstab]')) caixa.classList.remove('so-lista'); });
+    caixa.querySelector('.settings-nav').addEventListener('click', (e) => { if (e.target.closest('[data-stab], [data-sstab], [data-ajuste]')) caixa.classList.remove('so-lista'); }, true); // antes do clique do botão: ele rola até o ajuste, que já precisa estar à vista
   }
   openSettings = function (aba) { ajustes(aba); emDuasTelas(settingsModal, 'Configurações', !aba); };
   openServerSettings = function (id, aba, uid) { ajustesServidor(id, aba, uid); if (srvSettings) emDuasTelas(srvSettings.modal, S.servers.find(s => s.id === id)?.name || '', !aba); };
