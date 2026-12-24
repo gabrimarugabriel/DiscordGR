@@ -230,7 +230,8 @@ function renderServerSidebar() {
         </div>`).join('')}</div>` : ''}`;
   };
   const section = (title, list, type) => `<div class="side-section"><span>${title}</span>${manage ? `<button class="ghost-icon xs" data-create-channel="${type}" title="Criar canal">${icon('plus', 15)}</button>` : ''}</div>${list.map(row).join('')}`;
-  $('#side-body').innerHTML = section('Canais de texto', text, 'text') + section('Salas de voz', voiceCh, 'voice');
+  const equipe = srv.id === 'srv-geral' ? `<button class="side-equipe" data-act="support">${icon('hand', 19)}<span><b>Falar com a equipe</b><small>Só você e a equipe veem</small></span></button>` : '';
+  $('#side-body').innerHTML = equipe + section('Canais de texto', text, 'text') + section('Salas de voz', voiceCh, 'voice');
 }
 
 // ---------------- barra superior ----------------
@@ -431,6 +432,7 @@ function bindSocketEvents(sock) {
     desktopNotify('NiteGR', text);
   });
   sock.on('app:version', ({ version, force }) => { if (force || version !== S.loadedVersion) updateAvailable(force); });
+  sock.on('support:changed', onSupportChanged);
   sock.on('app:announcement', (a) => { S.announcement = a; renderAnnouncement(); });
   sock.on('app:notice', showNotice);
   sock.on('app:ligacao', receberLigacao);
@@ -472,6 +474,14 @@ const ACTIONS = {
   'new-group': () => createGroupDialog(),
   'group-menu': (el) => groupMenu(el),
   'quick-switch': () => quickSwitcher(),
+  support: () => openSupport(),
+  'new-server': () => createServerDialog(),
+  'edit-profile': () => openSettings('profile'),
+  'hide-steps': () => { safeSet(`dgr_passos_${S.me.id}`, '1'); renderHome(); },
+  'support-server': () => openServer('srv-geral'),
+  'read-rules': () => openChannel('ch-regras'),
+  'accept-rules': (el) => aceitarRegras(el),
+  'support-kind': (el) => openSupport({ kind: el.dataset.kind }),
   'mobile-menu': () => document.querySelector('.app')?.classList.toggle('sidebar-open')
 };
 
@@ -570,6 +580,8 @@ function applyAppearance() {
 
 // ---------------- início ----------------
 document.addEventListener('DOMContentLoaded', () => {
+  $('#auth-idioma').innerHTML = opcoesDeIdioma(IDIOMA);
+  $('#auth-idioma').onchange = (e) => mudarIdioma(e.target.value);
   hydrateIcons();
   applyAppearance();
   try {

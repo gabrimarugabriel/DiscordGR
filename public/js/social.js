@@ -11,7 +11,7 @@ function profileCardHtml(p, { full = false, srv = null, preview = false } = {}) 
   const colors = p.profileColors ? `--pc1:${p.profileColors[0]};--pc2:${p.profileColors[1]};` : '';
   const bannerStyle = p.banner ? `background-image:url('${esc(asset(p.banner))}')` : '';
   const roles = srv ? srv.roles.filter(r => r.id !== 'role-everyone' && (srv.members[p.id] || []).includes(r.id)) : [];
-  const since = p.createdAt ? new Date(p.createdAt).toLocaleDateString('pt-BR', { month: 'short', year: 'numeric' }) : '';
+  const since = p.createdAt ? new Date(p.createdAt).toLocaleDateString(LOCAL, { month: 'short', year: 'numeric' }) : '';
   const isMe = p.id === S.me?.id;
   const rp = p.richPresence ? `<div class="pc-activity">${icon('swords', 16)}<div><small>Jogando agora</small><b>${esc(p.richPresence.game)}</b></div></div>` : '';
   const note = !isMe && !preview && full ? `<label class="pc-sec"><span>Nota (só você vê)</span><input class="pc-note" data-note-for="${esc(p.id)}" maxlength="200" placeholder="Clique para adicionar uma nota" value="${esc(S.me.notes?.[p.id] || '')}" /></label>` : '';
@@ -145,6 +145,20 @@ function friendRow(uid, kind) {
     <div class="fr-actions">${actions}</div></div>`;
 }
 
+// Aparece até a pessoa terminar os quatro passos ou mandar esconder.
+function primeirosPassos() {
+  const passos = [
+    ['edit-profile', 'image-up', 'Coloque sua foto', !!prof(S.me.id).avatar],
+    ['add-friend', 'user-plus', 'Adicione um amigo', S.me.friends.length + S.me.outgoing.length > 0],
+    ['new-server', 'house', 'Crie seu servidor', S.servers.some(s => s.ownerId === S.me.id && s.id !== 'srv-geral')],
+    ['support-server', 'hand', 'Conheça o suporte', !faltaAceitarRegras({ id: 'srv-geral' })]
+  ];
+  const feitos = passos.filter(p => p[3]).length;
+  if (feitos === passos.length || safeGet(`dgr_passos_${S.me.id}`)) return '';
+  return `<section class="passos"><header><h3>Primeiros passos</h3><span>${feitos}/${passos.length}</span><button class="ghost-icon xs" data-act="hide-steps" title="Esconder">${icon('x', 16)}</button></header>
+    <div class="passos-lista">${passos.map(([act, ic, nome, ok]) => `<button class="passo ${ok ? 'feito' : ''}" data-act="${act}">${icon(ok ? 'check' : ic, 20)}<span>${nome}</span></button>`).join('')}</div></section>`;
+}
+
 function renderHome() {
   const view = $('#view-home');
   const me = S.me;
@@ -168,6 +182,7 @@ function renderHome() {
         <p class="muted small">Esse número é só seu. Passa pra galera te adicionar.</p>
         <button class="btn sm" data-copy-id="${esc(me.id)}">${icon('copy', 15)} Copiar</button>
       </div>
+      ${primeirosPassos()}
       <div class="list-title">${esc(title)}</div>
       <div class="friend-list">${list.join('') || emptyState(empty[0], empty[1], empty[2], tab !== 'blocked' ? `<button class="btn primary" data-act="add-friend">${icon('user-plus', 16)} Adicionar amigo</button>` : '')}</div>
     </div>

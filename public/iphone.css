@@ -1,0 +1,100 @@
+/* Só para iPhone: tudo começa com html.iphone, então PC e Android não mudam. */
+html.iphone {
+  --cima: env(safe-area-inset-top);
+  --baixo: env(safe-area-inset-bottom);
+  --abas: calc(54px + var(--baixo));
+  --alt: 100dvh;
+  --topo: 0px;
+  --mola: cubic-bezier(.32, .72, 0, 1);
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+html.iphone body { overflow: hidden; overscroll-behavior: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+html.iphone .app, html.iphone .abas, html.iphone .menu, html.iphone .popover { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+html.iphone :is(input, textarea) { -webkit-user-select: text; user-select: text; }
+/* abaixo de 16px o iPhone dá zoom sozinho ao tocar no campo */
+html.iphone :is(input:not([type=checkbox], [type=radio], [type=range], [type=color]), textarea, select) { font-size: max(16px, 1em) !important; }
+html.iphone button:active { opacity: .7; }
+
+/* ----- telas ----- */
+html.iphone .app { display: block; position: fixed; inset: 0; height: auto; padding: 0; overflow: hidden; background: var(--bg1); }
+html.iphone .rail { position: absolute; inset: 0 0 auto; z-index: 2; height: calc(60px + var(--cima)); padding: var(--cima) 10px 0; gap: 6px; }
+html.iphone :is(#rail-shop, #rail-gr, #rail-admin, #rail-help, .rail-sep) { display: none; }
+html.iphone .rail-list { flex: 1; min-width: 0; padding: 8px 0; }
+html.iphone .rail-grow { display: none; }
+html.iphone .rail-btn, html.iphone .rail-srv { min-width: 44px; }
+html.iphone .sidebar { position: absolute; inset: calc(60px + var(--cima)) 0 var(--abas); z-index: 1; width: auto; padding: 0; visibility: visible; transform: none; transition: none; }
+html.iphone .app::before { display: none !important; }
+html.iphone .side-body { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+html.iphone .side-body .side-item { min-height: 50px; }
+html.iphone .sidebar:not(:has(.voice-panel:not(.hidden))) .me-bar { display: none; }
+
+html.iphone .main { position: absolute; top: var(--topo); left: 0; right: 0; z-index: 5; height: var(--alt); padding-top: var(--cima); background: var(--bg2); transition: transform .28s var(--mola), visibility 0s; will-change: transform; }
+html.iphone[data-tela="lista"] .main { transform: translateX(100%); visibility: hidden; transition: transform .28s var(--mola), visibility 0s .28s; }
+html.iphone[data-tela="conversa"] .main { box-shadow: 0 0 34px rgba(0, 0, 0, .34); }
+html.iphone[data-tela="pagina"] .main { transition: none; padding-bottom: var(--abas); }
+html.iphone.teclado[data-tela="pagina"] .main { padding-bottom: 0; }
+html.iphone .main.arrastando, html.iphone .modal.arrastando { transition: none; }
+
+html.iphone .topbar { height: 54px; padding: 0 8px 0 4px; }
+html.iphone[data-tela="pagina"] .topbar { padding-left: 16px; }
+html.iphone .topbar .tb-title { flex: 1 1 auto; min-width: 0; }
+html.iphone .topbar .tb-title h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.iphone .topbar .ghost-icon { width: 42px; height: 44px; }
+html.iphone #btn-mobile-menu { display: grid !important; place-content: center; width: 42px; height: 46px; flex-shrink: 0; padding: 0; background: none; box-shadow: none; font-size: 0; }
+html.iphone #btn-mobile-menu::before { content: ""; width: 12px; height: 12px; margin-left: 6px; border: solid var(--accent-text); border-width: 0 0 3px 3px; border-radius: 1px; transform: rotate(45deg); }
+html.iphone[data-tela="pagina"] #btn-mobile-menu { display: none !important; }
+
+/* ----- abas de baixo ----- */
+html.iphone .abas { position: absolute; inset: auto 0 0; z-index: 6; display: grid; grid-template-columns: repeat(5, 1fr); height: var(--abas); padding: 0 4px var(--baixo); background: var(--bg0); transition: transform .28s var(--mola); }
+html.iphone:is([data-tela="conversa"], .teclado) .abas { transform: translateY(100%); }
+html.iphone .abas button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--text2); font-size: .72rem; font-weight: 600; }
+html.iphone .abas button.ativa { color: var(--accent-text); }
+html.iphone .abas .pill-badge { position: absolute; top: 4px; left: calc(50% + 7px); }
+
+/* ----- conversa ----- */
+html.iphone .messages { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+html.iphone .msg { transition: transform .2s var(--mola); }
+html.iphone .msg.arrastando { transition: none; }
+html.iphone .msg.arrastando::after { content: "↩"; position: absolute; right: -52px; top: 50%; display: grid; place-items: center; width: 34px; height: 34px; margin-top: -17px; border-radius: 50%; background: var(--bg3); color: var(--text2); font-size: 18px; }
+html.iphone .msg.vai-responder::after { background: var(--pick); color: var(--pick-ink); }
+html.iphone .msg .msg-tools { display: none !important; }
+html.iphone .composer-area { padding: 0 8px calc(6px + var(--baixo)); }
+html.iphone.teclado .composer-area { padding-bottom: 6px; }
+html.iphone .composer .tool { width: 40px; min-height: 44px; }
+html.iphone .composer:focus-within :is(#btn-poll, #btn-record) { display: none; }
+html.iphone .side-panel { position: fixed; inset: 0; z-index: 50; width: auto; padding: var(--cima) 0 var(--baixo); border-radius: 0; animation: tela-entra .28s var(--mola); }
+html.iphone .painel-volta { display: flex; align-items: center; gap: 10px; flex-shrink: 0; width: 100%; height: 50px; padding: 0 18px; color: var(--accent-text); font-weight: 600; font-size: 1.06rem; text-align: left; }
+html.iphone .painel-volta::before { content: ""; width: 11px; height: 11px; border: solid; border-width: 0 0 3px 3px; transform: rotate(45deg); }
+@keyframes tela-entra { from { transform: translateX(100%); } }
+@keyframes folha-sobe { from { transform: translateY(100%); } }
+
+/* ----- menus, cartões e janelas sobem de baixo ----- */
+html.iphone .fundo-folha { position: fixed; inset: 0; z-index: 149; background: rgba(4, 16, 14, .58); animation: fade .18s; }
+html.iphone :is(.menu, .popover) { left: 0 !important; right: 0 !important; top: auto !important; bottom: 0 !important; width: auto; max-width: none; max-height: 82dvh; overflow-y: auto; overscroll-behavior: contain; border-radius: 22px 22px 0 0; animation: folha-sobe .28s var(--mola); }
+html.iphone .menu { padding: 12px 12px calc(12px + var(--baixo)); }
+html.iphone .popover { padding-bottom: calc(12px + var(--baixo)); }
+html.iphone .menu-item { min-height: 50px; padding: 10px 14px; gap: 14px; border-radius: 12px; font-size: 1.06rem; }
+html.iphone .menu-item kbd { display: none; }
+html.iphone .reacoes-rapidas { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-bottom: 10px; }
+html.iphone .reacoes-rapidas button { height: 50px; border-radius: 14px; background: var(--bg3); font-size: 26px; line-height: 1; }
+html.iphone .folha-eu { display: flex; align-items: center; gap: 14px; padding: 6px 4px 10px; }
+html.iphone .folha-eu b { display: block; font-family: var(--display); font-size: 1.35rem; }
+html.iphone .folha-eu small { color: var(--text2); font-size: .95rem; }
+
+html.iphone .modal-backdrop { inset: var(--topo) 0 auto; height: var(--alt); padding: calc(var(--cima) + 10px) 0 0; place-items: end stretch; }
+html.iphone .modal:not(.lightbox) { width: 100%; max-height: 100%; padding-bottom: var(--baixo); border-radius: 22px 22px 0 0; transition: transform .24s var(--mola); animation: folha-sobe .3s var(--mola); }
+html.iphone.teclado .modal:not(.lightbox) { padding-bottom: 0; }
+html.iphone .modal.full { height: 100%; }
+html.iphone .modal-backdrop:has(.lightbox) { place-items: center; }
+html.iphone .modal-head { position: relative; padding-top: 22px; }
+html.iphone .modal-head::before { content: ""; position: absolute; top: 8px; left: 50%; width: 38px; height: 5px; margin-left: -19px; border-radius: 3px; background: var(--text2); opacity: .5; }
+html.iphone .modal-foot { padding: 6px 18px 16px; }
+html.iphone .modal-foot .btn { flex: 1; min-height: 50px; }
+html.iphone .modal .ghost-icon { min-width: 44px; min-height: 44px; }
+
+html.iphone .toasts { top: calc(var(--cima) + 8px); bottom: auto; left: 12px; right: 12px; }
+html.iphone .auth { height: var(--alt); top: var(--topo); bottom: auto; padding-top: var(--cima); padding-bottom: var(--baixo); }
+@media (prefers-reduced-motion: reduce) {
+  html.iphone :is(.main, .abas, .menu, .popover, .modal, .side-panel, .msg) { transition: none !important; animation: none !important; }
+}

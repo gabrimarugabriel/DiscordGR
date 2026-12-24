@@ -675,6 +675,7 @@ function privateUser(u) {
     dms: u.dms,
     daily: u.daily,
     settings: u.settings,
+    regras: u.regras || 0,
     profileColors: u.profileColors,
     grInfo: { tier: grTier(u), expiresAt: u.gr.expiresAt, lifetime: !!u.gr.lifetime },
     limits: tierInfo(u),
@@ -1008,12 +1009,16 @@ function canRead(uid, ctx) {
   return ctx.members.includes(uid);
 }
 
+const TICKET_KINDS = ['duvida', 'ajuda', 'reclamacao', 'ideia'];
+const TICKET_STATUS = ['novo', 'analisando', 'feito', 'recusado'];
+
 function writeError(uid, ctx) {
   if (!canRead(uid, ctx)) return 'Você não tem acesso a este canal.';
   const mu = db.users[uid]?.globalMuteUntil || 0;
   if (mu > now()) return `Você foi silenciado pela equipe do NiteGR até ${new Date(mu).toLocaleString('pt-BR')}.`;
   if (ctx.kind === 'server') {
     if (!hasPerm(ctx.srv, uid, 'SEND_MESSAGES')) return 'Sem permissão para enviar mensagens aqui.';
+    if (ctx.srv.id === 'srv-geral' && !db.users[uid]?.regras && !isPlatformAdmin(uid)) return 'Leia e aceite as regras no canal regras para poder escrever aqui.';
     if (isTimedOut(ctx.srv, uid)) return 'Você está de castigo neste servidor e não pode enviar mensagens agora.';
     if (ctx.ch.type === 'announcement' && !hasPerm(ctx.srv, uid, 'MANAGE_CHANNELS')) return 'Só a moderação pode postar em canais de anúncio.';
   }
@@ -2042,6 +2047,50 @@ io.on('connection', (socket) => {
     pushServer(srv);
   });
 
+  // ---------------- SUPORTE ----------------
+  // Pedido particular: só quem abriu e a equipe ADM enxergam.
+  on('rules:accept', (data, me) => {
+    if (!me.regras) me.regras = now();
+    scheduleSave();
+    pushMe(me.id);
+  }, { limit: 5 });
+
+  on('support:list', (data, me) => ok({ tickets: db.tickets.filter(t => t.uid === me.id).slice(0, 50) }));
+
+  on('support:send', (data, me) => {
+    const kind = str(data.kind, 20), title = str(data.title, 80).trim(), text = str(data.text, 1500).trim();
+    if (!TICKET_KINDS.includes(kind)) return fail('Escolha o tipo do pedido.');
+    if (title.length < 3) return fail('Escreva um título curto.');
+    if (text.length < 10) return fail('Conte um pouco mais, para a equipe entender.');
+    if (db.tickets.filter(t => t.uid === me.id && ['novo', 'analisando'].includes(t.status)).length >= 10) return fail('Você já tem 10 pedidos abertos. Espere a equipe responder algum deles.');
+    if (!cooldown(`support:${me.id}`, 15000)) return fail('Aguarde um pouco antes de enviar outro pedido.');
+    const t = { id: store.newId('ped'), uid: me.id, kind, title, text, device: str(data.device, 40), status: 'novo', replies: [], createdAt: now(), updatedAt: now() };
+    db.tickets.unshift(t);
+    // guarda os abertos; só os encerrados mais antigos saem quando passa de 2000
+    while (db.tickets.length > 2000) {
+      const i = db.tickets.findLastIndex(x => ['feito', 'recusado'].includes(x.status));
+      if (i < 0) break;
+      db.tickets.splice(i, 1);
+    }
+    scheduleSave();
+    io.to('platform-admins').emit('support:changed', { ticket: t, novo: true });
+    return ok({ ticket: t, text: 'Pedido enviado. A resposta aparece aqui mesmo.' });
+  }, { limit: 5, flush: true });
+
+  on('support:reply', (data, me) => {
+    const t = db.tickets.find(x => x.id === str(data.id, 60));
+    const text = str(data.text, 1500).trim();
+    if (!t || t.uid !== me.id) return fail('Pedido não encontrado.');
+    if (!text) return fail('Escreva a resposta.');
+    if (t.replies.length >= 100) return fail('Esta conversa ficou longa demais. Abra um pedido novo.');
+    t.replies.push({ by: 'pessoa', text, at: now() });
+    t.updatedAt = now();
+    if (['feito', 'recusado'].includes(t.status)) t.status = 'novo';
+    scheduleSave();
+    io.to('platform-admins').emit('support:changed', { ticket: t });
+    return ok({ ticket: t });
+  }, { limit: 5, flush: true });
+
   // ---------------- LOJA E GR ----------------
   on('shop:buy', (data, me) => {
     if (data.bundleId) {
@@ -2972,6 +3021,26 @@ io.on('connection', (socket) => {
     db.meta.ligarNoErro = !!data.ligado;
     scheduleSave();
     return ok({ text: data.ligado ? 'Combinado: eu te ligo se der erro.' : 'Ligação de aviso desligada.' });
+  });
+
+  adminOn('admin:support-list', () => ok({ tickets: db.tickets.slice(0, 500).map(t => ({ ...t, name: db.users[t.uid]?.displayName || '—' })) }));
+
+  adminOn('admin:support-update', (data, me) => {
+    const t = db.tickets.find(x => x.id === str(data.id, 60));
+    if (!t) return fail('Pedido não encontrado.');
+    const text = str(data.text, 1500).trim();
+    if (data.status !== undefined && !TICKET_STATUS.includes(data.status)) return fail('Situação inválida.');
+    if (data.status === undefined && !text) return fail('Escreva a resposta.');
+    if (data.status !== undefined) t.status = data.status;
+    if (text) {
+      t.replies.push({ by: 'equipe', text, at: now() });
+      if (t.status === 'novo') t.status = 'analisando';
+    }
+    t.updatedAt = now();
+    adminLog(me.id, `${text ? 'Respondeu' : 'Atualizou'} o pedido "${t.title}" (${t.status})`, t.uid);
+    scheduleSave();
+    io.to(`user:${t.uid}`).to('platform-admins').emit('support:changed', { ticket: t, resposta: !!text, situacao: data.status !== undefined });
+    return ok({ ticket: t });
   });
 
   adminOn('admin:announcement', (data, me) => {

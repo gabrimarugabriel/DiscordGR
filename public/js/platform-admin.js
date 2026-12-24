@@ -19,6 +19,7 @@ const A = {
 let healthTimer = null; // monitor do banco no painel Plataforma
 
 const ADMIN_TABS = [
+  ['support', 'Pedidos', 'message-circle'],
   ['users', 'Usuários', 'user-search'],
   ['bans', 'Banimentos', 'gavel'],
   ['shop', 'Loja', 'package'],
@@ -41,7 +42,7 @@ function renderAdmin() {
   </div>`;
   view.querySelectorAll('[data-atab]').forEach(b => b.onclick = () => { clearInterval(healthTimer); healthTimer = null; A.tab = b.dataset.atab; renderAdmin(); });
   const body = $('#adm-body');
-  ({ users: admUsers, bans: admBans, shop: admShop, pix: admPix, team: admTeam, platform: admPlatform, log: admLog })[A.tab](body);
+  ({ support: admSupport, users: admUsers, bans: admBans, shop: admShop, pix: admPix, team: admTeam, platform: admPlatform, log: admLog })[A.tab](body);
   hydrateIcons(view);
 }
 

@@ -138,6 +138,7 @@ function buildTables(ctx) {
     },
     { name: 'itens_loja', kind: 'list', get: (db) => db.shopItems, set: (db, v) => { db.shopItems = v; }, cols: { nome: 'TEXT', categoria: 'TEXT', preco: 'INTEGER' }, row: (i) => ({ nome: i.name, categoria: i.category, preco: i.price || 0 }) },
     { name: 'denuncias', kind: 'list', get: (db) => db.reports, set: (db, v) => { db.reports = v; }, cols: {}, row: () => ({}) },
+    { name: 'pedidos_suporte', kind: 'list', get: (db) => db.tickets, set: (db, v) => { db.tickets = v; }, cols: { usuario_id: 'TEXT', tipo: 'TEXT', situacao: 'TEXT', titulo: 'TEXT' }, row: (t) => ({ usuario_id: t.uid, tipo: t.kind, situacao: t.status, titulo: t.title }) },
     { name: 'registro_adm', kind: 'list', get: (db) => db.adminLog, set: (db, v) => { db.adminLog = v; }, cols: { acao: 'TEXT' }, row: (e) => ({ acao: e.action || '' }) },
     { name: 'moderacao', kind: 'list', get: (db) => db.flags, set: (db, v) => { db.flags = v; }, cols: { usuario_id: 'TEXT', resultado: 'TEXT' }, row: (f) => ({ usuario_id: f.uid, resultado: f.verdict }) },
     { name: 'config', kind: 'meta', get: (db) => db.meta, cols: {}, row: () => ({}) }
@@ -354,7 +355,7 @@ function createPersistence(ctx) {
 
   // ---------- leitura ----------
   function load() {
-    const db = { meta: {}, users: {}, sessions: {}, messages: {}, uploads: {}, servers: [], groups: [], reports: [], platformBans: [], adminLog: [], shopItems: [], flags: [] };
+    const db = { meta: {}, users: {}, sessions: {}, messages: {}, uploads: {}, servers: [], groups: [], reports: [], platformBans: [], adminLog: [], shopItems: [], flags: [], tickets: [] };
     const edits = [];
     for (const t of tables) {
       const cache = written.get(t.name);

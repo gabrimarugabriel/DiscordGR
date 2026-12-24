@@ -133,7 +133,7 @@ function settingsSecurity(box) {
     </div>
     <section class="set-sec">
       <h3>Senha</h3>
-      <p class="muted">${pw.mode === 'temp' ? `Você usa uma <b>senha temporária</b>, que vence ${esc(fmtRelative(pw.expiresAt))} (${new Date(pw.expiresAt).toLocaleDateString('pt-BR')}). Quando vencer, você escolhe outra ao entrar.` : 'Você usa uma <b>senha fixa</b>, que não expira.'}</p>
+      <p class="muted">${pw.mode === 'temp' ? `Você usa uma <b>senha temporária</b>, que vence ${esc(fmtRelative(pw.expiresAt))} (${new Date(pw.expiresAt).toLocaleDateString(LOCAL)}). Quando vencer, você escolhe outra ao entrar.` : 'Você usa uma <b>senha fixa</b>, que não expira.'}</p>
       <div class="pw-change">
         <label class="field"><span>Senha atual</span><input type="password" id="sec-current" autocomplete="current-password" /></label>
         <div class="segmented" id="sec-mode">
@@ -172,7 +172,7 @@ function settingsSecurity(box) {
     if (!res.ok) return;
     $('#sec-current').value = ''; $('#sec-new').value = '';
     if (res.tempPassword) {
-      openModal({ title: 'Nova senha temporária', size: 'sm', body: `<p class="muted">Guarde agora. Ela vale até ${new Date(res.passwordExpiresAt).toLocaleDateString('pt-BR')}.</p><div class="secret-row"><code class="secret">${esc(res.tempPassword)}</code><button class="btn sm" id="tp-copy">${icon('copy', 15)}</button></div>`, onMount: (m) => m.el.querySelector('#tp-copy').onclick = () => copyText(res.tempPassword, 'Senha copiada.'), actions: [{ label: 'Guardei', kind: 'primary' }] });
+      openModal({ title: 'Nova senha temporária', size: 'sm', body: `<p class="muted">Guarde agora. Ela vale até ${new Date(res.passwordExpiresAt).toLocaleDateString(LOCAL)}.</p><div class="secret-row"><code class="secret">${esc(res.tempPassword)}</code><button class="btn sm" id="tp-copy">${icon('copy', 15)}</button></div>`, onMount: (m) => m.el.querySelector('#tp-copy').onclick = () => copyText(res.tempPassword, 'Senha copiada.'), actions: [{ label: 'Guardei', kind: 'primary' }] });
     } else toast('Senha trocada.');
     showSettingsTab('security');
   };
@@ -446,6 +446,10 @@ function settingsAppearance(box) {
   const a = niteAparencia.atual();
   const light = a.effects === 'off' && a.wallpaper === 'none';
   box.innerHTML = `<h2>Aparência</h2>
+    <section class="set-sec"><h3>Idioma</h3>
+      <select id="ap-idioma" data-nt aria-label="Idioma"><option value="">${esc(traduzir('Automático (idioma do aparelho)'))}</option>${opcoesDeIdioma(idiomaEscolhido)}</select>
+      <p class="muted small">O app abre de novo no idioma escolhido. Mensagens das pessoas não são traduzidas.</p>
+      <p class="muted small">Traduções feitas por computador. Achou algo estranho? Avise em Ajuda.</p></section>
     <section class="set-sec"><h3>Tema</h3>
       <div class="theme-pick">${THEMES.map(([k, l]) => `<button class="theme-opt ${a.theme === k ? 'active' : ''}" data-theme-opt="${k}" aria-pressed="${a.theme === k}"><span class="tp tp-${k}"><i></i><i></i><i></i></span>${l}</button>`).join('')}</div></section>
     <section class="set-sec"><h3>Cor de destaque</h3>
@@ -481,6 +485,7 @@ function settingsAppearance(box) {
   $('#ap-accent').oninput = (e) => { niteAparencia.mudar('accent', e.target.value); };
   $('#ap-accent').onchange = (e) => change('accent', e.target.value);
   $('#ap-accent-reset').onclick = () => change('accent', null);
+  $('#ap-idioma').onchange = (e) => mudarIdioma(e.target.value);
   $('#ap-scale').oninput = (e) => { niteAparencia.mudar('fontScale', e.target.value); $('#ap-scale-lbl').textContent = Math.round(e.target.value * 100) + '%'; };
   $('#ap-light').onchange = (e) => {
     if (e.target.checked) { safeJsonSet('dgr_antes_leve', { effects: a.effects, wallpaper: a.wallpaper }); niteAparencia.mudar('effects', 'off'); return change('wallpaper', 'none'); }

@@ -4,6 +4,11 @@
 (function () {
   'use strict';
 
+  // Telas próprias do iPhone (iphone.js e iphone.css). dgr_iphone=1 liga em outro aparelho, para testar.
+  try {
+    if (/iPhone|iPod/.test(navigator.userAgent) || localStorage.getItem('dgr_iphone') === '1') document.documentElement.classList.add('iphone');
+  } catch { }
+
   // ---------- aparência ----------
   var OPCOES = {
     theme: ['nite', 'midnight', 'aurora', 'sunset', 'forest', 'ocean', 'rose', 'light'],

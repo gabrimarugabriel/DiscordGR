@@ -168,7 +168,7 @@ const pixTime = (left) => {
   const s = Math.max(0, Math.ceil(left / 1000));
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 };
-const brl = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const brl = (v) => Number(v || 0).toLocaleString(LOCAL, { style: 'currency', currency: 'BRL' });
 
 function openCardNotice(t) {
   openModal({
@@ -283,7 +283,7 @@ function pixMineHtml() {
       const st = PIX_STATUS[o.status] || o.status;
       const awaiting = o.status === 'awaiting_payment';
       const tierName = o.tierName || tiers[o.tier]?.name || o.tier;
-      const created = new Date(o.createdAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      const created = new Date(o.createdAt).toLocaleString(LOCAL, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
       const mins = Math.max(0, Math.ceil((o.expiresAt - Date.now()) / 60000));
       const ic = o.status === 'approved' ? 'check' : o.status === 'under_review' ? 'clock' : o.status === 'rejected' ? 'x' : awaiting ? 'qr-code' : 'scroll-text';
       return `<article class="pix-order-card ${esc(o.status)}">
@@ -310,14 +310,14 @@ function renderGR() {
   const tiers = S.shop.grTiers;
   const info = S.me.grInfo;
   const status = info.lifetime ? 'GR vitalício. Valeu por criar tudo isso.'
-    : info.tier !== 'none' ? `${tiers[info.tier].name} ativo até ${new Date(info.expiresAt).toLocaleDateString('pt-BR')} (${fmtRelative(info.expiresAt)}).`
+    : info.tier !== 'none' ? `${tiers[info.tier].name} ativo até ${new Date(info.expiresAt).toLocaleDateString(LOCAL)} (${fmtRelative(info.expiresAt)}).`
     : 'Você está no plano gratuito.';
   const order = ['lite', 'plus', 'ultra'];
   const rank = Object.fromEntries(['none', ...order].map((id, i) => [id, i]));
   const card = (t) => {
     const active = info.tier === t.id;
     const lower = (rank[info.tier] ?? 0) > (rank[t.id] ?? 0) && !info.lifetime;
-    const real = Number(t.priceBRL || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    const real = Number(t.priceBRL || 0).toLocaleString(LOCAL, { style: 'currency', currency: 'BRL' });
     const perks = (t.perks || []).map(p => `<li>${icon('check', 15)}<span>${esc(p)}</span></li>`).join('');
     return `<article class="tier ${t.id} ${active ? 'active' : ''} ${t.id === 'ultra' ? 'featured' : ''}">
       ${t.id === 'ultra' ? '<div class="tier-flag">O mais completo</div>' : ''}

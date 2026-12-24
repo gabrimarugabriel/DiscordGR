@@ -33,7 +33,7 @@ function deviceId() {
   if (!id) { id = 'web-' + Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join(''); safeSet('dgr_device', id); }
   return id;
 }
-const fmtLimit = (mb) => (mb >= 1024 ? `${(mb / 1024).toLocaleString('pt-BR')} GB` : `${mb} MB`);
+const fmtLimit = (mb) => (mb >= 1024 ? `${(mb / 1024).toLocaleString(LOCAL)} GB` : `${mb} MB`);
 
 const S = {
   socket: null,
@@ -132,17 +132,19 @@ const asset = (p) => (!p ? '' : /^(https?:|data:|blob:)/.test(p) ? p : S.serverU
 const uploadUrl = (id) => `${S.serverUrl}/uploads/${id}`;
 
 // ---------- formatação ----------
-function fmtTime(ts) { return new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); }
+function fmtTime(ts) { return new Date(ts).toLocaleTimeString(LOCAL, { hour: '2-digit', minute: '2-digit' }); }
+// "hoje", "ontem", "em 3 dias" no idioma da pessoa
+const relativo = (n, unidade) => { const t = new Intl.RelativeTimeFormat(LOCAL, { numeric: 'auto' }).format(n, unidade); return t[0].toLocaleUpperCase(LOCAL) + t.slice(1); };
 function fmtDay(ts) {
   const d = new Date(ts), today = new Date();
   const y = new Date(); y.setDate(today.getDate() - 1);
-  if (d.toDateString() === today.toDateString()) return 'Hoje';
-  if (d.toDateString() === y.toDateString()) return 'Ontem';
-  return d.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: d.getFullYear() !== today.getFullYear() ? 'numeric' : undefined });
+  if (d.toDateString() === today.toDateString()) return relativo(0, 'day');
+  if (d.toDateString() === y.toDateString()) return relativo(-1, 'day');
+  return d.toLocaleDateString(LOCAL, { day: 'numeric', month: 'long', year: d.getFullYear() !== today.getFullYear() ? 'numeric' : undefined });
 }
 function fmtStamp(ts) {
   const day = fmtDay(ts);
-  return (day === 'Hoje' || day === 'Ontem' ? `${day} às ` : `${new Date(ts).toLocaleDateString('pt-BR')} `) + fmtTime(ts);
+  return (day === relativo(0, 'day') || day === relativo(-1, 'day') ? `${day}${IDIOMA === 'pt' ? ' às ' : ' '}` : `${new Date(ts).toLocaleDateString(LOCAL)} `) + fmtTime(ts);
 }
 function fmtSize(b) {
   if (b < 1024) return `${b} B`;
@@ -150,9 +152,14 @@ function fmtSize(b) {
   if (b < 1024 * 1024 * 1024) return `${(b / 1024 / 1024).toFixed(1).replace('.', ',')} MB`;
   return `${(b / 1024 / 1024 / 1024).toFixed(2).replace('.', ',')} GB`;
 }
-const fmtNum = (n) => Number(n || 0).toLocaleString('pt-BR');
+const fmtNum = (n) => Number(n || 0).toLocaleString(LOCAL);
 function fmtRelative(ts) {
   const diff = ts - Date.now();
+  if (IDIOMA !== 'pt') {
+    const d = Math.round(diff / 86400000);
+    const f = new Intl.RelativeTimeFormat(LOCAL, { numeric: 'always' });
+    return d ? f.format(d, 'day') : f.format(Math.max(0, Math.round(diff / 3600000)), 'hour');
+  }
   const days = Math.round(diff / 86400000);
   if (Math.abs(days) >= 1) return days > 0 ? `em ${days} dia${days > 1 ? 's' : ''}` : `há ${-days} dia${days < -1 ? 's' : ''}`;
   const h = Math.round(diff / 3600000);
@@ -472,7 +479,7 @@ function desktopNotify(title, body, onOpen) {
   if (document.hasFocus() || S.me?.status === 'dnd' || !notifyOn()) return;
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   try {
-    const n = new Notification(title, { body, icon: '/icon-192.png', silent: true });
+    const n = new Notification(traduzir(title), { body: traduzir(body || ''), icon: '/icon-192.png', silent: true });
     n.onclick = () => { window.focus(); n.close(); onOpen?.(); };
   } catch {} // no Android o navegador só aceita pelo service worker
 }

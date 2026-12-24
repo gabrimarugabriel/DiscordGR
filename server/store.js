@@ -138,6 +138,7 @@ function defaultUserFields() {
     recoveryCodes: [], totp: null, gr: { tier: 'none', expiresAt: 0, lifetime: false },
     daily: { last: '', streak: 0 },
     settings: { friendRequests: 'everyone' },
+    regras: 0, // quando aceitou as regras do servidor de suporte
     profileColors: null,
     ips: [], devices: [], lastSeen: 0, globalMuteUntil: 0, notices: []
   };
@@ -170,6 +171,33 @@ function freshDB() {
     shopItems: [],
     flags: []
   };
+}
+
+// O servidor principal é a central de suporte. Roda uma vez por banco: o que a equipe
+// mudar depois fica como ela deixou, e canais e mensagens que já existiam são mantidos.
+function montarSuporte(db, main) {
+  if (main.name === 'NiteGR') main.name = 'Suporte NiteGR';
+  const canal = (id, name, type, topic, extra = {}) => ({ id, name, type, isPrivate: false, allowedRoles: [], slowmode: 0, topic, ...extra });
+  const antigos = new Map(main.channels.map(c => [c.id, c]));
+  const geral = antigos.get('ch-geral');
+  // o "geral" de fábrica vira "dúvidas"; se já teve conversa, continua existindo do jeito que era
+  const usado = geral && (geral.name !== 'geral' || (db.messages['ch-geral'] || []).length > 0);
+  const novos = [
+    canal('ch-bem-vindo', 'comece-aqui', 'announcement', 'Para que serve este servidor'),
+    canal('ch-regras', 'regras', 'announcement', 'Leia e aceite para poder escrever'),
+    antigos.get('ch-anuncios') || canal('ch-anuncios', 'novidades', 'announcement', ''),
+    canal(usado ? 'ch-duvidas' : 'ch-geral', 'dúvidas', 'text', 'Pergunte como usar o app. Quem souber, responde.'),
+    canal('ch-ajuda', 'ajuda-com-erros', 'text', 'Algo travou ou não funciona? Conte o que aconteceu e em qual aparelho.', { slowmode: 5 }),
+    canal('ch-ideias', 'ideias-de-update', 'text', 'Uma ideia por mensagem. Reaja com 👍 nas que você também quer.', { slowmode: 30 }),
+    canal('ch-reclamacoes', 'reclamações', 'text', 'Conte o que incomodou, com respeito. Se for particular, use Falar com a equipe.', { slowmode: 10 })
+  ];
+  const anuncios = novos[2];
+  if (anuncios.name === 'anuncios') { anuncios.name = 'novidades'; anuncios.topic = anuncios.topic || 'O que mudou no NiteGR'; }
+  const voz = antigos.get('ch-voz-1');
+  if (voz?.name === 'Sala 1') voz.name = 'Atendimento por voz';
+  const ids = new Set(novos.map(c => c.id));
+  main.channels = [...novos, ...main.channels.filter(c => !ids.has(c.id))];
+  db.meta.suporte = 1;
 }
 
 // ---------- migração do formato antigo (usuários indexados por @username) ----------
@@ -305,7 +333,7 @@ function normalize(db) {
   if (!db.meta.nextUserId) db.meta.nextUserId = Math.max(0, ...Object.keys(db.users || {}).map(Number)) + 1;
   if (!db.meta.botToken) db.meta.botToken = crypto.randomBytes(18).toString('hex');
   for (const key of ['users', 'sessions', 'messages', 'uploads']) if (!db[key] || typeof db[key] !== 'object') db[key] = {};
-  for (const key of ['servers', 'groups', 'reports', 'platformBans', 'adminLog', 'shopItems', 'flags']) if (!Array.isArray(db[key])) db[key] = [];
+  for (const key of ['servers', 'groups', 'reports', 'platformBans', 'adminLog', 'shopItems', 'flags', 'tickets']) if (!Array.isArray(db[key])) db[key] = [];
   if (!Array.isArray(db.meta.hiddenItems)) db.meta.hiddenItems = [];
   // pedidos Pix pendentes: mesma versão de banco, sem migração e sem tocar nas contas
   if (!Array.isArray(db.meta.pixOrders)) db.meta.pixOrders = [];
@@ -327,6 +355,7 @@ function normalize(db) {
   // servidor principal ainda com o nome de fábrica antigo; nome escolhido pela pessoa não muda
   const main = db.servers.find(s => s.id === 'srv-geral');
   if (main && ['Zênite GR', 'DiscordGR'].includes(main.name)) main.name = 'NiteGR';
+  if (main && !db.meta.suporte) montarSuporte(db, main);
   for (const s of db.servers) {
     s.roles = s.roles || createDefaultRoles();
     s.members = s.members || {};

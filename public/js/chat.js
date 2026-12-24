@@ -221,7 +221,7 @@ function messageHtml(msg, prev, info) {
   if (msg.forwardedFrom) ref = `<div class="msg-ref fwd">${icon('forward', 13)}<span>Encaminhada · ${esc(msg.forwardedFrom.authorName)}</span></div>`;
   const head = grouped ? '' : `<div class="msg-head">
       ${bot ? `<span class="uname">${esc(bot.name)}</span><span class="bot-tag">BOT</span>` : nameHtml(msg.authorId, { color: role?.color })}
-      <span class="msg-time" title="${esc(new Date(msg.createdAt).toLocaleString('pt-BR'))}">${esc(fmtStamp(msg.createdAt))}</span>
+      <span class="msg-time" title="${esc(new Date(msg.createdAt).toLocaleString(LOCAL))}">${esc(fmtStamp(msg.createdAt))}</span>
     </div>`;
   const reactions = Object.entries(msg.reactions || {}).map(([em, users]) =>
     `<button class="react ${users.includes(S.me.id) ? 'mine' : ''}" data-mact="react" data-emoji="${esc(em)}" title="${esc(users.map(u => prof(u).displayName).join(', '))}">${esc(em)}<b>${users.length}</b></button>`).join('');
@@ -297,6 +297,7 @@ function renderMessages({ toBottom = false, keepAnchor = null } = {}) {
   const anchorTop = keepAnchor ? box.scrollHeight - box.scrollTop : null;
   const fresh = paintRows(box, rows);
   if (keepAnchor) box.scrollTop = box.scrollHeight - anchorTop;
+  else if (toBottom && box.querySelector('.sup-pagina')) box.scrollTop = 0; // boas-vindas e regras se leem do começo
   else if (toBottom || nearBottom) box.scrollTop = box.scrollHeight;
   // imagens carregando depois empurram o scroll; mantém no fim
   if (toBottom || nearBottom) for (const row of fresh) row.querySelectorAll('img').forEach(img => { if (!img.complete) img.addEventListener('load', () => { if (box.scrollHeight - box.scrollTop - box.clientHeight < 400) box.scrollTop = box.scrollHeight; }, { once: true }); });
@@ -309,6 +310,8 @@ function channelIntroHtml(info) {
     const p = prof(info.other);
     return `<div class="chan-intro">${avatarHtml(info.other, 72)}<h2>${esc(p.displayName)}</h2><p class="muted">Início da sua conversa com ${esc(p.displayName)} <span class="id-chip">#${esc(info.other)}</span></p></div>`;
   }
+  const suporte = introSuporte(info);
+  if (suporte) return suporte;
   if (info.kind === 'group') return `<div class="chan-intro"><div class="intro-ico">${icon('users', 30)}</div><h2>${esc(info.group?.name || 'Grupo')}</h2><p class="muted">Começo do grupo.</p></div>`;
   return `<div class="chan-intro"><div class="intro-ico">${icon(channelIcon(info.ch), 30)}</div><h2>${esc(info.ch.name)}</h2><p class="muted">${esc(info.ch.topic || 'O canal começa aqui. Puxa uma cadeira.')}</p></div>`;
 }
@@ -443,6 +446,7 @@ function composerLockReason() {
     const srv = info.srv;
     if ((srv.timeouts?.[S.me.id] || 0) > Date.now()) return `Você está de castigo até ${fmtTime(srv.timeouts[S.me.id])}.`;
     if (!canI('SEND_MESSAGES', srv)) return 'Você não tem permissão para enviar mensagens neste canal.';
+    if (faltaAceitarRegras(srv) && info.ch.type !== 'announcement') return 'Leia e aceite as regras para escrever aqui.';
     if (info.ch.type === 'announcement' && !canI('MANAGE_CHANNELS', srv)) return 'Só a moderação publica neste canal de anúncios.';
   }
   if (info.kind === 'dm' && (S.me.blocked || []).includes(info.other)) return 'Você bloqueou esta pessoa.';
@@ -457,7 +461,7 @@ function renderComposerState() {
   const lock = composerLockReason();
   $('#composer').classList.toggle('hidden', !!lock);
   $('#composer-lock').classList.toggle('hidden', !lock);
-  $('#composer-lock').innerHTML = lock ? `${icon('lock', 16)}<span>${esc(lock)}</span>` : '';
+  $('#composer-lock').innerHTML = lock ? `${icon('lock', 16)}<span>${esc(lock)}</span>${info.kind === 'server' && info.ch.type !== 'announcement' && faltaAceitarRegras(info.srv) ? '<button type="button" class="btn primary sm" data-act="read-rules">Ler as regras</button>' : ''}` : '';
 }
 
 function autoGrow() {

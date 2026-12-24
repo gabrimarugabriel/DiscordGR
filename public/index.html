@@ -14,6 +14,7 @@
   <!-- antes do CSS: aplica tema, fonte e fundo salvos sem piscar -->
   <script src="js/boot-guard.js?v=4000"></script>
   <link rel="stylesheet" href="style.css?v=4000" />
+  <link rel="stylesheet" href="iphone.css?v=4000" />
 </head>
 <body>
   <a class="skip-link" href="#app">Pular para o aplicativo</a>
@@ -25,7 +26,7 @@
 <!-- /fachada -->
     </div>
     <div class="auth-panel">
-      <div class="brand"><img class="brand-mark" src="/icon.svg?v=4000" width="40" height="40" alt="" /><span>NiteGR</span></div>
+      <div class="brand"><img class="brand-mark" src="/icon.svg?v=4000" width="40" height="40" alt="" /><span>NiteGR</span><select id="auth-idioma" data-nt aria-label="Idioma"></select></div>
 
       <!-- Entrar -->
       <form id="form-login" class="auth-form" autocomplete="on">
@@ -117,6 +118,7 @@
       <button class="rail-btn soft" id="rail-add" title="Criar servidor" data-icon="plus" data-size="22"></button>
       <button class="rail-btn soft" id="rail-join" title="Entrar com convite" data-icon="compass" data-size="22"></button>
       <div class="rail-grow"></div>
+      <button class="rail-btn soft" id="rail-help" title="Falar com a equipe" data-icon="hand" data-size="20" data-act="support"><span class="rail-lbl">Ajuda</span></button>
       <button class="rail-btn soft" id="rail-shop" title="Loja" data-icon="shopping-bag" data-size="20"><span class="rail-lbl">Loja</span></button>
       <button class="rail-btn gr" id="rail-gr" title="Planos GR" data-icon="gem" data-size="20"><span class="rail-lbl">Planos</span></button>
       <button class="rail-btn adm hidden" id="rail-admin" title="Painel ADM" data-icon="diamond" data-size="20"><span class="rail-lbl">ADM</span></button>
@@ -172,6 +174,7 @@
   <!-- A query muda quando o cliente precisa invalidar o cache do app desktop.
        Sem ela, a janela pode continuar executando um JS antigo mesmo depois do deploy. -->
   <script src="../node_modules/socket.io-client/dist/socket.io.min.js?v=4000"></script>
+  <script src="js/i18n.js?v=4000"></script>
   <script src="js/icons.js?v=4000"></script>
   <script src="js/markdown.js?v=4000"></script>
   <script src="js/core.js?v=4000"></script>
@@ -184,6 +187,8 @@
   <script src="js/settings.js?v=4000"></script>
   <script src="js/admin.js?v=4000"></script>
   <script src="js/platform-admin.js?v=4000"></script>
+  <script src="js/suporte.js?v=4000"></script>
   <script src="js/main.js?v=4000"></script>
+  <script src="js/iphone.js?v=4000"></script>
 </body>
 </html>

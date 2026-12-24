@@ -86,7 +86,7 @@ function showCredentials({ id, tempPassword, passwordExpiresAt, recoveryCodes, t
     'NiteGR — guarde este arquivo em um lugar seguro',
     `Servidor: ${S.serverUrl}`,
     `ID da conta: #${id}`,
-    tempPassword ? `Senha temporária: ${tempPassword} (vence em ${new Date(passwordExpiresAt).toLocaleDateString('pt-BR')})` : '',
+    tempPassword ? `Senha temporária: ${tempPassword} (vence em ${new Date(passwordExpiresAt).toLocaleDateString(LOCAL)})` : '',
     recoveryCodes?.length ? '\nCódigos de recuperação (cada um funciona uma vez):\n' + recoveryCodes.join('\n') : ''
   ].filter(Boolean).join('\n');
   box.innerHTML = `
