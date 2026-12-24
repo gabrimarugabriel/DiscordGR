@@ -144,6 +144,10 @@ Quer criar um bot? Comece pelo [`bot-example.js`](bot-example.js). O resto está
 
 Também em [`.tar.gz`](https://github.com/gabrimarugabriel/DiscordGR/archive/refs/tags/v1.0-beta.tar.gz), ou com `git clone`, como está em [Monte o seu servidor](#monte-o-seu-servidor).
 
+## Licença
+
+[MIT](LICENSE). Você pode usar, copiar, mudar e até vender, desde que mantenha o aviso de autoria. O programa vem sem garantia. Os ícones, as letras e o gerador de QR Code têm [licenças próprias](docs/CREDITOS.md).
+
 <details>
 <summary><b>In English</b></summary>
 
@@ -156,6 +160,6 @@ npm install
 npm start
 ```
 
-Open <http://localhost:3000>. The first account you create owns the server. Before opening it to others, set `NITEGR_PIX_CHAVE`, `NITEGR_PIX_NOME` and `NITEGR_PIX_CIDADE`, or plan payments will go to the original author. The app is available in 25 languages under Settings.
+Open <http://localhost:3000>. The first account you create owns the server. Before opening it to others, set `NITEGR_PIX_CHAVE`, `NITEGR_PIX_NOME` and `NITEGR_PIX_CIDADE`, or plan payments will go to the original author. The app is available in 25 languages under Settings. Released under the [MIT license](LICENSE).
 
 </details>
