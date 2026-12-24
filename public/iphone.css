@@ -346,3 +346,7 @@ html.iphone .auth .ghost-icon { width: 44px; height: 44px; }
 @media (max-height: 700px) {
   html.iphone .auth-art { height: calc(var(--cima) + 16.67vw); }
 }
+
+/* painel Hoje: o botão fica na mesma linha do título, e o menu Eu mostra quantas coisas esperam */
+html.iphone .hoje-espera > header h3 { flex: 1 1 40%; }
+html.iphone .menu:has(.folha-eu) kbd { display: inline-block; }

@@ -27,6 +27,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     const selo = (aba, n) => { if (n) abas.querySelector(`[data-aba="${aba}"]`).insertAdjacentHTML('beforeend', `<span class="pill-badge">${n > 99 ? '99+' : n}</span>`); };
     selo('conversas', novas);
     selo('amigos', pedidos);
+    selo('eu', numeroAdm());
   }
   function irPara(tela) {
     clearTimeout(saindo);
@@ -169,7 +170,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
       { label: 'Editar perfil', icon: 'pencil', fn: () => openSettings('profile') },
       { label: 'Copiar meu ID', icon: 'copy', fn: () => copyText(`#${S.me.id}`, 'ID copiado.') },
       { label: 'Falar com a equipe', icon: 'hand', fn: () => openSupport() },
-      S.me.isPlatformAdmin && { label: 'Painel ADM', icon: 'diamond', fn: () => openAdmin() },
+      S.me.isPlatformAdmin && { label: 'Painel ADM', icon: 'diamond', hint: numeroAdm() || '', fn: () => openAdmin() },
       { label: 'Configurações', icon: 'settings', fn: () => openSettings() }
     ]);
   }

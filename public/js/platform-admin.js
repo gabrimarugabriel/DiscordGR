@@ -1,6 +1,6 @@
 // Painel ADM da plataforma (IDs 1, 2 e 3 fixos + quem eles promoverem).
 const A = {
-  tab: 'users',
+  tab: 'hoje',
   query: '',
   users: [],
   inspectId: null,
@@ -19,6 +19,7 @@ const A = {
 let healthTimer = null; // monitor do banco no painel Plataforma
 
 const ADMIN_TABS = [
+  ['hoje', 'Hoje', 'sun'],
   ['support', 'Pedidos', 'message-circle'],
   ['users', 'Usuários', 'user-search'],
   ['bans', 'Banimentos', 'gavel'],
@@ -42,7 +43,7 @@ function renderAdmin() {
   </div>`;
   view.querySelectorAll('[data-atab]').forEach(b => b.onclick = () => { clearInterval(healthTimer); healthTimer = null; A.tab = b.dataset.atab; renderAdmin(); });
   const body = $('#adm-body');
-  ({ support: admSupport, users: admUsers, bans: admBans, shop: admShop, pix: admPix, team: admTeam, platform: admPlatform, log: admLog })[A.tab](body);
+  ({ hoje: admHoje, support: admSupport, users: admUsers, bans: admBans, shop: admShop, pix: admPix, team: admTeam, platform: admPlatform, log: admLog })[A.tab](body);
   hydrateIcons(view);
 }
 
@@ -231,6 +232,7 @@ function admActionsHtml(u) {
         <button class="btn sm" id="ac-resetpw">${icon('key-round', 14)} Gerar senha temporária</button>
         <button class="btn sm" id="ac-logout">${icon('log-out', 14)} Desconectar de todos os aparelhos</button>
       </div>
+      <p class="muted small">Pediram uma senha nova para esta conta? Só gere se tiver certeza de que é a pessoa.</p>
     </article>
     <article class="adm-card">
       <header>${icon('package', 17)}<h3>Itens</h3><span class="muted small">${u.inventory.length} no inventário</span></header>

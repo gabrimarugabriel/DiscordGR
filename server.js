@@ -16,6 +16,8 @@ const moderation = require('./server/moderation');
 const pix = require('./server/pix');
 const { normIp, clientIp, redeIp, cota, limparCotas, limitarPacote, aliviar } = require('./server/protecao');
 const restauracao = require('./server/restauracao');
+const criarHoje = require('./server/hoje');
+const criarVisitante = require('./server/visitante');
 
 const database = require('./server/database');
 
@@ -909,6 +911,7 @@ function pushProfile(uid) { const u = db.users[uid]; if (u) emitToAll('profile:u
 // Liga/desliga o painel ADM de alguém na hora (sem precisar sair e entrar)
 function applyAdminChange(uid, byName = null) {
   const admin = isPlatformAdmin(uid);
+  if (admin) emitToUser(uid, 'admin:pendencias', hoje.pendencias());
   for (const sid of presence.get(uid) || []) {
     const sock = io.sockets.sockets.get(sid);
     if (sock) admin ? sock.join('platform-admins') : sock.leave('platform-admins');
@@ -981,6 +984,28 @@ function createPlatformBan({ uid = null, ip = null, device = null, scope = { acc
   return ban;
 }
 
+// ---------------- o que espera a equipe (tela "Hoje") e pedidos de quem não consegue entrar ----------------
+const hoje = criarHoje({
+  db, now, online: isOnline, nomeDoPlano: (id) => catalog.GR_TIERS[id]?.name || id,
+  emitir: (evento, dados) => io.to('platform-admins').emit(evento, dados)
+});
+setInterval(hoje.mudou, 60000).unref(); // os bloqueios de imagem saem da conta depois de 24 h
+// texto pronto, sem nada escrito por quem enviou: aparece como aviso no computador da equipe
+const novidadeAdm = (tipo, texto, menos) => io.to('platform-admins').except(`user:${menos}`).emit('admin:novidade', { tipo, texto });
+const visitante = criarVisitante({
+  db, now, newId: store.newId, guardar: guardarPedido, ehAdm: isPlatformAdmin,
+  avisar: (t, novo) => { scheduleSave(); io.to('platform-admins').emit('support:changed', { ticket: visitante.paraEquipe(t), novo }); hoje.mudou(); }
+});
+function guardarPedido(t) {
+  db.tickets.unshift(t);
+  // guarda os abertos; só os encerrados mais antigos saem quando passa de 2000
+  while (db.tickets.length > 2000) {
+    const i = db.tickets.findLastIndex(x => ['feito', 'recusado'].includes(x.status));
+    if (i < 0) break;
+    db.tickets.splice(i, 1);
+  }
+}
+
 function adminLog(actorId, action, targetId = null) {
   db.adminLog.unshift({ id: msgId(), actorId, action: str(action, 240), targetId, createdAt: now() });
   db.adminLog = db.adminLog.slice(0, 1000);
@@ -1004,6 +1029,7 @@ async function checkImage(u, source, { kind = 'imagem', file = null, mime = 'ima
   if (file) fs.unlink(file, () => {});
   db.flags.unshift(flag);
   db.flags = db.flags.slice(0, 500);
+  hoje.mudou();
   const what = r.verdict === 'sexual' ? 'conteúdo sexual' : 'violência gráfica (gore)';
   for (const a of platformAdmins()) emitToUser(a, 'admin:flag', { text: `Moderação automática bloqueou ${what} de ${u.displayName} #${u.id}.` });
   if (r.action === 'ban') {
@@ -1623,7 +1649,8 @@ io.on('connection', (socket) => {
       games: GAMES,
       fileLimitMB: fileLimitMB(u),
       voice: { iceServers: iceServersFor(u.id) },
-      lembreteBackup: lembreteBackup(uid)
+      lembreteBackup: lembreteBackup(uid),
+      pendencias: isPlatformAdmin(uid) ? hoje.pendencias() : null
     };
   }
 
@@ -2466,15 +2493,25 @@ io.on('connection', (socket) => {
     const srv = findServer(rep.serverId);
     // só a moderação vê denúncias: não precisa reenviar o servidor para todo mundo
     if (srv) for (const uid of Object.keys(srv.members)) if (isOnline(uid) && (hasPerm(srv, uid, 'BAN_MEMBERS') || hasPerm(srv, uid, 'KICK_MEMBERS'))) emitToUser(uid, 'server:update', serverView(srv, uid));
+    if (rep.serverId === 'srv-geral') { hoje.mudou(); novidadeAdm('denuncia', 'Chegou uma denúncia para a equipe olhar.', me.id); }
     return ok({ text: 'Denúncia enviada para a moderação.' });
   }, { limit: 5 });
 
   on('report:resolve', (data, me) => {
     const rep = db.reports.find(r => r.id === str(data.reportId, 60));
     const srv = rep && findServer(rep.serverId);
-    if (!srv || !(hasPerm(srv, me.id, 'BAN_MEMBERS') || hasPerm(srv, me.id, 'KICK_MEMBERS'))) return fail('Sem permissão.');
+    const daEquipe = rep?.serverId === 'srv-geral' && isPlatformAdmin(me.id);
+    if (!srv || !(daEquipe || hasPerm(srv, me.id, 'BAN_MEMBERS') || hasPerm(srv, me.id, 'KICK_MEMBERS'))) return fail('Sem permissão.');
     db.reports = db.reports.filter(r => r !== rep);
+    // quem denunciou fica sabendo que alguém olhou, mas não o que foi feito com a outra pessoa
+    if (['agiu', 'nada'].includes(data.resultado)) {
+      if (rep.serverId === 'srv-geral') hoje.analisada(rep, data.resultado === 'agiu');
+      const text = 'Obrigado por avisar. A equipe analisou a sua denúncia.', autor = db.users[rep.reporterId];
+      if (isOnline(rep.reporterId)) emitToUser(rep.reporterId, 'app:notify', { text });
+      else if (autor) { autor.notices.push({ id: msgId(), text, createdAt: now(), from: 'Equipe' }); autor.notices = autor.notices.slice(-20); }
+    }
     scheduleSave();
+    hoje.mudou();
     pushServer(srv);
   });
 
@@ -2496,15 +2533,10 @@ io.on('connection', (socket) => {
     if (db.tickets.filter(t => t.uid === me.id && ['novo', 'analisando'].includes(t.status)).length >= 10) return fail('Você já tem 10 pedidos abertos. Espere a equipe responder algum deles.');
     if (!cooldown(`support:${me.id}`, 15000)) return fail('Aguarde um pouco antes de enviar outro pedido.');
     const t = { id: store.newId('ped'), uid: me.id, kind, title, text, device: str(data.device, 40), status: 'novo', replies: [], createdAt: now(), updatedAt: now() };
-    db.tickets.unshift(t);
-    // guarda os abertos; só os encerrados mais antigos saem quando passa de 2000
-    while (db.tickets.length > 2000) {
-      const i = db.tickets.findLastIndex(x => ['feito', 'recusado'].includes(x.status));
-      if (i < 0) break;
-      db.tickets.splice(i, 1);
-    }
+    guardarPedido(t);
     scheduleSave();
     io.to('platform-admins').emit('support:changed', { ticket: t, novo: true });
+    hoje.mudou();
     return ok({ ticket: t, text: 'Pedido enviado. A resposta aparece aqui mesmo.' });
   }, { limit: 5, flush: true });
 
@@ -2520,8 +2552,36 @@ io.on('connection', (socket) => {
     if (['feito', 'recusado'].includes(t.status)) t.status = 'novo';
     scheduleSave();
     io.to('platform-admins').emit('support:changed', { ticket: t });
+    hoje.mudou();
     return ok({ ticket: t });
   }, { limit: 5, flush: true });
+
+  // Sem login: quem perdeu a senha ou foi banido também precisa conseguir falar com a equipe.
+  on('support:guest', (data) => {
+    const numero = str(data.idConta, 20).trim();
+    return visitante.enviar({
+      kind: str(data.kind, 20), idConta: parseId(numero), semNumero: !numero,
+      text: str(data.text, 1000).trim(), device: str(data.device, 40)
+    }, { ip, aparelho: device });
+  }, { auth: false, limit: 5, flush: true });
+
+  // Código errado conta para a trava da rede; acertar não zera, senão um código próprio serviria para chutar outros.
+  function pedidoDoVisitante(data) {
+    const lock = checkLock('protocolo');
+    if (lock) return { error: lock };
+    const t = visitante.achar(str(data.protocolo, 40));
+    if (t) return { t };
+    registerFail('protocolo', 10);
+    return { error: 'Não achei nenhum pedido com esse código. Confira se digitou tudo.' };
+  }
+  on('support:guest-read', (data) => {
+    const { t, error } = pedidoDoVisitante(data);
+    return error ? fail(error) : ok({ pedido: visitante.paraVisitante(t) });
+  }, { auth: false, limit: 5 });
+  on('support:guest-reply', (data) => {
+    const { t, error } = pedidoDoVisitante(data);
+    return error ? fail(error) : visitante.responder(t, str(data.text, 1000).trim(), ip);
+  }, { auth: false, limit: 5, flush: true });
 
   // ---------------- LOJA E GR ----------------
   on('shop:buy', (data, me) => {
@@ -2657,6 +2717,8 @@ io.on('connection', (socket) => {
     order.status = 'under_review';
     order.paidAt = now();
     emitToUser(me.id, 'pix:update', { orderId: order.id, status: order.status });
+    hoje.mudou();
+    novidadeAdm('pix', 'Alguém avisou que pagou um Pix. Confira no extrato do banco antes de aprovar.', me.id);
     return ok({ text: 'Aviso enviado. A equipe confere o pagamento na conta e aprova à mão; o plano entra depois disso.' });
   }, { limit: 5, flush: true });
 
@@ -3177,6 +3239,15 @@ io.on('connection', (socket) => {
     });
   });
 
+  adminOn('admin:hoje', (data, me) => ok({
+    ...hoje.resumo(),
+    saude: {
+      gravando: !saveFailing, ephemeral: DISCO_VOLATIL, baixadoEm: db.meta.backupBaixadoEm || 0, turn: TURN_URLS.length > 0,
+      // só o dono consegue resolver, e não convém contar para o resto da equipe
+      semChave: me.id === '1' && DISCO_VOLATIL && !OWNER_KEY
+    }
+  }), { flush: false });
+
   adminOn('admin:promote', (data, me) => {
     if (!isFixedAdmin(me.id)) return fail(`Só os ADMs fixos (${FIXED_ADMINS.map(x => '#' + x).join(', ')}) podem promover alguém.`);
     const id = parseId(data.id);
@@ -3363,6 +3434,7 @@ io.on('connection', (socket) => {
     if (order.to && order.to !== buyer.id) emitToUser(order.to, 'app:notify', { text: `${buyer.displayName} pagou via Pix e você recebeu ${result.text}` });
     emitToUser(buyer.id, 'app:notify', { text: `Pagamento Pix aprovado! ${result.text}` });
     emitToUser(order.uid, 'pix:update', { orderId: order.id, status: order.status });
+    hoje.mudou();
     return ok({ text: `Pix aprovado. ${result.text}` });
   });
 
@@ -3378,6 +3450,7 @@ io.on('connection', (socket) => {
     adminLog(me.id, `Recusou Pix de #${order.uid}: ${reason}`, order.uid);
     emitToUser(order.uid, 'app:notify', { text: `Seu pedido Pix não foi aprovado: ${reason}` });
     emitToUser(order.uid, 'pix:update', { orderId: order.id, status: order.status });
+    hoje.mudou();
     return ok({ text: 'Pedido recusado e comprador avisado.' });
   });
 
@@ -3532,7 +3605,7 @@ io.on('connection', (socket) => {
     return ok({ text: data.ligado ? 'Combinado: eu te ligo se der erro.' : 'Ligação de aviso desligada.' });
   });
 
-  adminOn('admin:support-list', () => ok({ tickets: db.tickets.slice(0, 500).map(t => ({ ...t, name: db.users[t.uid]?.displayName || '—' })) }));
+  adminOn('admin:support-list', () => ok({ tickets: db.tickets.slice(0, 500).map(visitante.paraEquipe) }));
 
   adminOn('admin:support-update', (data, me) => {
     const t = db.tickets.find(x => x.id === str(data.id, 60));
@@ -3548,8 +3621,10 @@ io.on('connection', (socket) => {
     t.updatedAt = now();
     adminLog(me.id, `${text ? 'Respondeu' : 'Atualizou'} o pedido "${t.title}" (${t.status})`, t.uid);
     scheduleSave();
-    io.to(`user:${t.uid}`).to('platform-admins').emit('support:changed', { ticket: t, resposta: !!text, situacao: data.status !== undefined });
-    return ok({ ticket: t });
+    const visto = t.visitante ? visitante.paraEquipe(t) : t;
+    (t.uid ? io.to(`user:${t.uid}`) : io).to('platform-admins').emit('support:changed', { ticket: visto, resposta: !!text, situacao: data.status !== undefined });
+    hoje.mudou();
+    return ok({ ticket: visto });
   });
 
   adminOn('admin:announcement', (data, me) => {
