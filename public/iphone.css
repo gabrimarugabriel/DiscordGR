@@ -327,9 +327,10 @@ html.iphone .call-nome { display: flex; align-items: center; gap: 6px; max-width
 html.iphone .call-nome > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html.iphone .call-pessoa .live { position: absolute; top: 10px; inset-inline-end: 10px; }
 html.iphone .call-sozinho { padding: 6px 20px; text-align: center; color: var(--text2); }
-html.iphone .tela-call footer { display: grid; grid-template-columns: repeat(4, 1fr); padding: 14px 14px 0; }
+html.iphone .tela-call footer { display: grid; grid-template-columns: repeat(5, 1fr); padding: 14px 8px 0; }
 html.iphone .tela-call footer button { display: flex; flex-direction: column; align-items: center; gap: 7px; min-width: 0; color: var(--text2); font-size: .88rem; font-weight: 600; }
 html.iphone .tela-call footer i { display: grid; place-items: center; width: 62px; height: 62px; border-radius: 50%; background: var(--bg3); color: var(--text); }
+html.iphone .tela-call footer .ao-vivo i { background: var(--solid-danger); color: #fff; }
 html.iphone .tela-call footer .desligado i { background: var(--pick); color: var(--pick-ink); }
 
 /* ----- ligação entre dois amigos (chamada.js) ----- */
@@ -354,6 +355,12 @@ html.iphone .update-bar > span { flex: 1; min-width: 60%; }
 html.iphone .update-bar .btn { min-height: 44px; }
 html.iphone .announce-bar .ghost-icon { width: 44px; height: 36px; }
 html.iphone .lig-acoes .round-btn { width: 72px; height: 72px; }
+/* com o botão de tela são quatro: cabem em uma linha até no iPhone mais estreito */
+@media (orientation: portrait) {
+  html.iphone .chamada.ativa .lig-acoes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  html.iphone .chamada.ativa .ch-botao { min-width: 0; }
+  html.iphone .chamada.ativa .round-btn { width: 64px; height: 64px; }
+}
 
 /* ----- entrada ----- */
 html.iphone .auth { top: var(--topo); bottom: auto; height: var(--alt); padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }

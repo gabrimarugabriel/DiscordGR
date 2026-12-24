@@ -14,6 +14,7 @@ const voice = {
   known: new Set(),        // socketIds que o servidor disse que estão na sala
   entrando: null,          // sala em que estamos entrando agora
   voltando: null,          // {id, timer} enquanto a conexão não volta
+  telaIphone: false,       // o app do iPhone está transmitindo a tela (tela-iphone.js)
   tela: null,              // transmissão guardada durante uma queda
   desde: 0,                // quando a chamada começou, para o relógio
   ping: null,
@@ -121,6 +122,7 @@ async function joinVoice(channelId, { volta = false } = {}) {
     voice.lastChannelId = res.channelId;
     voice.serverId = res.serverId;
     voice.canStream = res.canStream;
+    voice.telaIphone = !!res.telaIphone;
     if (!volta || !voice.desde) voice.desde = Date.now() - (res.segundos || 0) * 1000;
     applyMicEnabled();
     if (voice.localStream) audioEngine.attachLocal(voice.localStream, S.me.id);
@@ -173,6 +175,8 @@ function stopLocalMic() {
 // limpa tudo que é deste aparelho; quem chama decide o que avisar ao servidor
 function limparVoz() {
   for (const id of Array.from(voice.peers.keys())) closePeer(id);
+  fecharTelas();
+  voice.telaIphone = false;
   voice.channelId = null;
   voice.serverId = null;
   voice.ping = null;
@@ -389,6 +393,7 @@ async function onSignal({ from, description, candidate }) {
 
 function bindVoiceEvents(sock) {
   bindChamadaEvents(sock);
+  bindTelaEvents(sock);
   sock.on('webrtc:signal', onSignal);
   sock.on('me:update', calarQuemPrecisa);
   sock.on('voice:state', ({ channelId, users }) => {
@@ -568,7 +573,7 @@ function nomeDaSala(id = voice.channelId) {
   if (salaPrivada(id)) return prof(dmOther(id)).displayName;
   return findChannel(id)?.ch.name || 'Sala';
 }
-const podeTransmitir = () => !!navigator.mediaDevices?.getDisplayMedia; // iPhone e Android não deixam
+const podeTransmitir = () => !!navigator.mediaDevices?.getDisplayMedia || ehIphone(); // no iPhone quem captura é o app; o Android não deixa
 const temTransmissao = () => $('#stage-grid').children.length > 0;
 
 // Situação da chamada em uma frase, com a explicação quando algo está errado.
@@ -661,7 +666,7 @@ function renderVoicePanel() {
     ${avisosDaVoz(sit)}
     ${videos && (narrowScreen() || !S.activeChannelId) ? `<button class="btn sm primary wide vp-assistir" id="vp-assistir">${icon('monitor', 16)} Assistir transmissão</button>` : ''}
     <div class="vp-actions">
-      ${transmite ? `<button class="vp-btn ${voice.screenStream ? 'on' : ''}" id="vp-screen" title="${voice.screenStream ? 'Parar transmissão' : 'Transmitir tela'}">${icon(voice.screenStream ? 'monitor-off' : 'monitor-up', 18)}</button>` : ''}
+      ${transmite ? `<button class="vp-btn ${transmitindo() ? 'on' : ''}" id="vp-screen" title="${transmitindo() ? 'Parar transmissão' : 'Transmitir tela'}">${icon(transmitindo() ? 'monitor-off' : 'monitor-up', 18)}</button>` : ''}
       <button class="vp-btn ${voice.noiseSuppression ? 'on' : ''}" id="vp-ns" title="Supressão de ruído">${icon('wand-sparkles', 18)}</button>
       <button class="vp-btn" id="vp-sound" title="Soundboard">${icon('sticker', 18)}</button>
       <button class="vp-btn" id="vp-spatial" title="Áudio espacial">${icon('orbit', 18)}</button>
@@ -669,7 +674,7 @@ function renderVoicePanel() {
     <div class="vp-stream-row ${transmite || videos ? '' : 'hidden'}" title="Controles da transmissão de tela">
       <span class="vp-stream-ico">${icon('monitor-up', 15)}</span>
       <span class="vp-stream-label">Transmissão</span>
-      <button class="vp-chip ${transmite ? '' : 'hidden'}" id="vp-quality" title="Qualidade da transmissão">${icon('sliders-horizontal', 14)} <span id="vp-quality-label">${esc(voice.screenQuality?.label || '—')}</span></button>
+      <button class="vp-chip ${transmite && !ehIphone() ? '' : 'hidden'}" id="vp-quality" title="Qualidade da transmissão">${icon('sliders-horizontal', 14)} <span id="vp-quality-label">${esc(voice.screenQuality?.label || '—')}</span></button>
       <button class="vp-chip" id="vp-stream-mute" title="Mutar áudio da transmissão">${icon('volume-2', 14)}</button>
       <input class="vp-stream-vol" id="vp-stream-vol" type="range" min="0" max="150" value="${Math.round(Number(safeGet('dgr_stream_vol') || 0.8) * 100)}" title="Volume das transmissões" aria-label="Volume das transmissões" />
       <span class="vp-stream-val small muted" id="vp-stream-val">${Math.round(Number(safeGet('dgr_stream_vol') || 0.8) * 100)}%</span>
@@ -678,7 +683,7 @@ function renderVoicePanel() {
   ligarAvisos(panel);
   if (privada) $('#vp-abrir').onclick = () => abrirChamada();
   if ($('#vp-assistir')) $('#vp-assistir').onclick = () => assistirTransmissao();
-  if (transmite) $('#vp-screen').onclick = () => (voice.screenStream ? stopScreenShare() : screenShareDialog());
+  if (transmite) $('#vp-screen').onclick = (e) => alternarTela(e.currentTarget.getBoundingClientRect());
   $('#vp-ns').onclick = () => { setNoiseSuppression(!voice.noiseSuppression); renderVoicePanel(); toast(voice.noiseSuppression ? 'Supressão de ruído ligada.' : 'Supressão de ruído desligada.'); };
   $('#vp-sound').onclick = (e) => soundboardPopover(e.currentTarget.getBoundingClientRect());
   $('#vp-quality').onclick = (e) => qualityPopover(e.currentTarget.getBoundingClientRect());
