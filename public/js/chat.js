@@ -15,8 +15,28 @@ const chat = {
   threadMsgId: null,
   searchResults: [],
   searchQuery: '',
+  pins: null,           // {channelId, list}: fixadas do canal aberto
+  revealed: new Set(),  // mensagens de bloqueados que a pessoa pediu para ver
+  quickEmojis: [],
   recorder: null
 };
+
+// Memória: só o canal aberto cresce. Os últimos visitados ficam com o final da conversa,
+// para reabrir na hora enquanto a lista nova chega.
+const CACHE_CHANNELS = 8, CACHE_TAIL = 50, OPEN_LIMIT = 200;
+function trimCache(cache, keep) {
+  if (!cache || cache.list.length <= keep) return;
+  cache.list = cache.list.slice(-keep);
+  cache.hasMore = true;
+}
+function cacheChannel(channelId, data) {
+  S.channelCache.delete(channelId); // volta para o fim: o primeiro é sempre o mais antigo
+  S.channelCache.set(channelId, data);
+  for (const id of S.channelCache.keys()) {
+    if (S.channelCache.size <= CACHE_CHANNELS) break;
+    if (id !== S.activeChannelId) S.channelCache.delete(id);
+  }
+}
 
 function currentList() { return S.channelCache.get(S.activeChannelId)?.list || []; }
 
@@ -24,7 +44,7 @@ function currentList() { return S.channelCache.get(S.activeChannelId)?.list || [
 function saveDrafts() { safeJsonSet('dgr_drafts', chat.drafts); }
 function saveDraft(channelId, text) {
   if (!channelId) return;
-  chat.drafts[channelId] = text;
+  if (text) chat.drafts[channelId] = text; else delete chat.drafts[channelId];
   saveDrafts();
 }
 function saveOutbox() { safeJsonSet('dgr_outbox', chat.outbox); }
@@ -34,10 +54,15 @@ function newNonce() {
   return `dgr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
+// a fila fica no aparelho: outra conta no mesmo computador não pode enviar o que não escreveu
+const myOutbox = () => Object.values(chat.outbox).filter(i => i && (!i.uid || i.uid === S.me?.id));
+// sem resposta ou sem conexão: vale tentar de novo. Qualquer outro erro é uma recusa do servidor.
+const isTransient = (error) => !S.socket?.connected || /^timeout$|sem conexão|resposta vazia|erro interno|entre na sua conta/i.test(String(error || ''));
+
 function renderOutboxBar() {
   const el = $('#outbox-bar');
   if (!el) return;
-  const items = Object.values(chat.outbox);
+  const items = myOutbox();
   if (!items.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
   const failed = items.filter(i => i.status === 'failed').length;
   el.classList.remove('hidden');
@@ -45,17 +70,18 @@ function renderOutboxBar() {
     <span>${items.length} ${items.length === 1 ? 'mensagem na fila' : 'mensagens na fila'}${failed ? ` · ${failed} falharam` : ''}</span>
     <button type="button" data-outbox-retry>Reenviar agora</button>
     <button type="button" data-outbox-clear class="ghost">Limpar</button>`;
-  el.querySelector('[data-outbox-retry]').onclick = () => flushOutbox();
+  el.querySelector('[data-outbox-retry]').onclick = () => flushOutbox({ manual: true });
   el.querySelector('[data-outbox-clear]').onclick = () => {
-    chat.outbox = {}; saveOutbox(); renderOutboxBar(); toast('Fila de envio limpa.');
+    for (const i of myOutbox()) delete chat.outbox[i.nonce];
+    saveOutbox(); renderOutboxBar(); toast('Fila de envio limpa.');
   };
 }
 
 // Chamada depois de um auth:resume bem-sucedido. Nunca envia com sessão morta.
-async function flushOutbox() {
+async function flushOutbox({ manual = false } = {}) {
   if (!S.ready || !S.token || !S.socket?.connected) { renderOutboxBar(); return; }
-  for (const item of Object.values(chat.outbox)) {
-    if (!item?.nonce || chat.sending.has(item.nonce)) continue;
+  for (const item of myOutbox()) {
+    if (!item.nonce || chat.sending.has(item.nonce) || (item.refused && !manual)) continue;
     chat.sending.add(item.nonce);
     item.status = 'sending'; saveOutbox(); renderOutboxBar();
     const payload = {
@@ -71,6 +97,7 @@ async function flushOutbox() {
       continue;
     }
     item.status = 'failed'; item.error = res.error || 'Falha no envio';
+    item.refused = !isTransient(res.error);
     saveOutbox(); renderOutboxBar();
     toast(`Mensagem guardada na fila: ${item.error}`, 'error');
     if (/rápido demais/i.test(item.error)) break; // respeita o limite do servidor
@@ -89,18 +116,21 @@ async function openChannel(channelId, { force = false } = {}) {
   const info = channelContextInfo(channelId);
   if (!info) return toast('Canal não encontrado.', 'error');
   const changed = S.activeChannelId !== channelId;
-  if (changed && S.activeChannelId) saveDraft(S.activeChannelId, $('#composer-input').value);
+  if (changed && S.activeChannelId) {
+    saveDraft(S.activeChannelId, $('#composer-input').value);
+    trimCache(S.channelCache.get(S.activeChannelId), CACHE_TAIL);
+  }
   S.activeChannelId = channelId;
   if (info.kind === 'server') {
     S.view = 'server';
     S.activeServerId = info.srv.id;
     S.lastChannelByServer[info.srv.id] = channelId;
     saveLastView();
-    if (changed && S.panel !== 'members') S.panel = safeGet('dgr_members_panel') === '0' ? null : 'members';
+    if (changed && S.panel !== 'members') S.panel = defaultServerPanel();
   } else {
     S.view = 'home';
     S.activeServerId = null;
-    if (changed) S.panel = info.kind === 'dm' ? (safeGet('dgr_dm_profile') === '0' ? null : 'profile') : null;
+    if (changed) S.panel = info.kind === 'dm' ? (narrowScreen() ? null : 'profile') : null;
   }
   const unread = S.unread.get(channelId);
   S.unread.delete(channelId);
@@ -108,22 +138,33 @@ async function openChannel(channelId, { force = false } = {}) {
     chat.newMarkerId = null;
     chat.replyTo = null;
     chat.threadMsgId = null;
+    chat.pins = null;
+    if (changed) { chat.searchResults = []; chat.searchQuery = ''; chat.revealed.clear(); }
+    chat.quickEmojis = safeArray('dgr_recent_emojis', ['👍', '😂', '❤️']).slice(0, 3);
     clearTyping();
     $('#composer-input').value = chat.drafts[channelId] || '';
     autoGrow();
     renderReplyBar();
-    $('#messages').innerHTML = '<div class="msg-loading">' + icon('loader-circle', 22, 'spin') + '</div>';
+    if (S.channelCache.has(channelId)) renderMessages({ toBottom: true });
+    else $('#messages').innerHTML = '<div class="msg-loading">' + icon('loader-circle', 22, 'spin') + '</div>';
   }
   renderAll();
   renderOutboxBar();
   if (!changed && !force && S.channelCache.has(channelId)) return;
   const res = await rpc('channel:open', { channelId });
   if (S.activeChannelId !== channelId) return;
-  if (!res.ok) { $('#messages').innerHTML = emptyState('lock', 'Sem acesso', res.error || ''); return; }
-  S.channelCache.set(channelId, { list: res.messages, hasMore: res.hasMore });
+  if (!res.ok) {
+    const offline = isTransient(res.error);
+    if (offline && S.channelCache.has(channelId)) return; // fica com o que já tinha; a reconexão recarrega
+    S.channelCache.delete(channelId);
+    $('#messages').innerHTML = offline ? emptyState('refresh-cw', 'Não carregou', 'O servidor não respondeu. A conversa volta quando a conexão voltar.') : emptyState('lock', 'Sem acesso', res.error || '');
+    return;
+  }
+  cacheChannel(channelId, { list: res.messages, hasMore: res.hasMore });
   if (unread?.count && res.messages.length >= unread.count) chat.newMarkerId = res.messages[res.messages.length - unread.count]?.id || null;
   renderMessages({ toBottom: true });
-  if (document.activeElement?.tagName !== 'INPUT') $('#composer-input').focus();
+  // no celular o foco abriria o teclado por cima da conversa
+  if (document.activeElement?.tagName !== 'INPUT' && !matchMedia('(pointer: coarse)').matches) $('#composer-input').focus();
 }
 
 function leaveChannelRoom() { clearTyping(); }
@@ -137,7 +178,7 @@ function authorDisplay(msg) {
 function attachmentHtml(a) {
   const url = uploadUrl(a.id);
   const sp = a.isSpoiler ? 'spoiler-media' : '';
-  if (a.type.startsWith('image/')) return `<div class="att-media ${sp}" ${a.isSpoiler ? 'data-spoiler' : ''}><img src="${esc(url)}" alt="${esc(a.name)}" loading="lazy" data-zoom /></div>`;
+  if (a.type.startsWith('image/')) return `<div class="att-media ${sp}" ${a.isSpoiler ? 'data-spoiler' : ''}><img src="${esc(url)}" alt="${esc(a.name)}" loading="lazy" decoding="async" data-zoom /></div>`;
   if (a.type.startsWith('video/')) return `<div class="att-media ${sp}" ${a.isSpoiler ? 'data-spoiler' : ''}><video src="${esc(url)}" controls preload="metadata"></video></div>`;
   if (a.type.startsWith('audio/')) return `<div class="att-audio ${a.isVoice ? 'voice' : ''}">${icon(a.isVoice ? 'mic' : 'audio-lines', 16)}<audio src="${esc(url)}" controls preload="metadata"></audio></div>`;
   return `<a class="att-file" href="${esc(url)}" download="${esc(a.name)}" target="_blank" rel="noopener">${icon('file', 26)}<span><strong>${esc(a.name)}</strong><small>${fmtSize(a.size)}</small></span>${icon('download', 18)}</a>`;
@@ -162,7 +203,7 @@ function mentionsMe(msg) {
 }
 
 function messageHtml(msg, prev, info) {
-  const blocked = (S.me.blocked || []).includes(msg.authorId) && !msg.isBot && !msg.isSystem;
+  const blocked = (S.me.blocked || []).includes(msg.authorId) && !msg.isBot && !msg.isSystem && !chat.revealed.has(msg.id);
   if (msg.isSystem) {
     return `<div class="msg system" data-mid="${esc(msg.id)}"><div class="msg-gutter">${icon('sparkle', 16)}</div><div class="msg-body"><div class="msg-content">${renderMarkdown(msg.content, mdCtx())}</div><span class="msg-time">${fmtTime(msg.createdAt)}</span></div></div>`;
   }
@@ -186,7 +227,8 @@ function messageHtml(msg, prev, info) {
     `<button class="react ${users.includes(S.me.id) ? 'mine' : ''}" data-mact="react" data-emoji="${esc(em)}" title="${esc(users.map(u => prof(u).displayName).join(', '))}">${esc(em)}<b>${users.length}</b></button>`).join('');
   const thread = msg.thread?.length ? `<button class="thread-pill" data-mact="thread">${icon('messages-square', 14)}${msg.thread.length} resposta${msg.thread.length > 1 ? 's' : ''}<span class="muted">· ${esc(fmtStamp(msg.thread[msg.thread.length - 1].createdAt))}</span></button>` : '';
   const content = msg.content ? `<div class="msg-content ${isEmojiOnly(msg.content) ? 'emoji-only' : ''}">${renderMarkdown(msg.content, mdCtx())}${msg.editedAt ? '<span class="edited">(editada)</span>' : ''}</div>` : '';
-  return `<div class="msg ${grouped ? 'grouped' : ''} ${mentionsMe(msg) ? 'mentioned' : ''} ${msg.pinned ? 'pinned' : ''} ${bubble}" data-mid="${esc(msg.id)}">
+  const own = msg.authorId === S.me.id && !msg.isBot;
+  return `<div class="msg ${grouped ? 'grouped' : ''} ${own ? 'own' : ''} ${mentionsMe(msg) ? 'mentioned' : ''} ${msg.pinned ? 'pinned' : ''} ${bubble}" data-mid="${esc(msg.id)}">
     <div class="msg-gutter">${grouped ? `<span class="msg-time mini">${fmtTime(msg.createdAt)}</span>` : bot ? `<div class="avatar bot" style="--s:40px">${icon('sparkles', 18)}</div>` : `<span data-user="${esc(msg.authorId)}">${avatarHtml(msg.authorId, 40)}</span>`}</div>
     <div class="msg-body">${ref}${head}${content}
       ${(msg.attachments || []).length ? `<div class="atts">${msg.attachments.map(attachmentHtml).join('')}</div>` : ''}
@@ -194,10 +236,10 @@ function messageHtml(msg, prev, info) {
       ${reactions ? `<div class="reactions">${reactions}<button class="react add" data-mact="react-pick" title="Reagir">${icon('smile-plus', 15)}</button></div>` : ''}${thread}
     </div>
     <div class="msg-tools">
-      ${safeArray('dgr_recent_emojis', ['👍', '😂', '❤️']).slice(0, 3).map(em => `<button data-mact="react" data-emoji="${esc(em)}">${esc(em)}</button>`).join('')}
+      ${chat.quickEmojis.map(em => `<button data-mact="react" data-emoji="${esc(em)}">${esc(em)}</button>`).join('')}
       <button data-mact="react-pick" title="Reagir">${icon('smile-plus', 17)}</button>
       <button data-mact="reply" title="Responder">${icon('reply', 17)}</button>
-      ${msg.authorId === S.me.id && !msg.isBot ? `<button data-mact="edit" title="Editar">${icon('pencil', 16)}</button>` : ''}
+      ${own ? `<button data-mact="edit" title="Editar">${icon('pencil', 16)}</button>` : ''}
       <button data-mact="more" title="Mais">${icon('ellipsis', 17)}</button>
     </div>
   </div>`;
@@ -208,6 +250,33 @@ function mdCtx() {
   return { profiles: S.profiles, channels: info?.srv?.channels || [], myId: S.me.id };
 }
 
+// Troca só o que mudou. Recriar a conversa inteira a cada mensagem ou mudança de status
+// pesava em canais longos e parava áudio, vídeo e edição que estivessem abertos.
+function paintRows(box, rows) {
+  const old = new Map();
+  for (const node of Array.from(box.children)) {
+    if (node._key && !old.has(node._key)) old.set(node._key, node); else node.remove();
+  }
+  const fresh = [], nodes = rows.map(([key, html]) => {
+    const node = old.get(key);
+    if (node && (node._html === html || node.classList.contains('editing'))) { old.delete(key); return node; }
+    const t = document.createElement('template');
+    t.innerHTML = html;
+    const made = t.content.firstElementChild;
+    made._key = key;
+    made._html = html;
+    fresh.push(made);
+    return made;
+  });
+  for (const node of old.values()) node.remove();
+  let at = box.firstElementChild;
+  for (const node of nodes) {
+    if (node === at) at = at.nextElementSibling;
+    else box.insertBefore(node, at);
+  }
+  return fresh;
+}
+
 function renderMessages({ toBottom = false, keepAnchor = null } = {}) {
   const box = $('#messages');
   if (!S.activeChannelId) return;
@@ -215,23 +284,22 @@ function renderMessages({ toBottom = false, keepAnchor = null } = {}) {
   if (!cache) return;
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
   const info = channelContextInfo();
-  const list = cache.list;
-  let html = '';
-  if (!cache.hasMore) html += channelIntroHtml(info);
-  else html += `<div class="load-older">${icon('loader-circle', 18, 'spin')}</div>`;
-  let prev = null;
-  for (const m of list) {
-    if (!prev || new Date(prev.createdAt).toDateString() !== new Date(m.createdAt).toDateString()) html += `<div class="day-sep"><span>${esc(fmtDay(m.createdAt))}</span></div>`;
-    if (m.id === chat.newMarkerId) html += '<div class="new-sep"><span>Novas</span></div>';
-    html += messageHtml(m, m.id === chat.newMarkerId ? null : prev, info);
+  const rows = [!cache.hasMore ? ['intro', channelIntroHtml(info) || '<div></div>'] : ['older', `<div class="load-older">${icon('loader-circle', 18, 'spin')}</div>`]];
+  let prev = null, prevDay = '';
+  for (const m of cache.list) {
+    const day = new Date(m.createdAt).toDateString();
+    if (day !== prevDay) rows.push(['day ' + day, `<div class="day-sep"><span>${esc(fmtDay(m.createdAt))}</span></div>`]);
+    if (m.id === chat.newMarkerId) rows.push(['novas', '<div class="new-sep"><span>Novas</span></div>']);
+    rows.push([m.id, messageHtml(m, m.id === chat.newMarkerId ? null : prev, info)]);
     prev = m;
+    prevDay = day;
   }
   const anchorTop = keepAnchor ? box.scrollHeight - box.scrollTop : null;
-  box.innerHTML = html;
+  const fresh = paintRows(box, rows);
   if (keepAnchor) box.scrollTop = box.scrollHeight - anchorTop;
   else if (toBottom || nearBottom) box.scrollTop = box.scrollHeight;
   // imagens carregando depois empurram o scroll; mantém no fim
-  if (toBottom || nearBottom) box.querySelectorAll('img').forEach(img => { if (!img.complete) img.addEventListener('load', () => { if (box.scrollHeight - box.scrollTop - box.clientHeight < 400) box.scrollTop = box.scrollHeight; }, { once: true }); });
+  if (toBottom || nearBottom) for (const row of fresh) row.querySelectorAll('img').forEach(img => { if (!img.complete) img.addEventListener('load', () => { if (box.scrollHeight - box.scrollTop - box.clientHeight < 400) box.scrollTop = box.scrollHeight; }, { once: true }); });
   updateJumpButton();
 }
 
@@ -242,7 +310,7 @@ function channelIntroHtml(info) {
     return `<div class="chan-intro">${avatarHtml(info.other, 72)}<h2>${esc(p.displayName)}</h2><p class="muted">Início da sua conversa com ${esc(p.displayName)} <span class="id-chip">#${esc(info.other)}</span></p></div>`;
   }
   if (info.kind === 'group') return `<div class="chan-intro"><div class="intro-ico">${icon('users', 30)}</div><h2>${esc(info.group?.name || 'Grupo')}</h2><p class="muted">Começo do grupo.</p></div>`;
-  return `<div class="chan-intro"><div class="intro-ico">${icon(channelIcon(info.ch), 30)}</div><h2>Boas-vindas a #${esc(info.ch.name)}</h2><p class="muted">${esc(info.ch.topic || 'Este é o começo do canal.')}</p></div>`;
+  return `<div class="chan-intro"><div class="intro-ico">${icon(channelIcon(info.ch), 30)}</div><h2>${esc(info.ch.name)}</h2><p class="muted">${esc(info.ch.topic || 'O canal começa aqui. Puxa uma cadeira.')}</p></div>`;
 }
 
 function updateJumpButton() {
@@ -299,6 +367,8 @@ function onMessageNew({ channelId, serverId, message }) {
       cache.list.push(message);
       const box = $('#messages');
       const near = box.scrollHeight - box.scrollTop - box.clientHeight < 200;
+      // lendo o final, o começo da lista não precisa continuar na tela: ele volta ao rolar para cima
+      if ((mine || near) && cache.list.length > OPEN_LIMIT) trimCache(cache, OPEN_LIMIT - 50);
       renderMessages({ toBottom: mine || near });
     }
     // remove o "digitando" de quem acabou de mandar
@@ -315,12 +385,12 @@ function onMessageNew({ channelId, serverId, message }) {
       u.count++;
       if (mention) u.mention++;
       S.unread.set(channelId, u);
-      queueRender(() => { renderRail(); renderSidebar(); });
+      queueRender(renderLists);
     }
     if ((mention || isDM) && S.me.status !== 'dnd' && !message.isSystem) {
       audioEngine.playTone('mention');
       const name = message.isBot ? message.botName : prof(message.authorId).displayName;
-      desktopNotify(name, (message.content || 'Enviou um anexo').replace(/<@(\d+)>/g, (_, id) => '@' + prof(id).displayName).slice(0, 140));
+      desktopNotify(name, (message.content || 'Enviou um anexo').replace(/<@(\d+)>/g, (_, id) => '@' + prof(id).displayName).slice(0, 140), () => (channelId.startsWith('dm:') || channelId.startsWith('gdm-') || findChannel(channelId)) && openChannel(channelId));
     }
   }
 }
@@ -330,12 +400,12 @@ function onMessageUpdated({ channelId, message }) {
   if (!cache) return;
   const i = cache.list.findIndex(m => m.id === message.id);
   if (i < 0) return;
+  const pinChanged = !!cache.list[i].pinned !== !!message.pinned;
   cache.list[i] = message;
   if (channelId !== S.activeChannelId) return;
-  if ($('#messages .msg.editing')) return; // não atrapalha uma edição em andamento
   renderMessages();
   if (S.panel === 'thread' && chat.threadMsgId === message.id) renderSidePanel();
-  if (S.panel === 'pins') renderSidePanel();
+  if (pinChanged || message.pinned) { chat.pins = null; if (S.panel === 'pins') renderSidePanel(); }
 }
 
 function onMessageDeleted({ channelId, messageId }) {
@@ -344,6 +414,7 @@ function onMessageDeleted({ channelId, messageId }) {
   cache.list = cache.list.filter(m => m.id !== messageId);
   if (channelId === S.activeChannelId) {
     renderMessages();
+    if (chat.pins?.list.some(m => m.id === messageId)) { chat.pins = null; if (S.panel === 'pins') renderSidePanel(); }
     if (chat.replyTo?.id === messageId) { chat.replyTo = null; renderReplyBar(); }
     if (chat.threadMsgId === messageId && S.panel === 'thread') { S.panel = null; renderSidePanel(); }
   }
@@ -445,7 +516,7 @@ async function sendComposer() {
   const channelId = S.activeChannelId;
   const nonce = newNonce();
   const payload = { channelId, content: text, attachments: atts, replyToId: chat.replyTo?.id, clientNonce: nonce };
-  const item = { nonce, channelId, content: text, attachments: atts, replyToId: payload.replyToId, status: 'sending', createdAt: Date.now() };
+  const item = { nonce, uid: S.me.id, channelId, content: text, attachments: atts, replyToId: payload.replyToId, status: 'sending', createdAt: Date.now() };
   chat.outbox[nonce] = item; chat.sending.add(nonce);
   saveOutbox(); renderOutboxBar();
   inp.value = '';
@@ -461,19 +532,24 @@ async function sendComposer() {
   chat.sending.delete(nonce);
   if (res.ok) {
     delete chat.outbox[nonce]; saveOutbox(); renderOutboxBar();
+    prevUploads.forEach(dropPreview);
     return;
   }
-  // Falha nunca apaga o texto: volta para o compositor e fica na fila com o MESMO nonce.
-  item.status = 'failed'; item.error = res.error || 'Falha no envio';
-  saveOutbox(); renderOutboxBar();
-  if (S.activeChannelId === channelId) {
+  // Sem conexão: fica na fila com o MESMO nonce (o servidor ignora repetição) e sai quando voltar.
+  if (isTransient(res.error)) {
+    item.status = 'failed'; item.error = 'sem resposta do servidor';
+    saveOutbox(); renderOutboxBar();
+    return toast('Sem resposta do servidor. A mensagem ficou na fila e será enviada quando a conexão voltar.', 'error');
+  }
+  // Recusada (modo lento, permissão, silenciado…): o texto volta para o compositor, fora da fila.
+  delete chat.outbox[nonce]; saveOutbox(); renderOutboxBar();
+  if (S.activeChannelId === channelId && !inp.value && !chat.uploads.length) {
     inp.value = text; autoGrow();
     chat.replyTo = prevReply; chat.uploads = prevUploads;
     renderReplyBar(); renderAttachBar();
-  } else {
-    saveDraft(channelId, text);
   }
-  toast(`Mensagem guardada na fila: ${item.error}`, 'error');
+  if (S.activeChannelId !== channelId || inp.value === text) saveDraft(channelId, text);
+  toast(res.error || 'A mensagem não foi enviada.', 'error');
 }
 
 let typingSentAt = 0;
@@ -580,7 +656,7 @@ function handleAutocomplete() {
   $$('.ac-item', ac).forEach(b => b.onclick = (e) => b.onmousedown(e));
 }
 
-// ---------------- anexos (10 MB por arquivo) ----------------
+// ---------------- anexos ----------------
 function addFiles(files) {
   if (!S.activeChannelId) return;
   if (composerLockReason()) return toast(composerLockReason(), 'error');
@@ -588,18 +664,20 @@ function addFiles(files) {
   const limit = limitMB * 1024 * 1024;
   for (const f of files) {
     if (chat.uploads.length >= 10) { toast('No máximo 10 anexos por mensagem.', 'error'); break; }
-    if (f.size > limit) { toast(`"${f.name}" tem ${fmtSize(f.size)}. O limite é ${fmtLimit(limitMB)} por arquivo${limitMB < 5120 ? ' (com GR são 5 GB)' : ''}.`, 'error'); continue; }
+    if (f.size > limit) { toast(`"${f.name}" tem ${fmtSize(f.size)}. O limite é ${fmtLimit(limitMB)} por arquivo no seu plano.`, 'error'); continue; }
     if (f.size === 0) { toast(`"${f.name}" está vazio.`, 'error'); continue; }
     startUpload(f);
   }
 }
+
+function dropPreview(up) { if (up?.preview) { URL.revokeObjectURL(up.preview); up.preview = ''; } }
 
 function startUpload(file, extra = {}) {
   const up = {
     key: Math.random().toString(36).slice(2), file,
     name: file.name || 'arquivo', size: file.size, type: file.type || 'application/octet-stream',
     progress: 0, id: null, isSpoiler: false, error: null, cancelled: false,
-    preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : '',
+    preview: extra.preview || (file.type.startsWith('image/') ? URL.createObjectURL(file) : ''),
     lastProgress: Date.now(), watchdog: null, ...extra
   };
   chat.uploads.push(up);
@@ -610,10 +688,8 @@ function startUpload(file, extra = {}) {
     const stopWatchdog = () => { clearInterval(up.watchdog); up.watchdog = null; };
     up.watchdog = setInterval(() => {
       if (!up.xhr || Date.now() - up.lastProgress < 90000) return;
-      up.error = 'O envio travou. Tente novamente.';
-      up.cancelled = true;
+      up.stalled = true; // o abort avisa a pessoa e oferece tentar de novo
       up.xhr.abort();
-      stopWatchdog();
     }, 5000);
     xhr.open('POST', `${S.serverUrl}/api/upload?name=${encodeURIComponent(up.name)}&type=${encodeURIComponent(up.type)}`);
     xhr.setRequestHeader('Authorization', `Bearer ${S.token}`);
@@ -639,14 +715,15 @@ function startUpload(file, extra = {}) {
       resolve(up);
     };
     xhr.onerror = () => failed('Falha na conexão.');
-    xhr.onabort = () => { if (!up.cancelled) failed('Envio cancelado.'); };
+    xhr.onabort = () => { if (up.cancelled) { stopWatchdog(); resolve(up); } else failed(up.stalled ? 'O envio travou.' : 'Envio cancelado.'); };
     xhr.send(file);
   });
 }
 
 function retryUpload(up) {
   if (!up?.file) return toast('Escolha o arquivo novamente.', 'error');
-  chat.uploads = chat.uploads.filter(u => u !== up);
+  if (up.preview) up = { ...up, old: up };
+  chat.uploads = chat.uploads.filter(u => u !== (up.old || up));
   return startUpload(up.file, { key: up.key, name: up.name, type: up.type, isSpoiler: up.isSpoiler, preview: up.preview });
 }
 
@@ -668,7 +745,7 @@ function renderAttachBar() {
   $$('.up-card', bar).forEach(card => {
     const up = chat.uploads.find(u => u.key === card.dataset.up);
     card.querySelector('[data-up-spoiler]').onclick = () => { up.isSpoiler = !up.isSpoiler; renderAttachBar(); };
-    card.querySelector('[data-up-remove]').onclick = () => { up.cancelled = true; clearInterval(up.watchdog); up.xhr?.abort(); chat.uploads = chat.uploads.filter(u => u !== up); renderAttachBar(); };
+    card.querySelector('[data-up-remove]').onclick = () => { up.cancelled = true; clearInterval(up.watchdog); up.xhr?.abort(); dropPreview(up); chat.uploads = chat.uploads.filter(u => u !== up); renderAttachBar(); };
     card.querySelector('[data-up-retry]')?.addEventListener('click', () => retryUpload(up));
   });
 }
@@ -683,7 +760,8 @@ async function toggleVoiceRecording() {
   catch { return toast('Não foi possível usar o microfone.', 'error'); }
   const channelId = S.activeChannelId;
   const chunks = [];
-  const rec = new MediaRecorder(stream, { mimeType: MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '' });
+  const rec = new MediaRecorder(stream, MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? { mimeType: 'audio/webm;codecs=opus' } : {});
+  const mime = (rec.mimeType || 'audio/webm').split(';')[0]; // o Safari grava em mp4
   chat.recorder = rec;
   const started = Date.now();
   btn.classList.add('recording');
@@ -695,12 +773,13 @@ async function toggleVoiceRecording() {
     chat.recorder = null;
     btn.classList.remove('recording');
     delete btn.dataset.time;
-    if (Date.now() - started < 700) return toast('Segure por mais tempo para gravar.', 'error');
-    const blob = new Blob(chunks, { type: 'audio/webm' });
+    if (Date.now() - started < 700) return toast('A gravação ficou curta demais.', 'error');
+    const blob = new Blob(chunks, { type: mime });
     if (blob.size > (S.me.fileLimitMB || 500) * 1024 * 1024) return toast('A gravação ficou grande demais.', 'error');
-    const file = new File([blob], 'mensagem-de-voz.webm', { type: 'audio/webm' });
+    const file = new File([blob], `mensagem-de-voz.${mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm'}`, { type: mime });
     const up = await startUpload(file);
-    if (!up.id || S.activeChannelId !== channelId) return;
+    if (!up.id) return;
+    // vai para o canal onde foi gravada, mesmo que a pessoa já tenha mudado de conversa
     chat.uploads = chat.uploads.filter(u => u !== up);
     renderAttachBar();
     rpc('message:send', { channelId, content: '', attachments: [{ id: up.id, isVoice: true }] });
@@ -753,7 +832,7 @@ function onMessagesClick(e) {
   if (act === 'more') { const r = btn.getBoundingClientRect(); return messageMenu(msg.id, r.left - 200, r.bottom + 4); }
   if (act === 'thread') return openThread(msg.id);
   if (act === 'vote') return rpc('poll:vote', { channelId: S.activeChannelId, messageId: msg.id, optionId: btn.dataset.opt });
-  if (act === 'unhide') { row.outerHTML = messageHtml(msg, null, channelContextInfo()).replace('class="msg ', 'class="msg revealed '); }
+  if (act === 'unhide') { chat.revealed.add(msg.id); renderMessages(); }
 }
 
 function reactTo(msg, emoji) {
@@ -767,6 +846,7 @@ function startEdit(id) {
   const row = $(`#messages [data-mid="${CSS.escape(id)}"]`);
   if (!msg || !row) return;
   row.classList.add('editing');
+  row._html = null; // ao terminar, a linha é redesenhada mesmo que o texto não tenha mudado
   let content = row.querySelector('.msg-content');
   if (!content) { row.querySelector('.msg-body').insertAdjacentHTML('beforeend', '<div class="msg-content"></div>'); content = row.querySelector('.msg-content'); }
   content.innerHTML = `<textarea class="edit-box" rows="1"></textarea><div class="edit-hint muted small">Enter para salvar · Esc para cancelar</div>`;
@@ -863,6 +943,7 @@ function renderThreadPanel(panel) {
   const msg = msgById(chat.threadMsgId);
   if (!msg) { S.panel = null; panel.classList.add('hidden'); return; }
   const name = msg.isBot ? msg.botName : prof(msg.authorId).displayName;
+  const field = keepField('thread-input', msg.id);
   panel.innerHTML = `<header class="panel-head">${icon('messages-square', 18)}<h3>Tópico</h3><button class="ghost-icon" id="thread-close">${icon('x', 18)}</button></header>
     <div class="panel-scroll thread">
       <div class="thread-root"><b>${esc(name)}</b><div>${renderMarkdown(msg.content || '(anexo)', mdCtx())}</div></div>
@@ -881,18 +962,44 @@ function renderThreadPanel(panel) {
   };
   const sc = panel.querySelector('.panel-scroll');
   sc.scrollTop = sc.scrollHeight;
-  $('#thread-input').focus();
+  field();
+}
+
+// Os painéis são redesenhados quando alguém muda de status: sem isto, o texto digitado sumia
+// e o cursor pulava do compositor para cá.
+function keepField(id, key) {
+  const old = $('#' + id);
+  const same = old && old.dataset.key === key;
+  const value = same ? old.value : null, focused = document.activeElement === old;
+  return () => {
+    const inp = $('#' + id);
+    inp.dataset.key = key;
+    if (value !== null) inp.value = value;
+    if (!same || focused) inp.focus();
+  };
 }
 
 function renderPinsPanel(panel) {
-  const pins = currentList().filter(m => m.pinned).reverse();
+  const channelId = S.activeChannelId;
+  const known = chat.pins?.channelId === channelId;
+  const pins = known ? chat.pins.list : currentList().filter(m => m.pinned).reverse();
   panel.innerHTML = `<header class="panel-head">${icon('pin', 18)}<h3>Fixadas</h3><button class="ghost-icon" data-act="pins">${icon('x', 18)}</button></header>
     <div class="panel-scroll">${pins.length ? pins.map(m => `<button class="result" data-jump-to="${esc(m.id)}">${avatarHtml(m.authorId, 28)}<div><div><b>${esc(m.isBot ? m.botName : prof(m.authorId).displayName)}</b> <span class="msg-time">${esc(fmtStamp(m.createdAt))}</span></div><div class="result-text">${renderMarkdown((m.content || '(anexo)').slice(0, 300), mdCtx())}</div></div></button>`).join('')
-      : emptyState('pin', 'Nada fixado', 'Mensagens fixadas carregadas aparecem aqui.')}</div>`;
+      : known ? emptyState('pin', 'Nada fixado', 'Clique com o botão direito numa mensagem e escolha Fixar.') : `<div class="msg-loading">${icon('loader-circle', 22, 'spin')}</div>`}</div>`;
   panel.querySelectorAll('[data-jump-to]').forEach(b => b.onclick = () => scrollToMessage(b.dataset.jumpTo));
+  // a tela só tem as mensagens recentes: a lista completa vem do servidor
+  if (!known && !chat.pinsLoading) {
+    chat.pinsLoading = true;
+    rpc('message:pins', { channelId }, { silent: true }).then(res => {
+      chat.pinsLoading = false;
+      chat.pins = { channelId, list: res.ok ? res.messages : pins };
+      if (S.panel === 'pins') renderSidePanel();
+    });
+  }
 }
 
 function renderSearchPanel(panel) {
+  const field = keepField('search-input', S.activeChannelId);
   panel.innerHTML = `<header class="panel-head">${icon('search', 18)}<h3>Buscar</h3><button class="ghost-icon" data-act="search">${icon('x', 18)}</button></header>
     <form id="search-form" class="panel-search"><input id="search-input" placeholder="Buscar neste canal" value="${esc(chat.searchQuery)}" /></form>
     <div class="panel-scroll" id="search-results">${chat.searchQuery ? searchResultsHtml() : '<p class="muted small pad">Digite pelo menos 2 letras e aperte Enter.</p>'}</div>`;
@@ -905,14 +1012,19 @@ function renderSearchPanel(panel) {
     bindSearchResults();
   };
   bindSearchResults();
-  $('#search-input').focus();
+  field();
 }
 function searchResultsHtml() {
   if (!chat.searchResults.length) return '<p class="muted small pad">Nenhuma mensagem encontrada.</p>';
-  const q = chat.searchQuery.toLowerCase();
+  const pattern = new RegExp(chat.searchQuery.trim().split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi');
   return `<p class="muted small pad">${chat.searchResults.length} resultado(s)</p>` + chat.searchResults.map(m => {
-    const text = esc(m.content).replace(new RegExp(esc(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), (x) => `<mark>${x}</mark>`);
-    return `<button class="result" data-jump-to="${esc(m.id)}">${avatarHtml(m.authorId, 28)}<div><div><b>${esc(m.isBot ? m.botName : prof(m.authorId).displayName)}</b> <span class="msg-time">${esc(fmtStamp(m.createdAt))}</span></div><div class="result-text">${text.slice(0, 400)}</div></div></button>`;
+    // corta antes de escapar e marcar, para nunca partir uma tag no meio
+    const at = Math.max(0, m.content.search(pattern) - 80);
+    const raw = (at ? '…' : '') + m.content.slice(at, at + 300) + (m.content.length > at + 300 ? '…' : '');
+    let text = '', last = 0;
+    for (const hit of raw.matchAll(pattern)) { text += esc(raw.slice(last, hit.index)) + `<mark>${esc(hit[0])}</mark>`; last = hit.index + hit[0].length; }
+    text += esc(raw.slice(last));
+    return `<button class="result" data-jump-to="${esc(m.id)}">${avatarHtml(m.authorId, 28)}<div><div><b>${esc(m.isBot ? m.botName : prof(m.authorId).displayName)}</b> <span class="msg-time">${esc(fmtStamp(m.createdAt))}</span></div><div class="result-text">${text}</div></div></button>`;
   }).join('');
 }
 function bindSearchResults() { $$('#search-results [data-jump-to]').forEach(b => b.onclick = () => scrollToMessage(b.dataset.jumpTo)); }

@@ -1,11 +1,15 @@
-// Persistência do Zênite GR: db.json com escrita atômica e migração do formato antigo.
+// Contas, senhas, anexos e estrutura dos dados do NiteGR (e migração de formatos antigos).
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const ROOT = path.join(__dirname, '..');
-const DB_FILE = path.join(ROOT, 'db.json');
-const UPLOAD_DIR = process.env.DISCORDGR_ANEXOS ? path.resolve(process.env.DISCORDGR_ANEXOS) : path.join(ROOT, 'uploads');
+const { env, ROOT } = require('./ambiente');
+const { DATA_DIR } = require('./database');
+
+// Os anexos ficam junto do banco, fora da pasta do programa: atualizar ou recompilar
+// o NiteGR não apaga nada. Arquivos de versões anteriores continuam sendo lidos de onde estavam.
+const UPLOAD_DIR = env('ANEXOS') ? path.resolve(env('ANEXOS')) : path.join(DATA_DIR, 'anexos');
+const OLD_UPLOAD_DIRS = [env('ANEXOS_ANTIGOS') && path.resolve(env('ANEXOS_ANTIGOS')), path.join(ROOT, 'uploads')].filter(Boolean);
 const DB_VERSION = 3;
 
 if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -55,6 +59,46 @@ function newId(prefix) {
 }
 
 // ---------- uploads ----------
+function uploadPath(id) {
+  for (const dir of [UPLOAD_DIR, ...OLD_UPLOAD_DIRS]) {
+    const file = path.join(dir, id);
+    if (fs.existsSync(file)) return file;
+  }
+  return null;
+}
+
+// Traz para a pasta nova os arquivos registrados no banco que só existem na pasta de uma
+// versão anterior. Só copia: a origem nunca é alterada. Um de cada vez, sem travar o servidor.
+async function rescueUploads(db) {
+  const ids = [...Object.keys(db.uploads || {}), ...(db.flags || []).map(f => path.join('quarentena', String(f.id)))];
+  let files = 0, bytes = 0, failed = 0;
+  for (const id of ids) {
+    const dest = path.join(UPLOAD_DIR, id);
+    if (fs.existsSync(dest)) continue;
+    const from = uploadPath(id);
+    if (!from) continue;
+    const partial = `${dest}.copiando`;
+    try {
+      const { size } = await fs.promises.stat(from);
+      await fs.promises.mkdir(path.dirname(dest), { recursive: true });
+      const disk = await fs.promises.statfs(UPLOAD_DIR);
+      if (Number(disk.bavail) * Number(disk.bsize) < size + 512 * 1048576) {
+        console.error('[anexos] pouco espaço livre: os arquivos antigos continuam sendo lidos da pasta antiga.');
+        break;
+      }
+      await fs.promises.copyFile(from, partial);
+      if ((await fs.promises.stat(partial)).size !== size) throw new Error('cópia incompleta');
+      await fs.promises.rename(partial, dest);
+      files++; bytes += size;
+    } catch (e) {
+      failed++;
+      await fs.promises.rm(partial, { force: true }).catch(() => {});
+      if (failed === 1) console.error(`[anexos] não consegui copiar ${id}: ${e.message}`);
+    }
+  }
+  if (files) console.log(`[anexos] ${files} arquivo(s) da pasta antiga copiado(s) para ${UPLOAD_DIR} (${(bytes / 1048576).toFixed(1)} MB). Os originais continuam lá.`);
+  return { files, failed };
+}
 const ALLOWED_INLINE = /^(image\/(png|jpeg|gif|webp)|video\/(mp4|webm|ogg)|audio\/(webm|ogg|mpeg|mp4|wav|x-wav))$/;
 
 function saveUploadBuffer(db, ownerId, buffer, mime, name) {
@@ -79,9 +123,9 @@ function dataUrlToBuffer(dataUrl, allowed = /^image\/(png|jpeg|gif|webp)$/) {
 // ---------- estrutura padrão ----------
 function createDefaultRoles() {
   return [
-    { id: 'role-everyone', name: '@everyone', color: '#9aa3b5', separate: false, permissions: ['SEND_MESSAGES', 'CONNECT_VOICE', 'STREAM_SCREEN'] },
-    { id: 'role-mod', name: 'Moderação', color: '#4fd1a5', separate: true, permissions: ['MANAGE_CHANNELS', 'MANAGE_MESSAGES', 'SEND_MESSAGES', 'CONNECT_VOICE', 'STREAM_SCREEN', 'KICK_MEMBERS', 'TIMEOUT_MEMBERS'] },
-    { id: 'role-admin', name: 'Administração', color: '#8b7cf6', separate: true, permissions: ['ADMINISTRATOR'] }
+    { id: 'role-everyone', name: '@everyone', color: '#cbdccd', separate: false, permissions: ['SEND_MESSAGES', 'CONNECT_VOICE', 'STREAM_SCREEN'] },
+    { id: 'role-mod', name: 'Moderação', color: '#a9d08a', separate: true, permissions: ['MANAGE_CHANNELS', 'MANAGE_MESSAGES', 'SEND_MESSAGES', 'CONNECT_VOICE', 'STREAM_SCREEN', 'KICK_MEMBERS', 'TIMEOUT_MEMBERS'] },
+    { id: 'role-admin', name: 'Administração', color: '#f5b82e', separate: true, permissions: ['ADMINISTRATOR'] }
   ];
 }
 
@@ -106,7 +150,7 @@ function freshDB() {
     users: {},
     sessions: {},
     servers: [{
-      id: 'srv-geral', name: 'Zênite GR', icon: '', ownerId: null,
+      id: 'srv-geral', name: 'NiteGR', icon: '', ownerId: null,
       roles: createDefaultRoles(), members: {}, timeouts: {}, bans: [], auditLog: [], invites: [],
       createdAt: Date.now(),
       channels: [
@@ -276,7 +320,13 @@ function normalize(db) {
   for (const u of Object.values(db.users)) {
     for (const [k, v] of Object.entries(defaults)) if (u[k] === undefined) u[k] = JSON.parse(JSON.stringify(v));
     u.equipped = { ...defaults.equipped, ...(u.equipped || {}) };
+    // conserta contas afetadas por uma falha antiga da loja (plano inexistente e saldo inválido)
+    if (!Number.isFinite(u.points)) u.points = 0;
+    if (!['none', 'lite', 'plus', 'ultra'].includes(u.gr?.tier)) u.gr = { tier: 'none', expiresAt: 0, lifetime: false };
   }
+  // servidor principal ainda com o nome de fábrica antigo; nome escolhido pela pessoa não muda
+  const main = db.servers.find(s => s.id === 'srv-geral');
+  if (main && ['Zênite GR', 'DiscordGR'].includes(main.name)) main.name = 'NiteGR';
   for (const s of db.servers) {
     s.roles = s.roles || createDefaultRoles();
     s.members = s.members || {};
@@ -311,7 +361,7 @@ function parseRawDB(raw, file) {
 }
 
 module.exports = {
-  DB_FILE, UPLOAD_DIR, ALLOWED_INLINE,
+  UPLOAD_DIR, uploadPath, rescueUploads, ALLOWED_INLINE,
   hashPassword, verifyPassword, sha256, generateTempPassword, generateRecoveryCodes, newId,
   saveUploadBuffer, dataUrlToBuffer, createDefaultRoles, defaultUserFields,
   DB_VERSION, freshDB, normalize, loadJsonFile, parseRawDB,

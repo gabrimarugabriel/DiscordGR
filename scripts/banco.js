@@ -1,4 +1,4 @@
-// Mostra as contas guardadas no banco de dados do Zênite GR.
+// Mostra as contas guardadas no banco de dados do NiteGR.
 // Uso: npm run banco            (lista todo mundo)
 //      npm run banco -- 5       (mostra só o ID 5)
 //      npm run banco -- --backup     (cria e verifica um backup agora)

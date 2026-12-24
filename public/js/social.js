@@ -27,7 +27,7 @@ function profileCardHtml(p, { full = false, srv = null, preview = false } = {}) 
       ${p.customStatus ? `<p class="pc-status">${esc(p.customStatus)}</p>` : ''}
       ${rp}
       ${p.about ? `<div class="pc-sec"><span>Sobre mim</span><p>${esc(p.about)}</p></div>` : ''}
-      <div class="pc-stats"><div><small>Membro desde</small><b>${esc(since || '—')}</b></div><div><small>Nível</small><b>${esc(p.level || 1)}</b></div>${p.gr && p.gr !== 'none' ? `<div><small>Assinatura</small><b class="gr-text">${p.gr === 'plus' ? 'GR' : 'GR Lite'}</b></div>` : ''}</div>
+      <div class="pc-stats"><div><small>Membro desde</small><b>${esc(since || '—')}</b></div><div><small>Nível</small><b>${esc(p.level || 1)}</b></div>${p.gr && p.gr !== 'none' ? `<div><small>Assinatura</small><b class="gr-text">${grLabel(p.gr)}</b></div>` : ''}</div>
       ${roles.length ? `<div class="pc-sec"><span>Cargos</span><div class="role-chips">${roles.map(r => `<span class="role-chip" style="--rc:${esc(r.color)}">${esc(r.name)}</span>`).join('')}</div></div>` : ''}
       ${note}
       ${full && !preview ? profileActionsHtml(p) : ''}
@@ -150,10 +150,10 @@ function renderHome() {
   const me = S.me;
   const tab = S.homeTab;
   let list = [], title = '', empty = null;
-  if (tab === 'online') { list = me.friends.filter(f => prof(f).status !== 'offline').map(f => friendRow(f, 'friend')); title = `Online — ${list.length}`; empty = ['users', 'Ninguém online agora', 'Quando seus amigos entrarem, eles aparecem aqui.']; }
-  if (tab === 'all') { list = [...me.friends].sort((a, b) => prof(a).displayName.localeCompare(prof(b).displayName)).map(f => friendRow(f, 'friend')); title = `Todos os amigos — ${list.length}`; empty = ['user-plus', 'Nenhum amigo ainda', 'Peça o ID de alguém e clique em Adicionar amigo.']; }
-  if (tab === 'pending') { list = [...me.incoming.map(f => friendRow(f, 'incoming')), ...me.outgoing.map(f => friendRow(f, 'outgoing'))]; title = `Pendentes — ${list.length}`; empty = ['clock', 'Nenhum pedido pendente', 'Pedidos enviados e recebidos aparecem aqui.']; }
-  if (tab === 'blocked') { list = me.blocked.map(f => friendRow(f, 'blocked')); title = `Bloqueados — ${list.length}`; empty = ['ban', 'Ninguém bloqueado', 'Pessoas bloqueadas não podem falar com você.']; }
+  if (tab === 'online') { list = me.friends.filter(f => prof(f).status !== 'offline').map(f => friendRow(f, 'friend')); title = `Online agora: ${list.length}`; empty = ['users', 'Ninguém online agora', 'Quando seus amigos entrarem, eles aparecem aqui.']; }
+  if (tab === 'all') { list = [...me.friends].sort((a, b) => prof(a).displayName.localeCompare(prof(b).displayName)).map(f => friendRow(f, 'friend')); title = `Seus amigos: ${list.length}`; empty = ['user-plus', 'Nenhum amigo ainda', 'Peça o ID de alguém e clique em Adicionar amigo.']; }
+  if (tab === 'pending') { list = [...me.incoming.map(f => friendRow(f, 'incoming')), ...me.outgoing.map(f => friendRow(f, 'outgoing'))]; title = `Pedidos: ${list.length}`; empty = ['clock', 'Nenhum pedido pendente', 'Pedidos enviados e recebidos aparecem aqui.']; }
+  if (tab === 'blocked') { list = me.blocked.map(f => friendRow(f, 'blocked')); title = `Bloqueados: ${list.length}`; empty = ['ban', 'Ninguém bloqueado', 'Pessoas bloqueadas não podem falar com você.']; }
 
   const active = me.friends.filter(f => prof(f).richPresence && prof(f).status !== 'offline');
   const inVoice = [];
@@ -164,8 +164,8 @@ function renderHome() {
   view.innerHTML = `<div class="home-grid">
     <div class="home-main">
       <div class="id-banner">
-        <div><span class="muted small">Seu ID</span><div class="id-number sm">#${esc(me.id)}</div></div>
-        <p class="muted small">Passe esse número para seus amigos te adicionarem.</p>
+        <div><div class="id-number sm">#${esc(me.id)}</div></div>
+        <p class="muted small">Esse número é só seu. Passa pra galera te adicionar.</p>
         <button class="btn sm" data-copy-id="${esc(me.id)}">${icon('copy', 15)} Copiar</button>
       </div>
       <div class="list-title">${esc(title)}</div>
@@ -173,7 +173,7 @@ function renderHome() {
     </div>
     <aside class="home-aside">
       <div class="daily ${claimed ? 'done' : ''}">
-        <div class="daily-top">${icon('gift', 22)}<div><b>Recompensa diária</b><small>Sequência: ${me.daily?.streak || 0} dia(s)</small></div></div>
+        <div class="daily-top">${icon('gift', 22)}<div><b>Cristais do dia</b><small>${me.daily?.streak || 0} ${me.daily?.streak === 1 ? 'dia seguido' : 'dias seguidos'}</small></div></div>
         <div class="streak">${[1, 2, 3, 4, 5, 6, 7].map(d => `<i class="${(me.daily?.streak || 0) >= d && (claimed || d < (me.daily?.streak || 0) + 1) ? 'on' : ''}"></i>`).join('')}</div>
         <button class="btn ${claimed ? '' : 'primary'} wide" id="daily-btn" ${claimed ? 'disabled' : ''}>${claimed ? 'Volte amanhã' : 'Pegar cristais'}</button>
       </div>
@@ -305,5 +305,5 @@ function renderMembersPanel(panel) {
       <div class="member-text"><span class="member-name">${nameHtml(uid, { color: r?.color })}${srv?.ownerId === uid ? `<span class="owner" title="Dono do servidor">${icon('crown', 12)}</span>` : ''}${timed ? `<span title="De castigo">${icon('timer', 12, 'dim')}</span>` : ''}</span>${sub ? `<small>${sub}</small>` : ''}</div>
     </div>`;
   };
-  panel.innerHTML = `<div class="panel-scroll members-list">${ordered.map(g => `<div class="members-title">${esc(g.title)} — ${g.list.length}</div>${g.list.sort((a, b) => prof(a).displayName.localeCompare(prof(b).displayName)).map(u => row(u, g.off)).join('')}`).join('')}</div>`;
+  panel.innerHTML = `<div class="panel-scroll members-list">${ordered.map(g => `<div class="members-title"><span>${esc(g.title)}</span><span>${g.list.length}</span></div>${g.list.sort((a, b) => prof(a).displayName.localeCompare(prof(b).displayName)).map(u => row(u, g.off)).join('')}`).join('')}</div>`;
 }

@@ -3,45 +3,49 @@
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
-  <title>Zênite GR · Beta</title>
+  <title>NiteGR</title>
   <style>
     * { box-sizing: border-box; margin: 0; }
-    body { height: 100vh; display: grid; place-items: center; background: #15171c; color: #eceef3; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; }
-    .card { width: min(440px, 90vw); display: flex; flex-direction: column; gap: 14px; }
-    .mark { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; font-weight: 700; color: #fff; background: linear-gradient(118deg, #8b7cf6, #e486c9 52%, #ffb38a); }
-    h1 { font-size: 1.6rem; letter-spacing: -.02em; }
-    p { color: #a9b0be; line-height: 1.5; }
-    label { display: flex; flex-direction: column; gap: 6px; font-size: .85rem; color: #a9b0be; font-weight: 600; }
-    input { background: #22262e; border: 1px solid rgba(255,255,255,.08); border-radius: 8px; padding: 11px 12px; color: #eceef3; font: inherit; outline: none; }
-    input:focus { border-color: #8b7cf6; }
-    .row { display: flex; gap: 8px; }
-    button { flex: 1; padding: 11px; border-radius: 8px; border: 0; font: inherit; font-weight: 600; cursor: pointer; background: #2b3039; color: #eceef3; }
-    button.primary { background: #8b7cf6; color: #fff; }
-    small { color: #727a8a; }
-    small.warn { color: #ffb38a; }
-    button:disabled { opacity: .5; cursor: default; }
+    body { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #11372f; color: #f6efd9; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; }
+    .card { width: min(440px, 100%); display: flex; flex-direction: column; gap: 14px; padding: 30px; border-radius: 0 28px 28px 28px; background: #184a40; }
+    .mark { width: 60px; height: 60px; }
+    h1 { font-size: 1.6rem; line-height: 1.2; letter-spacing: -.02em; }
+    p { color: #cbdccd; line-height: 1.5; }
+    label { display: flex; flex-direction: column; gap: 6px; font-size: .88rem; color: #cbdccd; font-weight: 600; }
+    input { width: 100%; background: #0c2925; border: 2px solid #0c2925; border-radius: 9px; padding: 11px 12px; color: #f6efd9; font: inherit; font-weight: 400; }
+    :focus-visible { outline: 2px solid #f5b82e; outline-offset: 2px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; }
+    button { flex: 1 1 150px; min-height: 42px; padding: 9px 12px; border-radius: 9px; border: 0; font: inherit; font-weight: 600; cursor: pointer; background: #2a6759; color: #f6efd9; }
+    button:hover:not(:disabled) { background: #3f7d6e; }
+    button.primary { background: #f5b82e; border-color: transparent; color: #0f2f28; }
+    button.primary:hover:not(:disabled) { background: #ffca4f; }
+    small { font-size: .86rem; color: #b4cbbd; }
+    small.warn { color: #ffd676; }
+    button:disabled { opacity: .55; cursor: default; }
   </style>
 </head>
 <body>
   <div class="card">
-    <div class="mark">GR</div>
+    <svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="NiteGR"><rect width="512" height="512" rx="104" fill="#f5b82e"/><g><path fill="#12312c" d="M92 416V96H256A164 164 0 0 1 420 260V416H336V260A80 80 0 0 0 176 260V416Z"/><circle cx="256" cy="282" r="40" fill="#ec5b38"/><path fill="#ec5b38" d="M196 416V396A60 60 0 0 1 316 396V416Z"/></g></svg>
     <h1>Não foi possível conectar</h1>
-    <small>Zênite GR · Beta release 1.0.0</small>
-    <p>O servidor do Zênite GR não respondeu. Confira se ele está ligado ou troque o endereço abaixo.</p>
+    <p id="motivo">O servidor do NiteGR não respondeu. Confira se ele está ligado ou troque o endereço abaixo.</p>
     <label>Endereço do servidor<input id="url" spellcheck="false" placeholder="http://192.168.0.10:3000" /></label>
     <div class="row">
       <button id="retry">Tentar de novo</button>
       <button id="save" class="primary">Usar este endereço</button>
     </div>
-    <small id="status">Tentando de novo a cada 5 segundos…</small>
+    <small id="status" role="status">Tentando de novo…</small>
   </div>
   <script>
+    const shell = window.niteShell || window.electronAPI; // janela nova, com volta para o app antigo
     const params = new URLSearchParams(location.search);
     const current = params.get('url') || 'http://localhost:3000';
     const input = document.getElementById('url');
     const status = document.getElementById('status');
     const retryBtn = document.getElementById('retry');
     input.value = current;
+    if (params.get('erro')) document.getElementById('motivo').textContent = params.get('erro');
+    const local = /^https?:\/\/(localhost|127\.|192\.168\.|10\.)/.test(current);
 
     let tentativas = 0, timer = null, ocupado = false;
     const espera = () => Math.min(30000, 3000 * Math.pow(1.5, Math.min(tentativas, 6)));
@@ -54,13 +58,13 @@
       ocupado = true;
       retryBtn.disabled = true;
       try {
-        if (!navigator.onLine) {
+        if (!navigator.onLine && !local) {
           status.className = 'warn';
           status.textContent = 'Sem conexão com a internet. Tentando de novo automaticamente…';
           agendar();
           return;
         }
-        const ok = await window.electronAPI.retryConnect();
+        const ok = await shell.retryConnect();
         if (ok) {
           status.className = '';
           status.textContent = 'Conectado. Abrindo o app…';
@@ -71,9 +75,9 @@
         status.className = 'warn';
         status.textContent = `Servidor ainda não respondeu (tentativa ${tentativas}). Próxima em ${Math.round(espera() / 1000)} s.`;
         agendar();
-      } catch (e) {
+      } catch {
         status.className = 'warn';
-        status.textContent = 'Falha ao tentar: ' + (e && e.message ? e.message : 'erro desconhecido');
+        status.textContent = 'Não deu para falar com o app. Feche e abra o NiteGR de novo.';
         agendar();
       } finally {
         ocupado = false;
@@ -85,7 +89,7 @@
       if (input.value.trim() === current) return retryBtn.onclick();
       status.className = '';
       status.textContent = 'Reiniciando com o novo endereço…';
-      window.electronAPI.setServerUrl(input.value.trim());
+      shell.setServerUrl(input.value.trim());
     };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('save').click(); });
     window.addEventListener('online', () => { tentativas = 0; clearTimeout(timer); tentar(); });

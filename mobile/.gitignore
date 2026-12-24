@@ -1,0 +1,26 @@
+# --- Mobile (Capacitor) ---
+mobile/node_modules/
+mobile/android/.gradle/
+mobile/android/.kotlin/
+mobile/android/app/.cxx/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/captures/
+mobile/android/local.properties
+mobile/android/app/src/main/assets/public/
+mobile/android/app/src/main/assets/capacitor.config.json
+mobile/android/app/src/main/assets/capacitor.plugins.json
+mobile/ios/App/App/public/
+mobile/ios/App/App/capacitor.config.json
+mobile/ios/App/App/config.xml
+mobile/ios/App/build/
+mobile/ios/App/DerivedData/
+mobile/ios/App/CapApp-SPM/.build/
+mobile/ios/App/CapApp-SPM/.swiftpm/
+mobile/ios/App/Pods/
+mobile/ios/App/Podfile.lock
+mobile/ios/DerivedData/
+*.ipa
+*.xcarchive
+*.xcuserstate
+xcuserdata/

@@ -1,7 +1,7 @@
-// Banco de dados do Zênite GR (SQLite).
+// Banco de dados do NiteGR (SQLite).
 //
 // O servidor continua trabalhando com os dados na memória, e este módulo grava
-// cada mudança no arquivo discordgr.db: só as linhas que mudaram, numa transação,
+// cada mudança no arquivo nitegr.db: só as linhas que mudaram, numa transação,
 // com o modo WAL do SQLite. Se o PC desligar no meio, o banco continua inteiro.
 //
 // A tabela "usuarios" tem colunas legíveis (admin = 1/0, gr = 1/0, cristais...).
@@ -12,21 +12,31 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const ROOT = path.join(__dirname, '..');
+const { env, ROOT } = require('./ambiente');
 
-function defaultDataDir() {
-  if (process.env.DISCORDGR_DADOS) return path.resolve(process.env.DISCORDGR_DADOS);
-  if (process.platform === 'win32') return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'DiscordGR-Servidor');
-  return path.join(os.homedir(), '.discordgr-servidor');
+function appDir(winName, unixName) {
+  if (process.platform === 'win32') return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), winName);
+  return path.join(os.homedir(), unixName);
 }
 
-const DATA_DIR = defaultDataDir();
-const DB_PATH = path.join(DATA_DIR, 'discordgr.db');
+const CUSTOM_DIR = env('DADOS');
+const DATA_DIR = CUSTOM_DIR ? path.resolve(CUSTOM_DIR) : appDir('NiteGR-Servidor', '.nitegr-servidor');
+const DB_PATH = path.join(DATA_DIR, 'nitegr.db');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const JSON_FALLBACK = path.join(DATA_DIR, 'db.json');
-const KEEP_BACKUPS = Math.max(5, Number(process.env.DISCORDGR_BACKUPS) || 48);
-// cópia extra dos backups em outra pasta/drive (opcional): DISCORDGR_BACKUP_ESPELHO
-const BACKUP_MIRROR = process.env.DISCORDGR_BACKUP_ESPELHO ? path.resolve(process.env.DISCORDGR_BACKUP_ESPELHO) : null;
+const KEEP_BACKUPS = Math.max(5, Number(env('BACKUPS')) || 48);
+// teto de espaço dos backups: os mais antigos saem primeiro, mas sempre ficam pelo menos 5
+const MAX_BACKUP_BYTES = Math.max(100, Number(env('BACKUPS_MB')) || 4096) * 1024 * 1024;
+// cópia extra dos backups em outra pasta/drive (opcional): NITEGR_BACKUP_ESPELHO
+const BACKUP_MIRROR = env('BACKUP_ESPELHO') ? path.resolve(env('BACKUP_ESPELHO')) : null;
+
+// Pastas onde pode existir o banco do app antigo (DiscordGR). Só lemos delas.
+function legacyDirs() {
+  const dirs = [DATA_DIR];
+  if (process.env.DISCORDGR_DADOS) dirs.push(path.resolve(process.env.DISCORDGR_DADOS));
+  else if (!CUSTOM_DIR) dirs.push(appDir('DiscordGR-Servidor', '.discordgr-servidor'));
+  return [...new Set(dirs)];
+}
 
 // ---------- driver ----------
 function loadDriver() {
@@ -66,6 +76,20 @@ function parseDate(text) {
 }
 const bit = (v) => (v ? 1 : 0);
 const sqlVal = (v) => (v === undefined ? null : typeof v === 'boolean' ? bit(v) : v);
+
+// Assinatura de 53 bits (cyrb53) do que já está gravado. Guardar só o número, em vez do
+// texto inteiro de cada linha, evita manter uma segunda cópia do banco na memória.
+function signature(text) {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 2654435761);
+    b = Math.imul(b ^ c, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return 4294967296 * (2097151 & b) + (a >>> 0);
+}
 
 // ---------- esquema ----------
 // Cada tabela tem: chave (texto, única), pos (ordem na lista), dados (o registro completo em JSON)
@@ -128,7 +152,6 @@ function entriesOf(t, db) {
   const src = t.get(db);
   if (t.kind === 'map') for (const [k, v] of Object.entries(src || {})) out.push([k, 0, v, t.row(v)]);
   else if (t.kind === 'list') (src || []).forEach((v, i) => out.push([String(v.id ?? i), i, v, t.row(v)]));
-  else if (t.kind === 'nested') for (const [canal, arr] of Object.entries(src || {})) (arr || []).forEach((m, i) => out.push([`${canal}/${m.id}`, i, m, t.row(m, canal)]));
   else if (t.kind === 'meta') for (const [k, v] of Object.entries(src || {})) out.push([k, 0, v, {}]);
   return out;
 }
@@ -148,8 +171,93 @@ function verifyDbFile(openDb, file) {
   }
 }
 
+// Aceita também os backups com o nome antigo; ordena pela data que está no nome.
+const backupDate = (n) => n.replace(/^(nitegr|discordgr)-/, '');
 function listDirBackups(dir) {
-  try { return fs.readdirSync(dir).filter(n => /^discordgr-.*\.(db|json)$/.test(n)).sort().reverse(); } catch { return []; }
+  try {
+    return fs.readdirSync(dir).filter(n => /^(nitegr|discordgr)-.*\.(db|json)$/.test(n))
+      .sort((a, b) => (backupDate(a) < backupDate(b) ? 1 : -1));
+  } catch { return []; }
+}
+
+// Apaga só os backups feitos pelo NiteGR: os do app antigo nunca são tocados.
+function pruneBackups(dir) {
+  let total = 0, kept = 0;
+  for (const name of listDirBackups(dir).filter(n => n.startsWith('nitegr-'))) {
+    const file = path.join(dir, name);
+    try {
+      total += fs.statSync(file).size;
+      kept++;
+      if (kept > KEEP_BACKUPS || (kept > 5 && total > MAX_BACKUP_BYTES)) fs.unlinkSync(file);
+    } catch { /* arquivo em uso: tenta no próximo */ }
+  }
+}
+
+// ---------- banco do app antigo (DiscordGR) ----------
+// Copia os dados antigos para o arquivo novo. O original nunca é aberto pelo SQLite,
+// movido ou apagado: só lido byte a byte. A cópia entra em uso apenas depois de conferida.
+const statKey = (file) => { try { const s = fs.statSync(file); return `${s.size}:${s.mtimeMs}`; } catch { return '-'; } };
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const dropFiles = (base) => { for (const ext of ['', '-wal', '-shm']) fs.rmSync(base + ext, { force: true }); };
+
+// Índice de busca das versões antigas: a busca agora usa as mensagens já carregadas na
+// memória (as mesmas do arquivo). Sem ele o banco fica menor e grava mais rápido.
+function dropSearchIndex(conn) {
+  conn.exec('DROP TRIGGER IF EXISTS mensagens_ai; DROP TRIGGER IF EXISTS mensagens_ad; DROP TRIGGER IF EXISTS mensagens_au;');
+  conn.exec('DROP TABLE IF EXISTS mensagens_fts; DROP INDEX IF EXISTS mensagens_canal;');
+}
+
+function copyLegacy(driver, src, tmp) {
+  // se o app antigo estiver gravando agora, espera um momento e copia de novo
+  for (let attempt = 0; attempt < 8; attempt++) {
+    dropFiles(tmp);
+    const before = statKey(src) + statKey(src + '-wal');
+    fs.copyFileSync(src, tmp);
+    // o -wal tem as últimas gravações; o -shm vai junto só para a cópia ficar completa,
+    // mas é descartado: o SQLite o recria a partir do -wal
+    if (fs.existsSync(src + '-wal')) fs.copyFileSync(src + '-wal', tmp + '-wal');
+    if (before === statKey(src) + statKey(src + '-wal')) break;
+    sleepSync(250);
+  }
+  const c = driver.open(tmp);
+  try {
+    c.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    dropSearchIndex(c);
+    if (Object.values(c.prepare('PRAGMA integrity_check').get())[0] !== 'ok') throw new Error('arquivo danificado');
+    const n = c.prepare('SELECT COUNT(*) AS n FROM usuarios').get().n;
+    c.exec('PRAGMA journal_mode = DELETE'); // junta tudo num arquivo só antes de renomear
+    return n;
+  } finally { c.close(); }
+}
+
+function migrateLegacy(driver) {
+  if (fs.existsSync(DB_PATH)) return null;
+  const dir = legacyDirs().find(d => fs.existsSync(path.join(d, 'discordgr.db')));
+  if (!dir) {
+    // sem SQLite antigo: aproveita o db.json do modo reserva, se houver
+    const old = legacyDirs().map(d => path.join(d, 'db.json')).find(f => f !== JSON_FALLBACK && fs.existsSync(f));
+    if (old && !fs.existsSync(JSON_FALLBACK)) fs.copyFileSync(old, JSON_FALLBACK);
+    return null;
+  }
+  const tmp = DB_PATH + '.copiando';
+  const sources = [path.join(dir, 'discordgr.db'), ...listDirBackups(path.join(dir, 'backups')).filter(n => n.endsWith('.db')).map(n => path.join(dir, 'backups', n))];
+  const errors = [];
+  for (const src of sources) {
+    try {
+      const users = copyLegacy(driver, src, tmp);
+      fs.renameSync(tmp, DB_PATH);
+      dropFiles(tmp);
+      console.log(`[banco] Dados do app antigo copiados de ${src} (${users} contas). O arquivo antigo continua intacto.`);
+      return src;
+    } catch (e) {
+      errors.push(`${path.basename(src)}: ${e.message}`);
+      try { dropFiles(tmp); } catch {}
+    }
+  }
+  if (env('IGNORAR_BANCO_ANTIGO') === '1') return null;
+  // começar vazio aqui pareceria perda de dados: melhor parar e explicar
+  throw new Error(`Encontrei o banco antigo em ${dir}, mas não consegui copiar (${errors[0]}). `
+    + 'Nada foi apagado. Feche o app antigo e tente de novo, ou defina NITEGR_IGNORAR_BANCO_ANTIGO=1 para começar um banco novo.');
 }
 
 // ======================================================================
@@ -157,6 +265,7 @@ function openDatabase() {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
   const driver = loadDriver();
   if (!driver) return null;
+  migrateLegacy(driver);
 
   let conn;
   const tryOpen = () => {
@@ -170,7 +279,10 @@ function openDatabase() {
   } catch (err) {
     try { conn && conn.close(); } catch {}
     const bad = DB_PATH + '.danificado-' + Date.now();
-    try { fs.renameSync(DB_PATH, bad); } catch {}
+    try { fs.renameSync(DB_PATH, bad); } catch (e) {
+      // arquivo preso por outro programa não é banco danificado: não troca nada
+      throw new Error(`Não foi possível abrir o banco ${DB_PATH}: ${err.message} (${e.message})`);
+    }
     for (const ext of ['-wal', '-shm']) try { fs.renameSync(DB_PATH + ext, bad + ext); } catch {}
     console.error(`[banco] O banco estava danificado (${err.message}). Cópia guardada em ${bad}.`);
     // tenta os backups do mais novo para o mais antigo, validando cada um antes de restaurar.
@@ -213,31 +325,8 @@ function createPersistence(ctx) {
     const have = new Set(conn.prepare(`PRAGMA table_info(${t.name})`).all().map(r => r.name));
     for (const [c, type] of Object.entries(t.cols)) if (!have.has(c)) conn.exec(`ALTER TABLE ${t.name} ADD COLUMN ${c} ${type}`);
   }
-  conn.exec('CREATE INDEX IF NOT EXISTS mensagens_canal ON mensagens (canal, pos)');
-
-  // índice de texto completo: a busca deixa de depender do que já foi carregado no navegador.
-  // Triggers mantêm o índice sincronizado com a gravação incremental; se o SQLite não
-  // tiver FTS5, searchMessages() cai para um LIKE feito pelo próprio SQLite.
-  let ftsReady = false;
-  try {
-    const hadFts = !!conn.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'mensagens_fts'").get();
-    conn.exec("CREATE VIRTUAL TABLE IF NOT EXISTS mensagens_fts USING fts5(canal, texto, content = 'mensagens', content_rowid = 'rowid', tokenize = 'unicode61 remove_diacritics 2')");
-    conn.exec(`CREATE TRIGGER IF NOT EXISTS mensagens_ai AFTER INSERT ON mensagens BEGIN
-      INSERT INTO mensagens_fts(rowid, canal, texto) VALUES (new.rowid, new.canal, new.texto);
-    END`);
-    conn.exec(`CREATE TRIGGER IF NOT EXISTS mensagens_ad AFTER DELETE ON mensagens BEGIN
-      INSERT INTO mensagens_fts(mensagens_fts, rowid, canal, texto) VALUES ('delete', old.rowid, old.canal, old.texto);
-    END`);
-    conn.exec(`CREATE TRIGGER IF NOT EXISTS mensagens_au AFTER UPDATE ON mensagens BEGIN
-      INSERT INTO mensagens_fts(mensagens_fts, rowid, canal, texto) VALUES ('delete', old.rowid, old.canal, old.texto);
-      INSERT INTO mensagens_fts(rowid, canal, texto) VALUES (new.rowid, new.canal, new.texto);
-    END`);
-    if (!hadFts) conn.exec("INSERT INTO mensagens_fts(mensagens_fts) VALUES ('rebuild')");
-    ftsReady = true;
-  } catch (e) {
-    console.error('[banco] FTS5 indisponível; a busca usará LIKE:', e.message);
-    ftsReady = false;
-  }
+  try { dropSearchIndex(conn); }
+  catch (e) { console.error('[banco] Não deu para remover o índice de busca antigo:', e.message); }
 
   const stmts = {};
   for (const t of tables) {
@@ -253,7 +342,7 @@ function createPersistence(ctx) {
     };
   }
 
-  // cache do que já está gravado: tabela -> (chave -> texto da linha)
+  // o que já está gravado: tabela -> (chave -> assinatura da linha). Mensagens ficam em msgState.
   const written = new Map(tables.map(t => [t.name, new Map()]));
   const userCols = new Map(); // id -> colunas editáveis como estão no arquivo
 
@@ -261,27 +350,36 @@ function createPersistence(ctx) {
     return !conn.prepare('SELECT 1 FROM usuarios LIMIT 1').get() && !conn.prepare('SELECT 1 FROM config LIMIT 1').get();
   }
 
+  const rowSig = (pos, colVals, dados) => signature(pos + '|' + JSON.stringify(colVals) + '|' + dados);
+
   // ---------- leitura ----------
   function load() {
     const db = { meta: {}, users: {}, sessions: {}, messages: {}, uploads: {}, servers: [], groups: [], reports: [], platformBans: [], adminLog: [], shopItems: [], flags: [] };
     const edits = [];
     for (const t of tables) {
-      const rows = stmts[t.name].all.all();
       const cache = written.get(t.name);
+      const cols = stmts[t.name].cols;
       if (t.kind === 'list') t.set(db, []);
-      for (const r of rows) {
+      // iterate() lê linha por linha, sem montar a tabela inteira na memória
+      const all = stmts[t.name].all;
+      for (const r of all.iterate ? all.iterate() : all.all()) {
         let value;
         try { value = JSON.parse(r.dados); } catch { console.error(`[banco] linha inválida em ${t.name}: ${r.chave}`); continue; }
+        const sig = rowSig(Number(r.pos), cols.map(c => r[c]), r.dados);
+        if (t.kind === 'nested') {
+          (db.messages[r.canal] ||= []).push(value);
+          stateOf(r.canal).sigs.set(String(value.id), sig);
+          continue;
+        }
         if (t.kind === 'map') t.get(db)[r.chave] = value;
         else if (t.kind === 'list') t.get(db).push(value);
-        else if (t.kind === 'nested') (db.messages[r.canal] ||= []).push(value);
-        else if (t.kind === 'meta') db.meta[r.chave] = value;
+        else db.meta[r.chave] = value;
         if (t.name === 'usuarios') {
-          const cols = pick(r, EDITABLE_USER_COLS);
-          userCols.set(r.chave, cols);
-          edits.push({ uid: r.chave, cols });
+          const editable = pick(r, EDITABLE_USER_COLS);
+          userCols.set(r.chave, editable);
+          edits.push({ uid: r.chave, cols: editable });
         }
-        cache.set(r.chave, null); // força regravar na primeira vez (atualiza colunas)
+        cache.set(r.chave, sig);
       }
     }
     return { db, userColumns: edits };
@@ -289,156 +387,133 @@ function createPersistence(ctx) {
 
   // ---------- gravação ----------
   let lastError = null;
-  const tableByName = new Map(tables.map(t => [t.name, t]));
-  // marcações vindas do servidor: mensagem editada, reação, fixada...
-  const pendingMsgMarks = new Set();
-  // estado incremental das mensagens: evita re-serializar o histórico inteiro a cada gravação
-  const msgState = new Map();   // canal -> { ids: string[], idSet: Set }
-  const msgKeys = new Map();    // canal -> Set(chave já gravada)
-  let forceFullScan = true;
-
-  function markMessage(channelId, messageId) {
-    if (channelId === null || channelId === undefined) return;
-    if (messageId === null || messageId === undefined) return;
-    pendingMsgMarks.add(`${channelId}/${String(messageId)}`);
+  const tMsg = tables.find(t => t.name === 'mensagens');
+  // marcações vindas do servidor: mensagem editada, reação, fixada... (canal -> Set de ids)
+  let msgMarks = new Map();
+  // por canal: a lista vista na última gravação e a assinatura de cada mensagem gravada.
+  // Canal parado custa só a comparação das pontas, sem re-serializar o histórico.
+  const msgState = new Map();
+  let forceFullScan = true, needsResync = false;
+  function stateOf(canal) {
+    let st = msgState.get(canal);
+    if (!st) { st = { len: 0, first: null, last: null, sigs: new Map() }; msgState.set(canal, st); }
+    return st;
   }
 
-  const deleteOp = (table, key) => () => {
-    stmts[table].del.run(key);
-    written.get(table).delete(key);
-  };
+  function markMessage(channelId, messageId) {
+    if (channelId === null || channelId === undefined || messageId === null || messageId === undefined) return;
+    const canal = String(channelId);
+    if (!msgMarks.has(canal)) msgMarks.set(canal, new Set());
+    msgMarks.get(canal).add(String(messageId));
+  }
 
-  function rowOp(table, key, pos, value, cols) {
-    const cache = written.get(table);
+  // devolve a operação de gravar a linha, ou null se ela já está igual no arquivo
+  function rowOp(table, sigs, sigKey, key, pos, value, cols) {
     const dados = JSON.stringify(value);
     const colVals = stmts[table].cols.map(c => sqlVal(cols[c]));
-    const sig = pos + '|' + JSON.stringify(colVals) + '|' + dados;
-    if (cache.get(key) === sig) return null;
+    const sig = rowSig(pos, colVals, dados);
+    if (sigs.get(sigKey) === sig) return null;
     return () => {
       stmts[table].upsert.run(key, pos, ...colVals, dados);
-      cache.set(key, sig);
+      sigs.set(sigKey, sig);
       if (table === 'usuarios') userCols.set(key, pick(cols, EDITABLE_USER_COLS));
     };
   }
+  const deleteOp = (table, sigs, sigKey, key) => () => { stmts[table].del.run(key); sigs.delete(sigKey); };
 
   // Só grava as mensagens novas/alteradas. O histórico parado não custa CPU.
   function collectMessageOps(db, fullScan) {
-    const t = tableByName.get('mensagens');
     const ops = [];
     const src = db.messages || {};
-    for (const [canal, raw] of Object.entries(src)) {
-      const list = raw || [];
-      let keys = msgKeys.get(canal);
-      if (!keys) { keys = new Set(); msgKeys.set(canal, keys); }
-      const st = msgState.get(canal);
-      const ids = list.map(m => String(m.id));
-      const idSet = new Set(ids);
-      const writeIndexes = new Set();
-      const removed = new Set();
-
-      if (fullScan || forceFullScan || !st) {
-        for (let i = 0; i < list.length; i++) writeIndexes.add(i);
-        for (const key of keys) if (!idSet.has(key.slice(canal.length + 1))) removed.add(key);
+    const full = fullScan || forceFullScan;
+    for (const canal of Object.keys(src)) {
+      const list = src[canal] || [];
+      const st = stateOf(canal);
+      const marks = msgMarks.get(canal);
+      const idAt = (i) => (list[i] ? String(list[i].id) : null);
+      const push = (m) => {
+        if (!m || m.id === null || m.id === undefined) return;
+        const id = String(m.id);
+        const op = rowOp('mensagens', st.sigs, id, `${canal}/${id}`, 0, m, tMsg.row(m, canal));
+        if (op) ops.push(op);
+      };
+      const drop = (id) => ops.push(deleteOp('mensagens', st.sigs, id, `${canal}/${id}`));
+      const samePrefix = st.len > 0 && list.length >= st.len && idAt(0) === st.first && idAt(st.len - 1) === st.last;
+      if (full || !samePrefix) {
+        // mudou no meio (poda, apagamento) ou é a varredura de segurança: compara tudo
+        const ids = new Set();
+        for (const m of list) {
+          const id = String(m?.id);
+          ids.add(id);
+          if (full || !st.sigs.has(id) || marks?.has(id)) push(m);
+        }
+        for (const id of st.sigs.keys()) if (!ids.has(id)) drop(id);
       } else {
-        const prevLen = st.ids.length;
-        // caso comum: nada mudou ou só chegaram mensagens no fim
-        if (prevLen <= ids.length && (prevLen === 0 || ids[prevLen - 1] === st.ids[prevLen - 1])) {
-          for (let i = prevLen; i < list.length; i++) writeIndexes.add(i);
-        } else {
-          // mudou no meio (edição estrutural, poda, apagamento): compara conjuntos de IDs
-          for (let i = 0; i < ids.length; i++) if (!st.idSet.has(ids[i])) writeIndexes.add(i);
-          for (const id of st.ids) if (!idSet.has(id)) removed.add(`${canal}/${id}`);
+        for (let i = st.len; i < list.length; i++) push(list[i]);
+        if (marks) {
+          const found = new Set();
+          for (let i = 0; i < st.len; i++) { const id = idAt(i); if (marks.has(id)) { found.add(id); push(list[i]); } }
+          for (const id of marks) if (!found.has(id) && st.sigs.has(id)) drop(id);
         }
       }
-
-      // linhas marcadas explicitamente (editar, reagir, fixar)
-      for (const key of pendingMsgMarks) {
-        if (!key.startsWith(canal + '/')) continue;
-        const id = key.slice(canal.length + 1);
-        const idx = ids.indexOf(id);
-        if (idx >= 0) writeIndexes.add(idx);
-        else removed.add(key);
-      }
-
-      for (const key of removed) { if (keys.has(key)) { ops.push(deleteOp('mensagens', key)); keys.delete(key); } }
-      for (const i of writeIndexes) {
-        const m = list[i];
-        if (!m || m.id === null || m.id === undefined) continue;
-        const key = `${canal}/${m.id}`;
-        const op = rowOp('mensagens', key, 0, m, t.row(m, canal));
-        if (op) ops.push(op);
-        keys.add(key);
-      }
-      for (const id of ids) keys.add(`${canal}/${id}`);
-      msgState.set(canal, { ids, idSet });
+      st.len = list.length;
+      st.first = idAt(0);
+      st.last = idAt(list.length - 1);
     }
     // canais que deixaram de existir
-    for (const [canal, keys] of [...msgKeys]) {
+    for (const [canal, st] of [...msgState]) {
       if (src[canal]) continue;
-      for (const key of keys) ops.push(deleteOp('mensagens', key));
-      msgKeys.delete(canal);
-      msgState.delete(canal);
+      for (const id of st.sigs.keys()) ops.push(deleteOp('mensagens', st.sigs, id, `${canal}/${id}`));
+      ops.push(() => msgState.delete(canal));
     }
-    pendingMsgMarks.clear();
     return ops;
   }
 
+  // Depois de uma gravação que falhou, relê do arquivo quais linhas existem de verdade:
+  // assim o que foi apagado da memória também é apagado do disco na próxima tentativa.
+  function resync() {
+    for (const t of tables) {
+      if (t.name === 'mensagens') continue;
+      const cache = written.get(t.name);
+      cache.clear();
+      for (const r of conn.prepare(`SELECT chave FROM ${t.name}`).all()) cache.set(r.chave, null);
+    }
+    msgState.clear();
+    for (const r of conn.prepare('SELECT canal, id FROM mensagens').all()) stateOf(r.canal).sigs.set(String(r.id), null);
+    forceFullScan = true;
+    needsResync = false;
+  }
+
   function save(db, opts = {}) {
-    const fullScan = !!opts.full;
+    if (needsResync) resync();
     const ops = [];
     for (const t of tables) {
-      if (t.name === 'mensagens') { for (const op of collectMessageOps(db, fullScan)) ops.push(op); continue; }
+      if (t.name === 'mensagens') { for (const op of collectMessageOps(db, !!opts.full)) ops.push(op); continue; }
       const cache = written.get(t.name);
       const seen = new Set();
       for (const [key, pos, value, cols] of entriesOf(t, db)) {
         seen.add(key);
-        const op = rowOp(t.name, key, pos, value, cols);
+        const op = rowOp(t.name, cache, key, key, pos, value, cols);
         if (op) ops.push(op);
       }
-      for (const key of [...cache.keys()]) if (!seen.has(key)) ops.push(deleteOp(t.name, key));
+      for (const key of cache.keys()) if (!seen.has(key)) ops.push(deleteOp(t.name, cache, key, key));
     }
-    forceFullScan = false;
-    if (!ops.length) return 0;
-    conn.exec('BEGIN IMMEDIATE');
-    try {
-      for (const op of ops) op();
-      conn.exec('COMMIT');
-      lastError = null;
-    } catch (err) {
-      try { conn.exec('ROLLBACK'); } catch {}
-      // o cache pode ter ficado adiantado: limpa para regravar tudo na próxima
-      for (const c of written.values()) for (const k of c.keys()) c.set(k, null);
-      msgState.clear();
-      msgKeys.clear();
-      pendingMsgMarks.clear();
-      forceFullScan = true;
-      lastError = err;
-      throw err;
-    }
-    return ops.length;
-  }
-
-  // ---------- busca no histórico inteiro ----------
-  function searchMessages(channelId, query, limit = 40) {
-    const q = String(query || '').trim();
-    if (q.length < 2) return [];
-    const lim = Math.max(1, Math.min(100, Number(limit) || 40));
-    const parseRows = (rows) => rows.map(r => { try { return JSON.parse(r.dados); } catch { return null; } }).filter(Boolean);
-    if (ftsReady) {
+    if (ops.length) {
       try {
-        const match = q.split(/\s+/).filter(Boolean).slice(0, 8)
-          .map(t => `"${t.replace(/"/g, '""')}"*`).join(' AND ');
-        const rows = conn.prepare(`SELECT m.dados AS dados FROM mensagens_fts f
-          JOIN mensagens m ON m.rowid = f.rowid
-          WHERE mensagens_fts MATCH ? AND f.canal = ?
-          ORDER BY m.rowid DESC LIMIT ${lim}`).all(match, String(channelId));
-        return parseRows(rows);
-      } catch (e) { /* termo com sintaxe estranha: tenta LIKE abaixo */ }
+        conn.exec('BEGIN IMMEDIATE');
+        for (const op of ops) op();
+        conn.exec('COMMIT');
+      } catch (err) {
+        try { conn.exec('ROLLBACK'); } catch {}
+        needsResync = true; // as assinaturas podem ter ficado adiantadas
+        lastError = err;
+        throw err;
+      }
     }
-    const like = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
-    const rows = conn.prepare(`SELECT dados FROM mensagens WHERE canal = ? AND texto LIKE ? ESCAPE '\\'
-      ORDER BY rowid DESC LIMIT ${lim}`).all(String(channelId), like);
-    return parseRows(rows);
+    lastError = null;
+    forceFullScan = false;
+    msgMarks = new Map();
+    return ops.length;
   }
 
   // ---------- edições feitas por fora (DB Browser etc.) ----------
@@ -466,7 +541,7 @@ function createPersistence(ctx) {
   // ---------- backup ----------
   function backup(reason = 'auto') {
     const d = new Date();
-    const name = `discordgr-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}-${reason}.db`;
+    const name = `nitegr-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}-${reason}.db`;
     const file = path.join(BACKUP_DIR, name);
     try { conn.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch {}
     conn.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
@@ -480,10 +555,10 @@ function createPersistence(ctx) {
       try {
         fs.mkdirSync(BACKUP_MIRROR, { recursive: true });
         fs.copyFileSync(file, path.join(BACKUP_MIRROR, name));
-        for (const old of listDirBackups(BACKUP_MIRROR).slice(KEEP_BACKUPS)) try { fs.unlinkSync(path.join(BACKUP_MIRROR, old)); } catch {}
+        pruneBackups(BACKUP_MIRROR);
       } catch (e) { console.error('[banco] espelho do backup falhou:', e.message); }
     }
-    for (const old of listBackups().slice(KEEP_BACKUPS)) try { fs.unlinkSync(path.join(BACKUP_DIR, old)); } catch {}
+    pruneBackups(BACKUP_DIR);
     return name;
   }
 
@@ -508,7 +583,7 @@ function createPersistence(ctx) {
   return {
     driver, path: DB_PATH, dataDir: DATA_DIR, backupDir: BACKUP_DIR,
     keepBackups: KEEP_BACKUPS, backupMirror: BACKUP_MIRROR,
-    isEmpty, load, save, pollExternal, searchMessages, backup, listBackups, counts, close, integrity, checkpoint, markMessage,
+    isEmpty, load, save, pollExternal, backup, listBackups, counts, close, integrity, checkpoint, markMessage,
     get lastError() { return lastError; }
   };
 }
@@ -525,7 +600,7 @@ function applyUserColumns(u, cols, grTiers) {
   // GR
   const wantGr = Number(cols.gr) === 1;
   const active = grActive(u);
-  const plano = grTiers[cols.gr_plano] && cols.gr_plano !== 'none' ? cols.gr_plano : 'plus';
+  const plano = Object.hasOwn(grTiers, cols.gr_plano ?? '') && cols.gr_plano !== 'none' ? cols.gr_plano : 'plus';
   const vital = Number(cols.gr_vitalicio) === 1;
   const exp = parseDate(cols.gr_expira_em);
   if (!wantGr && active) { u.gr = { tier: 'none', expiresAt: 0, lifetime: false }; changed = true; }
@@ -542,7 +617,7 @@ function applyUserColumns(u, cols, grTiers) {
 
 // ---------- modo reserva (sem SQLite): arquivo JSON gravado com segurança ----------
 function createJsonFallback() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
   function load() {
     if (!fs.existsSync(JSON_FALLBACK)) return null;
     try {
@@ -582,7 +657,7 @@ function createJsonFallback() {
   function backup(reason = 'auto') {
     if (!fs.existsSync(JSON_FALLBACK)) return null;
     const d = new Date();
-    const name = `discordgr-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${reason}.json`;
+    const name = `nitegr-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${reason}.json`;
     const file = path.join(BACKUP_DIR, name);
     fs.copyFileSync(JSON_FALLBACK, file);
     try { JSON.parse(fs.readFileSync(file, 'utf-8')); }
@@ -594,16 +669,16 @@ function createJsonFallback() {
       try {
         fs.mkdirSync(BACKUP_MIRROR, { recursive: true });
         fs.copyFileSync(file, path.join(BACKUP_MIRROR, name));
-        for (const old of listDirBackups(BACKUP_MIRROR).slice(KEEP_BACKUPS)) try { fs.unlinkSync(path.join(BACKUP_MIRROR, old)); } catch {}
+        pruneBackups(BACKUP_MIRROR);
       } catch (e) { console.error('[banco] espelho do backup falhou:', e.message); }
     }
-    for (const old of listBackups().slice(KEEP_BACKUPS)) try { fs.unlinkSync(path.join(BACKUP_DIR, old)); } catch {}
+    pruneBackups(BACKUP_DIR);
     return name;
   }
   return {
     driver: 'json', path: JSON_FALLBACK, dataDir: DATA_DIR, backupDir: BACKUP_DIR,
     keepBackups: KEEP_BACKUPS, backupMirror: BACKUP_MIRROR,
-    load, save, backup, pollExternal: () => [], searchMessages: () => [], listBackups, counts: () => null,
+    load, save, backup, pollExternal: () => [], listBackups, counts: () => null,
     integrity: () => true, checkpoint: () => true, markMessage() {}, close() {}
   };
 }

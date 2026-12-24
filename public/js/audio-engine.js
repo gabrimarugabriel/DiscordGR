@@ -1,4 +1,4 @@
-// Motor de áudio do Zênite GR: volume por pessoa, equalizador, áudio 3D/8D,
+// Motor de áudio do NiteGR: volume por pessoa, equalizador, áudio 3D/8D,
 // detecção de fala, áudio separado para transmissões de tela e sons sintetizados.
 // Rede de segurança: este arquivo já foi carregado antes do core.js em versões antigas.
 // Se safeGet ainda não existir, usa um equivalente local para não quebrar o boot.
@@ -7,7 +7,7 @@ if (typeof safeGet !== 'function') {
     try { const v = localStorage.getItem(key); return v === null ? fallback : v; } catch { return fallback; }
   };
 }
-class ZeniteGRAudioEngine {
+class NiteGRAudioEngine {
   constructor() {
     this.ctx = null;
     this.masterGain = null;
@@ -22,7 +22,66 @@ class ZeniteGRAudioEngine {
     this.orbitAngle = 0;
     this.onSpeakingChange = null;
     this.lastSpeaking = '';
-    setInterval(() => this.tick(), 70);
+    this.timer = null;            // só roda com alguém para medir
+    this.idleTimer = null;
+    this.holds = 0;               // teste de microfone usando o contexto
+    this.ringOn = safeGet('dgr_som') !== '0';
+    this.callOn = safeGet('dgr_som_call') !== '0';
+    this.alertVolume = Math.min(1, Math.max(0, Number(safeGet('dgr_som_vol') || 1)));
+  }
+
+  // Liga o medidor só enquanto existe voz, e deixa a placa de som dormir quando não há nada tocando.
+  refreshActivity() {
+    const active = this.peerNodes.size > 0 || !!this.local;
+    if (active && !this.timer) this.timer = setInterval(() => this.tick(), 70);
+    if (!active && this.timer) { clearInterval(this.timer); this.timer = null; this.tick(); }
+    this.sleepWhenIdle();
+  }
+  sleepWhenIdle() {
+    clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => {
+      if (this.ctx?.state === 'running' && !this.peerNodes.size && !this.streamNodes.size && !this.local && !this.holds) this.ctx.suspend().catch(() => {});
+    }, 6000);
+  }
+  hold() { this.holds++; this.ensureContext(); }
+  release() { this.holds = Math.max(0, this.holds - 1); this.sleepWhenIdle(); }
+
+  // O som das chamadas está entrando nesta faixa? O navegador tira da captura o que o NiteGR toca,
+  // mas programas como FxSound ou Voicemeeter recebem esse som e tocam de novo em nome deles.
+  // Toca meio segundo de um tom agudo e bem baixo na mesma saída das vozes e procura por ele.
+  async hearsItself(track) {
+    this.hold();
+    const c = this.ctx, wait = (ms) => new Promise(r => setTimeout(r, ms));
+    if (c.state !== 'running') await c.resume().catch(() => {});
+    const an = c.createAnalyser(), src = c.createMediaStreamSource(new MediaStream([track]));
+    const osc = c.createOscillator(), gain = c.createGain();
+    an.fftSize = 4096; an.smoothingTimeConstant = 0;
+    osc.frequency.value = 18500; gain.gain.value = 0;
+    src.connect(an); osc.connect(gain).connect(c.destination);
+    const bins = new Float32Array(an.frequencyBinCount), at = Math.round(18500 * an.fftSize / c.sampleRate);
+    const level = async () => {
+      const v = [];
+      for (let i = 0; i < 6; i++) { await wait(50); an.getFloatFrequencyData(bins); v.push(Math.max(-140, bins[at - 1], bins[at], bins[at + 1])); }
+      return v.sort((x, y) => x - y)[3];
+    };
+    try {
+      osc.start();
+      await wait(120);
+      const before = await level();
+      gain.gain.setTargetAtTime(0.015, c.currentTime, 0.02);
+      await wait(350); // tempo de o outro programa repetir o som
+      const during = await level();
+      return during > -95 && during - before > 12;
+    } catch { return false; } finally {
+      gain.gain.setTargetAtTime(0, c.currentTime, 0.02);
+      setTimeout(() => { try { osc.stop(); osc.disconnect(); gain.disconnect(); src.disconnect(); } catch {} this.release(); }, 150);
+    }
+  }
+
+  setAlerts({ ring, call, volume } = {}) {
+    if (ring !== undefined) { this.ringOn = !!ring; safeSet('dgr_som', ring ? '1' : '0'); }
+    if (call !== undefined) { this.callOn = !!call; safeSet('dgr_som_call', call ? '1' : '0'); }
+    if (volume !== undefined) { this.alertVolume = Math.min(1, Math.max(0, volume)); safeSet('dgr_som_vol', this.alertVolume); }
   }
 
   ensureContext() {
@@ -50,6 +109,7 @@ class ZeniteGRAudioEngine {
       if (speaker && typeof this.ctx.setSinkId === 'function') this.ctx.setSinkId(speaker).catch(() => {});
     }
     if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    this.sleepWhenIdle();
   }
 
   async setOutputDevice(deviceId) {
@@ -82,7 +142,7 @@ class ZeniteGRAudioEngine {
 
   attachRemoteStream(socketId, uid, stream) {
     this.ensureContext();
-    this.detachPeer(socketId);
+    this.detachVoice(socketId); // o som da transmissão da mesma pessoa continua
     const source = this.ctx.createMediaStreamSource(stream);
     const gain = this.ctx.createGain();
     gain.gain.value = Number(safeGet(`dgr_vol_${uid}`) || 1);
@@ -93,14 +153,13 @@ class ZeniteGRAudioEngine {
     panner.distanceModel = 'inverse';
     source.connect(gain);
     gain.connect(analyser);
-    analyser.connect(panner);
-    panner.connect(this.eqFilters[0]);
     if (!this.radarPositions.has(uid)) {
       const a = this.peerNodes.size * 1.2 - 0.6;
       this.radarPositions.set(uid, { x: Math.sin(a) * 0.6, y: -Math.cos(a) * 0.6 });
     }
     this.peerNodes.set(socketId, { source, gain, analyser, panner, uid, keep: this.keepAlive(stream), buf: new Float32Array(512), muted: false });
     this.updatePanners();
+    this.refreshActivity();
   }
 
   // Áudio da transmissão de tela fica num canal separado da voz,
@@ -116,6 +175,7 @@ class ZeniteGRAudioEngine {
     source.connect(gain);
     gain.connect(this.masterGain);
     this.streamNodes.set(socketId, { source, gain, keep: this.keepAlive(stream), volume, muted });
+    this.refreshActivity();
   }
   setStreamVolume(socketId, v) {
     const n = this.streamNodes.get(socketId);
@@ -130,11 +190,11 @@ class ZeniteGRAudioEngine {
   }
   // som personalizado (itens criados no painel ADM)
   playUrl(url) {
-    this.ensureContext();
-    const el = new Audio(url);
-    el.crossOrigin = 'anonymous';
-    el.volume = Math.min(1, this.masterVolume * 0.8);
     if (this.deafened) return;
+    const el = new Audio();
+    el.crossOrigin = 'anonymous'; // antes do src: depois dele já não vale para este pedido
+    el.src = url;
+    el.volume = Math.min(1, this.masterVolume * 0.8);
     el.play().catch(() => {});
   }
   detachStreamAudio(socketId) {
@@ -142,6 +202,7 @@ class ZeniteGRAudioEngine {
     if (!n) return;
     try { n.source.disconnect(); n.gain.disconnect(); n.keep.srcObject = null; } catch {}
     this.streamNodes.delete(socketId);
+    this.refreshActivity();
   }
 
   attachLocal(stream, uid) {
@@ -158,11 +219,13 @@ class ZeniteGRAudioEngine {
     analyser.connect(silent);
     silent.connect(this.ctx.destination);
     this.local = { source, analyser, silent, uid, buf: new Float32Array(512) };
+    this.refreshActivity();
   }
   detachLocal() {
     if (this.local) {
       try { this.local.source.disconnect(); this.local.analyser.disconnect(); this.local.silent.disconnect(); } catch {}
       this.local = null;
+      this.refreshActivity();
     }
   }
 
@@ -179,6 +242,10 @@ class ZeniteGRAudioEngine {
   }
 
   detachPeer(socketId) {
+    this.detachVoice(socketId);
+    this.detachStreamAudio(socketId);
+  }
+  detachVoice(socketId) {
     const n = this.peerNodes.get(socketId);
     if (n) {
       try {
@@ -186,15 +253,22 @@ class ZeniteGRAudioEngine {
         n.panner.disconnect(); n.keep.srcObject = null;
       } catch {}
       this.peerNodes.delete(socketId);
+      this.refreshActivity();
     }
-    this.detachStreamAudio(socketId);
   }
 
   updatePanners() {
     for (const n of this.peerNodes.values()) {
       const p = n.panner;
-      if (this.spatialMode === 'stereo') { p.positionX.value = 0; p.positionY.value = 0; p.positionZ.value = -0.1; }
-      else if (this.spatialMode === '3d') {
+      // o áudio 3D (HRTF) custa processador por pessoa: no estéreo a voz nem passa por ele
+      const spatial = this.spatialMode !== 'stereo';
+      if (n.spatial !== spatial) {
+        n.spatial = spatial;
+        try { n.analyser.disconnect(); p.disconnect(); } catch {}
+        if (spatial) { n.analyser.connect(p); p.connect(this.eqFilters[0]); }
+        else n.analyser.connect(this.eqFilters[0]);
+      }
+      if (this.spatialMode === '3d') {
         const pos = this.radarPositions.get(n.uid) || { x: 0, y: -0.5 };
         p.positionX.value = pos.x * 4; p.positionY.value = 0; p.positionZ.value = pos.y * 4;
       }
@@ -221,7 +295,7 @@ class ZeniteGRAudioEngine {
         off += 1.6;
       }
     }
-    if (!this.onSpeakingChange) return;
+    if (!this.onSpeakingChange || document.hidden) return;
     const speaking = new Set();
     for (const n of this.peerNodes.values()) if (!n.muted && this.level(n.analyser, n.buf) > 0.02) speaking.add(n.uid);
     if (this.local && this.localEnabled !== false && this.level(this.local.analyser, this.local.buf) > 0.02) speaking.add(this.local.uid);
@@ -231,12 +305,19 @@ class ZeniteGRAudioEngine {
 
   // Sons sintetizados (sem arquivos externos)
   playTone(type) {
+    const alert = type === 'message' || type === 'mention' || type === 'ligacao', call = ['join', 'leave', 'mute'].includes(type);
+    if ((alert && !this.ringOn) || (call && !this.callOn)) return;
     this.ensureContext();
     const c = this.ctx, now = c.currentTime;
     const env = (g, peak, dur) => { g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(peak, now + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, now + dur); };
     const osc = (freq, kind = 'sine') => { const o = c.createOscillator(); o.type = kind; o.frequency.setValueAtTime(freq, now); return o; };
     const out = c.createGain();
-    out.connect(this.masterGain);
+    if (alert || call) {
+      const vol = c.createGain();
+      vol.gain.value = this.alertVolume;
+      out.connect(vol);
+      vol.connect(this.masterGain);
+    } else out.connect(this.masterGain);
     const play = (o, dur) => { o.connect(out); o.start(now); o.stop(now + dur + 0.02); };
 
     switch (type) {
@@ -245,6 +326,15 @@ class ZeniteGRAudioEngine {
       case 'message': { const o = osc(1046, 'triangle'); env(out, 0.06, 0.12); play(o, 0.12); break; }
       case 'mention': { const a = osc(880, 'triangle'), b = osc(1318, 'triangle'); b.frequency.setValueAtTime(0, now); b.frequency.setValueAtTime(1318, now + 0.09); env(out, 0.09, 0.3); play(a, 0.3); play(b, 0.3); break; }
       case 'mute': { const o = osc(440, 'triangle'); env(out, 0.08, 0.1); play(o, 0.1); break; }
+      case 'ligacao': {
+        [0, 0.18, 0.36, 0.8, 0.98, 1.16].forEach((t, i) => {
+          const o = c.createOscillator(), g = c.createGain(), em = now + t;
+          o.type = 'triangle'; o.frequency.value = [523, 659, 784][i % 3];
+          g.gain.setValueAtTime(0.0001, em); g.gain.exponentialRampToValueAtTime(0.16, em + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, em + 0.3);
+          o.connect(g); g.connect(out); o.start(em); o.stop(em + 0.32);
+        });
+        break;
+      }
       case 'sound-laser': { const o = osc(1400, 'sawtooth'); o.frequency.exponentialRampToValueAtTime(120, now + 0.35); env(out, 0.18, 0.38); play(o, 0.38); break; }
       case 'sound-alarm': { const o = osc(750, 'square'); o.frequency.setValueAtTime(980, now + 0.15); o.frequency.setValueAtTime(750, now + 0.3); o.frequency.setValueAtTime(980, now + 0.45); env(out, 0.1, 0.6); play(o, 0.6); break; }
       case 'sound-laugh': { const o = osc(500, 'triangle'); [500, 420, 480, 380, 440, 360].forEach((f, i) => o.frequency.setValueAtTime(f, now + i * 0.08)); env(out, 0.2, 0.5); play(o, 0.5); break; }
@@ -316,4 +406,4 @@ class ZeniteGRAudioEngine {
   }
 }
 
-window.audioEngine = new ZeniteGRAudioEngine();
+window.audioEngine = new NiteGRAudioEngine();

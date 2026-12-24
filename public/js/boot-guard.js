@@ -1,12 +1,74 @@
-// Rede de segurança do cliente: nunca deixar uma exceção virar "tela morta" sem diagnóstico.
-// Carregado ANTES de todos os scripts. Não depende de nada e é compatível com CSP 'self'.
+// Primeira coisa que roda na página: aplica a aparência salva (antes de desenhar a tela)
+// e nunca deixa uma exceção virar "tela morta" sem diagnóstico.
+// Não depende de nada e é compatível com CSP 'self'.
 (function () {
   'use strict';
+
+  // ---------- aparência ----------
+  var OPCOES = {
+    theme: ['nite', 'midnight', 'aurora', 'sunset', 'forest', 'ocean', 'rose', 'light'],
+    font: ['inter', 'grotesk', 'system', 'rounded', 'mono', 'readable'],
+    density: ['cozy', 'compact'],
+    corners: ['soft', 'round', 'square'],
+    bubbles: ['bubble', 'flat'],
+    effects: ['full', 'lite', 'off'],
+    wallpaper: ['none', 'stars', 'aurora', 'grid', 'dots']
+  };
+  var menosMovimento = null;
+  try { menosMovimento = window.matchMedia('(prefers-reduced-motion: reduce)'); } catch { }
+
+  function ler(chave) { try { return localStorage.getItem('dgr_' + chave); } catch { return null; } }
+  function valor(nome) {
+    var v = ler(nome);
+    if (OPCOES[nome].indexOf(v) >= 0) return v;
+    // sem escolha própria, quem pede menos movimento no sistema começa sem animação contínua
+    if (nome === 'effects' && menosMovimento && menosMovimento.matches) return 'lite';
+    return OPCOES[nome][0];
+  }
+  var aparencia = {
+    OPCOES: OPCOES,
+    atual: function () {
+      var a = {};
+      for (var nome in OPCOES) a[nome] = valor(nome);
+      var escala = Number(ler('font_scale'));
+      a.fontScale = escala >= 0.85 && escala <= 1.25 ? escala : 1;
+      var cor = ler('accent');
+      a.accent = /^#[0-9a-f]{6}$/i.test(cor || '') ? cor.toLowerCase() : '';
+      return a;
+    },
+    aplicar: function () {
+      var html = document.documentElement, a = aparencia.atual();
+      for (var nome in OPCOES) if (html.dataset[nome] !== a[nome]) html.dataset[nome] = a[nome];
+      html.style.setProperty('--font-scale', String(a.fontScale));
+      if (a.accent) { html.style.setProperty('--accent', a.accent); html.dataset.cor = ''; }
+      else { html.style.removeProperty('--accent'); delete html.dataset.cor; }
+      return a;
+    },
+    // valor vazio ou nulo volta para o padrão daquela opção
+    mudar: function (nome, v) {
+      var chave = nome === 'fontScale' ? 'font_scale' : nome;
+      try {
+        if (v === null || v === undefined || v === '') localStorage.removeItem('dgr_' + chave);
+        else localStorage.setItem('dgr_' + chave, String(v));
+      } catch { }
+      return aparencia.aplicar();
+    },
+    restaurar: function () {
+      for (var nome in OPCOES) aparencia.mudar(nome, null);
+      aparencia.mudar('accent', null);
+      return aparencia.mudar('fontScale', null);
+    }
+  };
+  window.niteAparencia = aparencia;
+  aparencia.aplicar();
+  if (menosMovimento && menosMovimento.addEventListener) menosMovimento.addEventListener('change', aparencia.aplicar);
+
+  // ---------- rede de segurança ----------
   var shown = false;
 
   function failCount(delta) {
     try {
-      var n = Number(sessionStorage.getItem('dgr_boot_fail') || 0) + (delta || 0);
+      var n = Math.max(0, Number(sessionStorage.getItem('dgr_boot_fail') || 0) + (delta || 0));
       sessionStorage.setItem('dgr_boot_fail', String(n));
       return n;
     } catch { return 0; }
@@ -14,8 +76,9 @@
 
   function show(title, detail) {
     var msg = String(detail || '').split('\n').slice(0, 4).join(' · ').slice(0, 600);
-    console.error('[Zênite GR] ' + title + (msg ? ' — ' + msg : ''));
+    console.error('[NiteGR] ' + title + (msg ? ' — ' + msg : ''));
     if (shown) return;
+    try { if (S.socket && S.socket.connected) S.socket.emit('app:erro', { texto: title + ': ' + msg }); } catch (e) {}
     shown = true;
     var n = failCount(1);
     var el = document.createElement('div');
@@ -38,17 +101,21 @@
   window.dgrFatal = show;
 
   window.addEventListener('error', function (e) {
+    // aviso inofensivo do navegador, não é defeito do app
+    if (/ResizeObserver loop/.test(e.message || '')) return;
     show('Erro ao executar o aplicativo', (e.message || 'Erro desconhecido') + (e.filename ? ' @ ' + e.filename.split('/').pop() + ':' + e.lineno : ''));
   });
   window.addEventListener('unhandledrejection', function (e) {
     var r = e.reason;
+    // a pessoa cancelou, negou uma permissão ou trocou de tela no meio: não é motivo para cobrir o app
+    if (r && (r.name === 'AbortError' || r.name === 'NotAllowedError')) { console.warn('[NiteGR]', r); e.preventDefault(); return; }
     show('Uma operação falhou sem aviso', r && r.message ? r.message : String(r || 'Promessa rejeitada'));
   });
 
   // Se o bundle do Socket.IO não veio do servidor, a tela de login fica "morta".
   window.addEventListener('load', function () {
     if (typeof io !== 'function') show('Não foi possível carregar a conexão', 'O arquivo do Socket.IO não foi encontrado. Verifique se o servidor está atualizado e recarregue.');
-    if (typeof window.audioEngine === 'undefined') show('Não foi possível carregar o áudio', 'Falta o arquivo /js/audio-engine.js no servidor. Envie a pasta public completa e recarregue.');
+    if (typeof window.audioEngine === 'undefined') show('Não foi possível carregar o áudio', 'A parte de áudio do app não veio do servidor. Envie a pasta public completa e recarregue.');
   });
 
   // Boot bem-sucedido zera a contagem de falhas da sessão.

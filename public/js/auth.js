@@ -23,24 +23,24 @@ function saveToken(token, remember = true) {
   safeRemove('dgr_token');
   sessionStorage.removeItem('dgr_token');
   (remember ? localStorage : sessionStorage).setItem('dgr_token', token);
-  window.electronAPI?.saveSession?.({ token: remember ? token : '' });
+  appShell?.saveSession?.({ token: remember ? token : '' });
 }
 
 // lembra o último ID usado para já vir preenchido na tela de entrada
 function rememberLastId(id) {
   if (!id) return;
   try { safeSet('dgr_last_id', String(id)); } catch {}
-  window.electronAPI?.saveSession?.({ lastId: String(id) });
+  appShell?.saveSession?.({ lastId: String(id) });
 }
 function lastUsedId() {
-  try { return safeGet('dgr_last_id') || window.electronAPI?.savedSession?.lastId || ''; } catch { return ''; }
+  try { return safeGet('dgr_last_id') || appShell?.savedSession?.lastId || ''; } catch { return ''; }
 }
 
 function clearToken() {
   S.token = '';
   safeRemove('dgr_token');
   sessionStorage.removeItem('dgr_token');
-  window.electronAPI?.saveSession?.({ token: '' });
+  appShell?.saveSession?.({ token: '' });
 }
 
 // garante conexão com o endereço digitado antes de mandar o formulário
@@ -83,7 +83,7 @@ function showCredentials({ id, tempPassword, passwordExpiresAt, recoveryCodes, t
   const box = $('#auth-credentials');
   box.classList.remove('hidden');
   const fileText = [
-    'Zênite GR — guarde este arquivo em um lugar seguro',
+    'NiteGR — guarde este arquivo em um lugar seguro',
     `Servidor: ${S.serverUrl}`,
     `ID da conta: #${id}`,
     tempPassword ? `Senha temporária: ${tempPassword} (vence em ${new Date(passwordExpiresAt).toLocaleDateString('pt-BR')})` : '',
@@ -106,7 +106,7 @@ function showCredentials({ id, tempPassword, passwordExpiresAt, recoveryCodes, t
     <button class="btn primary wide" type="button" id="cred-continue" disabled>Continuar</button>`;
   $('#cred-copy-id').onclick = () => copyText(`#${id}`, 'ID copiado.');
   if (tempPassword) $('#cred-copy-pw').onclick = () => copyText(tempPassword, 'Senha copiada.');
-  $('#cred-download').onclick = () => download(`zenite-conta-${id}.txt`, fileText);
+  $('#cred-download').onclick = () => download(`nitegr-conta-${id}.txt`, fileText);
   $('#cred-ok').onchange = (e) => { $('#cred-continue').disabled = !e.target.checked; };
   $('#cred-continue').onclick = onContinue;
 }
@@ -117,8 +117,8 @@ function showBanScreen(ban) {
   const el = document.createElement('div');
   el.id = 'ban-screen';
   el.className = 'ban-screen';
-  el.innerHTML = `<div class="ban-card">${icon('gavel', 34)}<h1>Acesso bloqueado</h1><p>${esc(ban.message || 'Você foi banido do Zênite GR.')}</p>
-    <p class="muted small">${ban.auto ? 'Este banimento foi aplicado pela moderação automática. Se foi um engano, fale com a equipe do Zênite GR (IDs 1, 2 ou 3) para revisar.' : 'Se acha que foi um engano, fale com a equipe do Zênite GR.'}</p>
+  el.innerHTML = `<div class="ban-card">${icon('gavel', 34)}<h1>Acesso bloqueado</h1><p>${esc(ban.message || 'Você foi banido do NiteGR.')}</p>
+    <p class="muted small">${ban.auto ? 'Este banimento foi aplicado pela moderação automática. Se foi um engano, fale com a equipe do NiteGR (IDs 1, 2 ou 3) para revisar.' : 'Se acha que foi um engano, fale com a equipe do NiteGR.'}</p>
     <button class="btn" id="ban-leave">Voltar para a tela de entrada</button></div>`;
   document.body.appendChild(el);
   $('#ban-leave').onclick = () => { clearToken(); location.reload(); };
@@ -166,16 +166,21 @@ async function resumeSession() {
   flushOutbox();
 }
 
+// Só no aplicativo: guarda outro endereço e reabre nele. Vazio volta para o servidor padrão.
+async function changeServer(address) {
+  let url = String(address || '').trim().replace(/\/+$/, '');
+  if (url && !/^https?:\/\//i.test(url)) url = (/^(localhost|127\.|10\.|192\.168\.)/.test(url) ? 'http://' : 'https://') + url;
+  if (url) { try { url = new URL(url).origin; } catch { return toast('Esse endereço não é válido.', 'error'); } }
+  if (url && url === String(appShell.serverUrl || '').replace(/\/+$/, '')) return;
+  if (await confirmDialog('Trocar de servidor', url ? `O app vai abrir conectado em ${url}.` : 'O app vai voltar para o servidor padrão.', { ok: 'Trocar' })) appShell.setServerUrl(url);
+  else if ($('#server-url')) $('#server-url').value = S.serverUrl;
+}
+
 function initAuth() {
   $('#server-url').value = S.serverUrl;
   // No navegador o endereço é o da própria página. No app dá para trocar de servidor.
-  if (SERVED_BY_SERVER && !window.electronAPI) $('.server-url').classList.add('hidden');
-  if (window.electronAPI?.setServerUrl) {
-    $('#server-url').addEventListener('change', async (e) => {
-      const v = e.target.value.trim();
-      if (v && v !== window.electronAPI.serverUrl && await confirmDialog('Trocar de servidor', `O app vai reiniciar conectado em ${v}.`, { ok: 'Trocar' })) window.electronAPI.setServerUrl(v);
-    });
-  }
+  if (SERVED_BY_SERVER && !appShell?.setServerUrl) $('.server-url').classList.add('hidden');
+  if (appShell?.setServerUrl) $('#server-url').addEventListener('change', (e) => changeServer(e.target.value));
   $$('[data-auth-go]').forEach(b => b.onclick = () => showAuthForm(b.dataset.authGo));
   $$('[data-toggle-pw]').forEach(b => b.onclick = () => {
     const inp = $('#' + b.dataset.togglePw);
@@ -236,7 +241,7 @@ function initAuth() {
     $('#reg-password').value = '';
     showCredentials({
       ...res,
-      intro: res.isCreator ? 'Você é o #1: o criador do Zênite GR, dono do servidor principal e com GR vitalício. Guarde estas informações.' : undefined,
+      intro: res.isCreator ? 'Você é o #1: o criador do NiteGR, dono do servidor principal e com GR vitalício. Guarde estas informações.' : undefined,
       onContinue: () => { saveToken(res.token, true); resumeSession(); }
     });
   };

@@ -20,12 +20,15 @@ function safeArray(key, fallback = []) {
   return Array.isArray(v) ? v : fallback;
 }
 
+// Janela do aplicativo: niteShell no NiteGR novo, electronAPI nos apps antigos (3.x), null no navegador.
+const appShell = window.niteShell || window.electronAPI || null;
+
 const SERVED_BY_SERVER = location.protocol.startsWith('http');
 const DEFAULT_URL = SERVED_BY_SERVER ? location.origin : (safeGet('dgr_url') || 'http://localhost:3000');
 
 // "serial" do aparelho (no app vem do Windows; no navegador é um ID guardado)
 function deviceId() {
-  if (window.electronAPI?.deviceId) return window.electronAPI.deviceId;
+  if (appShell?.deviceId) return appShell.deviceId;
   let id = safeGet('dgr_device');
   if (!id) { id = 'web-' + Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join(''); safeSet('dgr_device', id); }
   return id;
@@ -35,7 +38,7 @@ const fmtLimit = (mb) => (mb >= 1024 ? `${(mb / 1024).toLocaleString('pt-BR')} G
 const S = {
   socket: null,
   serverUrl: DEFAULT_URL,
-  token: safeGet('dgr_token') || (() => { try { return sessionStorage.getItem('dgr_token') || ''; } catch { return ''; } })() || window.electronAPI?.savedSession?.token || '',
+  token: safeGet('dgr_token') || (() => { try { return sessionStorage.getItem('dgr_token') || ''; } catch { return ''; } })() || appShell?.savedSession?.token || '',
   pendingRpc: 0,
   authTerminated: false,
   reconnectAttempt: 0,
@@ -80,7 +83,7 @@ function connect(url) {
     reconnectionDelayMax: 4000,
     randomizationFactor: 0.5,
     timeout: 10000,
-    auth: { device: deviceId(), shell: window.electronAPI?.shellVersion || null }
+    auth: { device: deviceId(), shell: appShell?.shellVersion || null }
   });
   bindSocketEvents(S.socket);
   // eventos do gerenciador alimentam o banner de conexão com número da tentativa
@@ -162,7 +165,7 @@ function prof(uid) {
 }
 const shopItem = (id) => S.shop?.items.find(i => i.id === id);
 
-const AVATAR_TINTS = ['#8b7cf6', '#4fb3d9', '#4fd1a5', '#f2a65a', '#ef7aa1', '#a3b1ff', '#6fc7b0', '#d68cf2'];
+const AVATAR_TINTS = ['#f7b9b0', '#f5b82e', '#7db5e3', '#f08058', '#a9d08a', '#efdcae', '#cfaede', '#6cc4b4'];
 function tintFor(uid) { let h = 0; for (const ch of String(uid)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return AVATAR_TINTS[h % AVATAR_TINTS.length]; }
 function initials(name) {
   const parts = String(name || '?').trim().split(/\s+/);
@@ -174,7 +177,7 @@ function avatarHtml(uid, size = 36, { status = false, speaking = false, cls = ''
   const frame = p.equipped?.frame ? `frame ${p.equipped.frame}` : '';
   const inner = p.isSystem
     ? `<span class="av-sys">${icon('sparkle', size * 0.5)}</span>`
-    : p.avatar ? `<img src="${esc(asset(p.avatar))}" alt="" loading="lazy" />` : `<span>${esc(initials(p.displayName))}</span>`;
+    : p.avatar ? `<img src="${esc(asset(p.avatar))}" alt="" loading="lazy" decoding="async" />` : `<span>${esc(initials(p.displayName))}</span>`;
   const dot = status ? `<i class="status-dot s-${esc(p.status || 'offline')}"></i>` : '';
   return `<div class="avatar ${frame} ${cls}" style="--s:${size}px;--tint:${tintFor(uid)}" data-avatar="${esc(uid)}">${inner}${dot}</div>`;
 }
@@ -185,8 +188,8 @@ function nameplateClass(uid) { const np = prof(uid).equipped?.nameplate; return 
 function badgesHtml(uid) {
   const p = prof(uid);
   let out = '';
-  if (p.isCreator) out += `<span class="badge-ico creator" title="Criador do Zênite GR">${icon('crown', 13)}</span>`;
-  if (p.gr && p.gr !== 'none') out += `<span class="badge-ico gr ${p.gr === 'ultra' ? 'ultra' : ''}" title="${({ lite: 'GR Lite', plus: 'GR Pro', ultra: 'GR Ultra' })[p.gr] || 'GR'}">${icon(p.gr === 'ultra' ? 'crown' : 'gem', 13)}</span>`;
+  if (p.isCreator) out += `<span class="badge-ico creator" title="Criador do NiteGR">${icon('crown', 13)}</span>`;
+  if (p.gr && p.gr !== 'none') out += `<span class="badge-ico gr ${p.gr === 'ultra' ? 'ultra' : ''}" title="${grLabel(p.gr)}">${icon(p.gr === 'ultra' ? 'crown' : 'gem', 13)}</span>`;
   const b = p.equipped?.badge && shopItem(p.equipped.badge);
   if (b) out += `<span class="badge-ico bdg" title="${esc(b.name)}">${b.image ? `<img class="bdg-img" src="${esc(asset(b.image))}" alt="" />` : icon(b.icon, 13)}</span>`;
   return out;
@@ -198,6 +201,7 @@ function nameHtml(uid, { color = '', withBadges = true, tag = 'span' } = {}) {
   return `<${tag} class="uname ${esc(p.equipped?.nameColor || '')}" ${style} data-user="${esc(uid)}">${esc(p.displayName)}</${tag}>${withBadges ? badgesHtml(uid) : ''}`;
 }
 
+const grLabel = (tier) => ({ none: 'Gratuito', lite: 'GR Lite', plus: 'GR Pro', ultra: 'GR Ultra' })[tier] || 'GR';
 const STATUS_LABEL = { online: 'Disponível', idle: 'Ausente', dnd: 'Não perturbe', invisible: 'Invisível', offline: 'Offline' };
 
 // ---------- servidores e permissões ----------
@@ -226,6 +230,7 @@ function toast(text, kind = 'info') {
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
   el.innerHTML = `${icon(kind === 'error' ? 'triangle-alert' : kind === 'gem' ? 'gem' : 'check', 16)}<span>${esc(text)}</span>`;
+  while (box.children.length >= 5) box.firstElementChild.remove(); // uma enxurrada de avisos não cobre a tela
   box.appendChild(el);
   setTimeout(() => el.classList.add('out'), 3600);
   setTimeout(() => el.remove(), 4000);
@@ -431,8 +436,22 @@ function pickFile(accept = 'image/*') {
   });
 }
 
-function copyText(text, label = 'Copiado!') {
-  navigator.clipboard?.writeText(text).then(() => toast(label)).catch(() => toast('Não foi possível copiar.', 'error'));
+async function copyText(text, label = 'Copiado!') {
+  try {
+    // em http fora do localhost (servidor na rede de casa) o navegador não oferece clipboard
+    if (navigator.clipboard) await navigator.clipboard.writeText(text);
+    else {
+      const t = document.createElement('textarea');
+      t.value = text;
+      t.style.cssText = 'position:fixed;opacity:0';
+      (modalStack[modalStack.length - 1]?.el || document.body).appendChild(t);
+      t.select();
+      const done = document.execCommand('copy');
+      t.remove();
+      if (!done) throw new Error('sem acesso');
+    }
+    toast(label);
+  } catch { toast('Não foi possível copiar.', 'error'); }
 }
 
 function download(name, text) {
@@ -448,8 +467,12 @@ function lightbox(src) {
 }
 
 // notificações do sistema quando a janela está em segundo plano
-function desktopNotify(title, body) {
-  if (document.hasFocus() || S.me?.status === 'dnd') return;
-  if (!('Notification' in window)) return;
-  if (Notification.permission === 'granted') new Notification(title, { body, silent: true });
+const notifyOn = () => safeGet('dgr_notify') !== '0';
+function desktopNotify(title, body, onOpen) {
+  if (document.hasFocus() || S.me?.status === 'dnd' || !notifyOn()) return;
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    const n = new Notification(title, { body, icon: '/icon-192.png', silent: true });
+    n.onclick = () => { window.focus(); n.close(); onOpen?.(); };
+  } catch {} // no Android o navegador só aceita pelo service worker
 }

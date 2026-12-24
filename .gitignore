@@ -1,0 +1,13 @@
+node_modules/
+dist/
+dist-mobile/
+uploads/
+desktop/target/
+*.log
+db.json
+*.db
+*.db-wal
+*.db-shm
+.env
+MIGRACAO-IDS.txt
+.modelos/

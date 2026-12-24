@@ -1,0 +1,32 @@
+# Deploy do servidor NiteGR no Render (Web Service).
+# O cliente web é servido pelo próprio server.js (pasta public/).
+# O Electron NÃO roda no Render: aqui sobe só o servidor Node.
+services:
+  - type: web
+    # O nome do serviço define o endereço (discordgr.onrender.com). Trocar aqui cria OUTRO
+    # serviço e outro endereço, por isso ele só deve mudar junto com o endereço no app.
+    name: discordgr
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev --omit=optional
+    startCommand: node server.js
+    healthCheckPath: /api/version
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      # ---------------------------------------------------------------
+      # Para manter contas, mensagens e anexos entre deploys/restarts,
+      # use um plano pago com disco persistente e descomente abaixo:
+      #
+      # disk:
+      #   name: dados
+      #   mountPath: /var/data
+      #   sizeGB: 1
+      #
+      # - key: NITEGR_DADOS
+      #   value: /var/data
+      # - key: NITEGR_ANEXOS
+      #   value: /var/data/uploads
+      # ---------------------------------------------------------------

@@ -9,7 +9,8 @@ const SETTINGS_TABS = [
   ['voice', 'Voz e vídeo', 'headphones'],
   ['appearance', 'Aparência', 'palette'],
   ['notifications', 'Notificações', 'bell'],
-  ['keys', 'Atalhos', 'keyboard']
+  ['keys', 'Atalhos', 'keyboard'],
+  ['about', 'Sobre', 'info']
 ];
 
 function openSettings(tab = 'profile') {
@@ -24,12 +25,12 @@ function openSettings(tab = 'profile') {
         ${SETTINGS_TABS.map(([k, l, ic]) => `<button class="settings-tab" data-stab="${k}">${icon(ic, 17)}<span>${l}</span></button>`).join('')}
         <div class="menu-sep"></div>
         <button class="settings-tab danger" id="st-logout">${icon('log-out', 17)}<span>Sair da conta</span></button>
-        <p class="muted small settings-ver">Zênite GR 1.0.0 — Beta release</p>
+        <p class="muted small settings-ver">NiteGR ${esc(S.release)}</p>
       </nav>
       <section class="settings-content" id="settings-content"></section>
       <button class="ghost-icon settings-close" data-close title="Fechar (Esc)">${icon('x', 22)}</button>
     </div>`,
-    onClose: () => { settingsModal = null; stopMicTest(); }
+    onClose: () => { settingsModal = null; stopMicTest(); stopKeyCapture(); }
   });
   settingsModal.el.querySelectorAll('[data-stab]').forEach(b => b.onclick = () => showSettingsTab(b.dataset.stab));
   settingsModal.el.querySelector('#st-logout').onclick = logout;
@@ -41,15 +42,19 @@ async function logout() {
   leaveVoice({ silent: true });
   await rpc('auth:logout', {}, { silent: true, timeout: 2000 });
   clearToken();
+  // o que foi digitado por esta conta não aparece para a próxima que entrar aqui
+  chat.drafts = {}; saveDrafts();
   location.reload();
 }
 
 function showSettingsTab(tab) {
   if (!settingsModal) return;
   stopMicTest();
+  stopKeyCapture();
   settingsModal.el.querySelectorAll('[data-stab]').forEach(b => b.classList.toggle('active', b.dataset.stab === tab));
   const box = settingsModal.el.querySelector('#settings-content');
-  const renderers = { profile: settingsProfile, security: settingsSecurity, privacy: settingsPrivacy, voice: settingsVoice, appearance: settingsAppearance, notifications: settingsNotifications, keys: settingsKeys };
+  box.scrollTop = 0;
+  const renderers = { profile: settingsProfile, security: settingsSecurity, privacy: settingsPrivacy, voice: settingsVoice, appearance: settingsAppearance, notifications: settingsNotifications, keys: settingsKeys, about: settingsAbout };
   box.innerHTML = '';
   renderers[tab](box);
   hydrateIcons(box);
@@ -176,7 +181,7 @@ function settingsSecurity(box) {
     if (!res.ok) return;
     $('#sec-codes-pw').value = '';
     $('#sec-codes-out').innerHTML = `<div class="codes"><div class="code-grid">${res.codes.map(c => `<code>${esc(c)}</code>`).join('')}</div><button class="btn sm" id="sec-codes-dl">${icon('download', 15)} Baixar .txt</button></div>`;
-    $('#sec-codes-dl').onclick = () => download(`zenite-codigos-${me.id}.txt`, `Zênite GR — códigos de recuperação da conta #${me.id}\n\n${res.codes.join('\n')}`);
+    $('#sec-codes-dl').onclick = () => download(`nitegr-codigos-${me.id}.txt`, `NiteGR — códigos de recuperação da conta #${me.id}\n\n${res.codes.join('\n')}`);
   };
   if (me.totpEnabled) {
     $('#totp-newcodes').onclick = async () => {
@@ -224,7 +229,7 @@ function showTotpCodes(codes) {
     body: `<p class="muted">Guarde estes códigos em lugar seguro. Cada um funciona uma vez, no lugar do código do app.</p>
       <div class="codes"><div class="code-grid">${codes.map(c => `<code>${esc(c)}</code>`).join('')}</div>
       <button class="btn sm" id="totp-dl">${icon('download', 15)} Baixar .txt</button></div>`,
-    onMount: (m) => m.el.querySelector('#totp-dl').onclick = () => download(`zenite-2fa-${S.me.id}.txt`, `Zênite GR — códigos 2FA da conta #${S.me.id}\n\n${codes.join('\n')}`),
+    onMount: (m) => m.el.querySelector('#totp-dl').onclick = () => download(`nitegr-2fa-${S.me.id}.txt`, `NiteGR — códigos 2FA da conta #${S.me.id}\n\n${codes.join('\n')}`),
     actions: [{ label: 'Guardei', kind: 'primary' }]
   });
 }
@@ -234,9 +239,10 @@ async function loadSessions() {
   const box = $('#sec-sessions');
   if (!box || !res.ok) return;
   box.innerHTML = res.sessions.map(s => {
-    const desktop = /Electron/i.test(s.device);
+    // a janela nova se identifica como Edge; o app antigo, como Electron
+    const desktop = /Electron|NiteGR/i.test(s.device) || (s.current && !!appShell);
     const mobile = /Mobile|Android|iPhone/i.test(s.device);
-    const name = desktop ? 'App Zênite GR' : /Edg\//.test(s.device) ? 'Edge' : /Chrome/.test(s.device) ? 'Chrome' : /Firefox/.test(s.device) ? 'Firefox' : 'Navegador';
+    const name = desktop ? 'App NiteGR' : /Edg\//.test(s.device) ? 'Edge' : /Chrome/.test(s.device) ? 'Chrome' : /Firefox/.test(s.device) ? 'Firefox' : 'Navegador';
     return `<div class="session">${icon(mobile ? 'smartphone' : 'laptop', 22)}<div><b>${esc(name)}${s.current ? ' <span class="gr-chip">este aparelho</span>' : ''}</b><small class="muted">Último acesso ${esc(fmtStamp(s.lastSeen))} · ${esc(String(s.ip || '').replace('::ffff:', ''))}</small></div>${s.current ? '' : `<button class="ghost-icon" data-revoke="${esc(s.id)}" title="Desconectar">${icon('x', 18)}</button>`}</div>`;
   }).join('');
   box.querySelectorAll('[data-revoke]').forEach(b => b.onclick = async () => { await rpc('security:revoke', { id: b.dataset.revoke }); loadSessions(); });
@@ -256,13 +262,15 @@ function settingsPrivacy(box) {
 }
 
 // ---------------- voz ----------------
-let micTest = null;
+let micTest = null, micTestRun = 0;
 function stopMicTest() {
+  micTestRun++; // um pedido de microfone ainda aberto é descartado ao chegar
   if (!micTest) return;
   cancelAnimationFrame(micTest.raf);
   if (micTest.an) { try { micTest.source?.disconnect(); micTest.an.disconnect(); micTest.silent.disconnect(); } catch {} }
   micTest.stream.getTracks().forEach(t => t.stop());
   micTest = null;
+  audioEngine.release();
 }
 
 async function settingsVoice(box) {
@@ -288,9 +296,11 @@ async function settingsVoice(box) {
     <section class="set-sec"><h3>Radar de áudio 3D</h3><p class="muted small">No modo 3D, arraste as pessoas para escolher de onde a voz delas vem.</p><canvas id="v-radar" width="260" height="260" class="radar"></canvas></section>`;
   // dispositivos
   try {
-    if (!voice.localStream) { const tmp = await navigator.mediaDevices.getUserMedia({ audio: true }); tmp.getTracks().forEach(t => t.stop()); }
+    // os nomes dos aparelhos só aparecem com a permissão dada; se já foi, não liga o microfone à toa
+    const known = (await navigator.mediaDevices.enumerateDevices()).some(d => d.kind === 'audioinput' && d.label);
+    if (!voice.localStream && !known) { const tmp = await navigator.mediaDevices.getUserMedia({ audio: true }); tmp.getTracks().forEach(t => t.stop()); }
   } catch {}
-  const devs = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+  const devs = await navigator.mediaDevices?.enumerateDevices().catch(() => []) || [];
   const fill = (sel, kind, saved, fallback) => {
     const list = devs.filter(d => d.kind === kind);
     sel.innerHTML = list.map((d, i) => `<option value="${esc(d.deviceId)}" ${d.deviceId === saved ? 'selected' : ''}>${esc(d.label || `${fallback} ${i + 1}`)}</option>`).join('') || `<option value="">Padrão do sistema</option>`;
@@ -324,9 +334,11 @@ async function settingsVoice(box) {
       return;
     }
     micDiag('Pedindo acesso ao microfone…');
+    const run = ++micTestRun;
     try {
       const stream = await navigator.mediaDevices.getUserMedia(micConstraints());
-      audioEngine.ensureContext();
+      if (run !== micTestRun) return stream.getTracks().forEach(t => t.stop());
+      audioEngine.hold();
       const an = audioEngine.ctx.createAnalyser();
       an.fftSize = 512;
       // Mantém o analisador no grafo até o destino, mas com ganho zero: mede sem devolver som.
@@ -338,7 +350,6 @@ async function settingsVoice(box) {
       silent.connect(audioEngine.ctx.destination);
       const buf = new Float32Array(512);
       const track = stream.getAudioTracks()[0];
-      const devs = await navigator.mediaDevices.enumerateDevices().catch(() => []);
       const wanted = micConstraints().audio.deviceId?.ideal;
       const dev = devs.find(d => d.kind === 'audioinput' && d.deviceId === (track.getSettings().deviceId || wanted));
       const label = dev?.label || track.label || 'microfone padrão';
@@ -366,8 +377,8 @@ async function settingsVoice(box) {
       loop();
       $('#v-test').innerHTML = `${icon('square', 16)} Parar`;
     } catch (e) {
-      micDiag('Falha ao abrir: ' + (e?.name || 'erro') + (e?.message ? ' — ' + e.message : '') + '. Verifique a permissão de microfone do app no Windows.');
-      toast('Não foi possível acessar o microfone.', 'error');
+      micDiag('Falha ao abrir: ' + (e?.name || 'erro') + (e?.message ? ' — ' + e.message : '') + '.');
+      toast(micErrorText(e), 'error');
     }
   };
   drawRadar();
@@ -407,7 +418,7 @@ function drawRadar() {
     audioEngine.setRadarPosition(dragging, Math.max(-1, Math.min(1, (m.x - mid) / R)), Math.max(-1, Math.min(1, (m.y - mid) / R)));
     draw();
   };
-  window.addEventListener('mouseup', () => { dragging = null; }, { once: false });
+  c.onmouseup = c.onmouseleave = () => { dragging = null; };
   draw();
 }
 
@@ -420,26 +431,89 @@ window.addEventListener('beforeinstallprompt', (e) => {
   if (b) b.classList.remove('hidden');
 });
 
+const THEMES = [['nite', 'Casa'], ['light', 'Azulejo'], ['ocean', 'Litoral'], ['sunset', 'Goiaba'], ['forest', 'Abacate'], ['rose', 'Açaí'], ['aurora', 'Piscina'], ['midnight', 'Breu']];
+const ACCENTS = ['#f5b82e', '#f0704a', '#f7b9b0', '#ee4f7b', '#c3da62', '#6cc4b4', '#7db5e3', '#cfaede'];
+const FONTS = [['inter', 'Hanken', 'Padrão'], ['grotesk', 'Gabarito', 'Redondinha e forte'], ['system', 'Do sistema', 'A mesma do Windows'], ['rounded', 'Arredondada', 'Mais suave'], ['mono', 'Monoespaçada', 'Letras de mesma largura'], ['readable', 'Leitura fácil', 'Letras bem distintas']];
+const WALLPAPERS = [['none', 'Nenhum'], ['stars', 'Azulejo'], ['aurora', 'Calçadão'], ['grid', 'Caderno'], ['dots', 'Bolinhas']];
+const APPEARANCE_SEGS = {
+  density: ['Densidade das mensagens', [['cozy', 'Confortável', 'Avatares e espaço'], ['compact', 'Compacta', 'Mais mensagens na tela']]],
+  bubbles: ['Estilo das mensagens', [['bubble', 'Balões', 'As suas ficam à direita'], ['flat', 'Lista', 'Tudo alinhado à esquerda']]],
+  corners: ['Cantos', [['soft', 'Suaves', 'Padrão'], ['round', 'Redondos', 'Mais curvos'], ['square', 'Retos', 'Sem curva']]],
+  effects: ['Efeitos', [['full', 'Completos', 'Tudo se mexe'], ['lite', 'Leves', 'Sem animação contínua'], ['off', 'Desligados', 'Nada se move']]]
+};
+
 function settingsAppearance(box) {
-  const theme = safeGet('dgr_theme') || 'dark';
-  const density = safeGet('dgr_density') || 'cozy';
-  const scale = safeGet('dgr_font_scale') || '1';
+  const a = niteAparencia.atual();
+  const light = a.effects === 'off' && a.wallpaper === 'none';
   box.innerHTML = `<h2>Aparência</h2>
     <section class="set-sec"><h3>Tema</h3>
-      <div class="theme-pick">${[['dark', 'Grafite'], ['midnight', 'Meia-noite'], ['light', 'Claro']].map(([k, l]) => `<button class="theme-opt ${theme === k ? 'active' : ''}" data-theme-opt="${k}"><span class="tp tp-${k}"><i></i><i></i><i></i></span>${l}</button>`).join('')}</div></section>
-    <section class="set-sec"><h3>Densidade das mensagens</h3>
-      <div class="segmented" id="ap-density">${[['cozy', 'Confortável', 'Avatares e espaço'], ['compact', 'Compacta', 'Mais mensagens na tela']].map(([k, l, d]) => `<button class="seg ${density === k ? 'active' : ''}" data-v="${k}"><strong>${l}</strong><small>${d}</small></button>`).join('')}</div></section>
-    <section class="set-sec"><h3>Tamanho do texto <b id="ap-scale-lbl">${Math.round(scale * 100)}%</b></h3><input type="range" id="ap-scale" min="0.85" max="1.25" step="0.05" value="${scale}" /></section>
-    <section class="set-sec"><h3>Instalar o Zênite GR</h3>
-      <p class="muted small">No celular, use o menu do navegador → “Adicionar à tela inicial” ou “Instalar aplicativo”. Assim ele abre em tela cheia, com ícone próprio.</p>
-      <button class="btn sm hidden" id="ap-install">${icon('download', 15)} Instalar agora</button>
+      <div class="theme-pick">${THEMES.map(([k, l]) => `<button class="theme-opt ${a.theme === k ? 'active' : ''}" data-theme-opt="${k}" aria-pressed="${a.theme === k}"><span class="tp tp-${k}"><i></i><i></i><i></i></span>${l}</button>`).join('')}</div></section>
+    <section class="set-sec"><h3>Cor de destaque</h3>
+      <div class="accent-pick">${ACCENTS.map(c => `<button class="accent-dot ${a.accent === c ? 'active' : ''}" style="--c:${c}" data-accent="${c}" title="${c}" aria-label="Cor ${c}" aria-pressed="${a.accent === c}"></button>`).join('')}
+        <input type="color" class="accent-custom" id="ap-accent" value="${esc(a.accent || getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || ACCENTS[0])}" title="Escolher outra cor" aria-label="Escolher outra cor" />
+        <button class="link small ${a.accent ? '' : 'hidden'}" id="ap-accent-reset">Usar a cor do tema</button></div></section>
+    <section class="set-sec"><h3>Fonte</h3>
+      <div class="font-pick">${FONTS.map(([k, l, d]) => `<button class="font-opt ${a.font === k ? 'active' : ''}" data-font-opt="${k}" aria-pressed="${a.font === k}">${l}<small>${d}</small></button>`).join('')}</div></section>
+    <section class="set-sec"><h3>Tamanho do texto <b id="ap-scale-lbl">${Math.round(a.fontScale * 100)}%</b></h3><input type="range" id="ap-scale" min="0.85" max="1.25" step="0.05" value="${a.fontScale}" aria-label="Tamanho do texto" /></section>
+    <section class="set-sec"><h3>Fundo do chat</h3>
+      <div class="wall-pick">${WALLPAPERS.map(([k, l]) => `<button class="wall-opt ${a.wallpaper === k ? 'active' : ''}" data-wall-opt="${k}" aria-pressed="${a.wallpaper === k}"><span class="wp wp-${k}"></span>${l}</button>`).join('')}</div></section>
+    ${Object.entries(APPEARANCE_SEGS).map(([name, [title, opts]]) => `<section class="set-sec"><h3>${title}</h3>
+      <div class="segmented">${opts.map(([k, l, d]) => `<button class="seg ${a[name] === k ? 'active' : ''}" data-ap="${name}" data-v="${k}" aria-pressed="${a[name] === k}"><strong>${l}</strong><small>${d}</small></button>`).join('')}</div></section>`).join('')}
+    <section class="set-sec">
+      <label class="switch-row"><span><b>Modo leve</b><small class="muted">Para PC mais fraco: desliga efeitos e fundo do chat de uma vez.</small></span><input type="checkbox" class="switch" id="ap-light" ${light ? 'checked' : ''} /></label>
+      <div class="row end"><button class="btn" id="ap-reset">${icon('undo-2', 15)} Restaurar padrão</button></div>
     </section>`;
-  $$('[data-theme-opt]').forEach(b => b.onclick = () => { safeSet('dgr_theme', b.dataset.themeOpt); applyAppearance(); showSettingsTab('appearance'); });
-  $$('#ap-density .seg').forEach(b => b.onclick = () => { safeSet('dgr_density', b.dataset.v); applyAppearance(); showSettingsTab('appearance'); });
-  $('#ap-scale').oninput = (e) => { safeSet('dgr_font_scale', e.target.value); $('#ap-scale-lbl').textContent = Math.round(e.target.value * 100) + '%'; applyAppearance(); };
+  const change = (name, value) => {
+    niteAparencia.mudar(name, value);
+    applyAppearance();
+    const top = box.scrollTop, focus = document.activeElement;
+    const key = focus?.dataset && ['themeOpt', 'accent', 'fontOpt', 'wallOpt', 'v'].find(k => focus.dataset[k]);
+    const attr = key && `[data-${key.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}="${focus.dataset[key]}"]${focus.dataset.ap ? `[data-ap="${focus.dataset.ap}"]` : ''}`;
+    settingsAppearance(box);
+    box.scrollTop = top; // a prévia é a própria tela: a lista não pode pular para o começo
+    if (attr) box.querySelector(attr)?.focus({ preventScroll: true });
+  };
+  box.querySelectorAll('[data-theme-opt]').forEach(b => b.onclick = () => change('theme', b.dataset.themeOpt));
+  box.querySelectorAll('[data-font-opt]').forEach(b => b.onclick = () => change('font', b.dataset.fontOpt));
+  box.querySelectorAll('[data-wall-opt]').forEach(b => b.onclick = () => change('wallpaper', b.dataset.wallOpt));
+  box.querySelectorAll('[data-accent]').forEach(b => b.onclick = () => change('accent', b.dataset.accent));
+  box.querySelectorAll('[data-ap]').forEach(b => b.onclick = () => change(b.dataset.ap, b.dataset.v));
+  $('#ap-accent').oninput = (e) => { niteAparencia.mudar('accent', e.target.value); };
+  $('#ap-accent').onchange = (e) => change('accent', e.target.value);
+  $('#ap-accent-reset').onclick = () => change('accent', null);
+  $('#ap-scale').oninput = (e) => { niteAparencia.mudar('fontScale', e.target.value); $('#ap-scale-lbl').textContent = Math.round(e.target.value * 100) + '%'; };
+  $('#ap-light').onchange = (e) => {
+    if (e.target.checked) { safeJsonSet('dgr_antes_leve', { effects: a.effects, wallpaper: a.wallpaper }); niteAparencia.mudar('effects', 'off'); return change('wallpaper', 'none'); }
+    const before = safeJson('dgr_antes_leve', {});
+    niteAparencia.mudar('effects', before.effects === 'off' ? null : before.effects);
+    change('wallpaper', before.wallpaper);
+  };
+  $('#ap-reset').onclick = async () => {
+    if (!(await confirmDialog('Restaurar padrão', 'Tema, cor, fonte, tamanho, fundo e efeitos voltam ao original.', { ok: 'Restaurar' }))) return;
+    niteAparencia.restaurar();
+    change('theme', null);
+  };
+}
+
+// ---------------- sobre ----------------
+function settingsAbout(box) {
+  box.innerHTML = `<h2>Sobre</h2>
+    <section class="set-sec"><h3>NiteGR ${esc(S.release)}</h3>
+      <p class="muted">${appShell?.shellVersion ? `Aplicativo ${esc(appShell.shellVersion)} · ` : ''}conectado em ${esc(S.serverUrl)}</p>
+      ${appShell?.setServerUrl ? `<div class="row gap wrap"><button class="btn sm" id="ab-server">${icon('server', 15)} Trocar de servidor</button>${appShell.platform === 'webview2' ? '<button class="btn sm" id="ab-server-default">Voltar ao servidor padrão</button>' : ''}</div>` : ''}
+    </section>
+    ${S.installer ? `<section class="set-sec"><h3>Aplicativo para Windows</h3>
+      <p class="muted">Um arquivo só, não precisa instalar.</p>
+      <a class="btn primary" href="${esc(S.serverUrl + S.installer)}" target="_blank" rel="noopener">${icon('download', 16)} Baixar NiteGR.exe</a>
+      ${S.installerHash ? `<p class="muted small">SHA-256 <code>${esc(S.installerHash.slice(0, 16))}…</code> <button class="link small" id="ab-hash">Copiar</button></p>` : ''}</section>` : ''}
+    ${appShell ? '' : `<section class="set-sec"><h3>No celular</h3>
+      <p class="muted">Use o menu do navegador e escolha “Adicionar à tela inicial” ou “Instalar aplicativo”. Ele abre em tela cheia, com ícone próprio.</p>
+      <button class="btn sm ${installPrompt ? '' : 'hidden'}" id="ap-install">${icon('download', 15)} Instalar agora</button></section>`}`;
+  if ($('#ab-hash')) $('#ab-hash').onclick = () => copyText(S.installerHash, 'SHA-256 copiado.');
+  if ($('#ab-server')) $('#ab-server').onclick = async () => { const v = await promptDialog('Trocar de servidor', { label: 'Endereço', value: S.serverUrl, placeholder: 'https://…', ok: 'Continuar', maxlength: 200 }); if (v) changeServer(v); };
+  if ($('#ab-server-default')) $('#ab-server-default').onclick = () => changeServer('');
   const ib = $('#ap-install');
-  if (installPrompt) ib.classList.remove('hidden');
-  ib.onclick = async () => {
+  if (ib) ib.onclick = async () => {
     if (!installPrompt) return;
     installPrompt.prompt();
     await installPrompt.userChoice.catch(() => {});
@@ -451,18 +525,33 @@ function settingsAppearance(box) {
 // ---------------- notificações ----------------
 function settingsNotifications(box) {
   const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+  const vol = Math.round(audioEngine.alertVolume * 100);
   box.innerHTML = `<h2>Notificações</h2>
     <section class="set-sec">
-      <label class="switch-row"><span><b>Avisos na área de trabalho</b><small class="muted">Quando alguém te menciona ou manda DM com o app em segundo plano.</small></span>
-        ${perm === 'granted' ? '<span class="gr-chip">ativado</span>' : perm === 'unsupported' ? '<span class="muted small">indisponível</span>' : '<button class="btn sm" id="nt-ask">Permitir</button>'}</label>
-      <p class="muted small">No modo "Não perturbe" nenhum som ou aviso é exibido.</p>
-    </section>`;
-  const ask = $('#nt-ask');
-  if (ask) ask.onclick = () => Notification.requestPermission().then(() => showSettingsTab('notifications'));
+      <label class="switch-row"><span><b>Avisos na área de trabalho</b><small class="muted">Quando alguém te menciona ou manda mensagem direta com o app em segundo plano.${perm === 'denied' ? ' Estão bloqueados nas permissões do site ou do sistema.' : ''}</small></span>
+        ${perm === 'granted' ? `<input type="checkbox" class="switch" id="nt-on" ${notifyOn() ? 'checked' : ''} />` : perm === 'default' ? '<button class="btn sm" id="nt-ask">Permitir</button>' : `<span class="muted small">${perm === 'denied' ? 'bloqueado' : 'indisponível'}</span>`}</label>
+      <label class="switch-row"><span><b>Som de menção e mensagem direta</b><small class="muted">Toca quando você não está vendo a conversa.</small></span><input type="checkbox" class="switch" id="nt-ring" ${audioEngine.ringOn ? 'checked' : ''} /></label>
+      <label class="switch-row"><span><b>Sons da chamada</b><small class="muted">Entrada, saída e microfone mutado.</small></span><input type="checkbox" class="switch" id="nt-call" ${audioEngine.callOn ? 'checked' : ''} /></label>
+    </section>
+    <section class="set-sec"><h3>Volume dos avisos <b id="nt-vol-lbl">${vol}%</b></h3>
+      <input type="range" id="nt-vol" min="0" max="100" step="5" value="${vol}" aria-label="Volume dos avisos" />
+      <button class="btn sm" id="nt-try">${icon('volume-2', 15)} Ouvir</button>
+      <p class="muted small">No modo "Não perturbe" nenhum som ou aviso de mensagem é exibido.</p></section>`;
+  if ($('#nt-ask')) $('#nt-ask').onclick = () => Notification.requestPermission().then(() => showSettingsTab('notifications'));
+  if ($('#nt-on')) $('#nt-on').onchange = (e) => safeSet('dgr_notify', e.target.checked ? '1' : '0');
+  $('#nt-ring').onchange = (e) => audioEngine.setAlerts({ ring: e.target.checked });
+  $('#nt-call').onchange = (e) => audioEngine.setAlerts({ call: e.target.checked });
+  $('#nt-vol').oninput = (e) => { audioEngine.setAlerts({ volume: e.target.value / 100 }); $('#nt-vol-lbl').textContent = e.target.value + '%'; };
+  $('#nt-try').onclick = () => { if (!audioEngine.ringOn) return toast('O som está desligado.', 'error'); audioEngine.playTone('mention'); };
 }
 
 // ---------------- atalhos ----------------
 function keyLabel(code) { return String(code || '').replace(/^Key/, '').replace(/^Digit/, ''); }
+let keyCapture = null;
+function stopKeyCapture() {
+  if (keyCapture) window.removeEventListener('keydown', keyCapture, true);
+  keyCapture = null;
+}
 function settingsKeys(box) {
   box.innerHTML = `<h2>Atalhos</h2>
     <div class="keys">
@@ -474,14 +563,19 @@ function settingsKeys(box) {
     </div>
     <p class="muted small">Clique em um atalho e aperte a nova tecla.</p>`;
   $$('[data-key]').forEach(b => b.onclick = () => {
+    stopKeyCapture();
+    $$('[data-key]').forEach(x => { x.textContent = `${x.dataset.key === 'ptt' ? '' : 'Ctrl + '}${keyLabel(voice.keys[x.dataset.key])}`; });
     b.textContent = 'Aperte uma tecla…';
-    const handler = (e) => {
+    keyCapture = (e) => {
       e.preventDefault();
+      e.stopPropagation();
+      if (['ControlLeft', 'ControlRight'].includes(e.code)) return; // o Ctrl já faz parte do atalho
+      stopKeyCapture();
+      if (e.key === 'Escape') return showSettingsTab('keys');
       voice.keys[b.dataset.key] = e.code;
       safeJsonSet('dgr_keys', voice.keys);
-      window.removeEventListener('keydown', handler, true);
       showSettingsTab('keys');
     };
-    window.addEventListener('keydown', handler, true);
+    window.addEventListener('keydown', keyCapture, true);
   });
 }

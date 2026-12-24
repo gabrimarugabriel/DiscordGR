@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#11372f" />
+  <title>NiteGR — sem conexão</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { min-height: 100%; margin: 0; }
+    body {
+      display: grid; place-items: center; min-height: 100vh; min-height: 100dvh;
+      padding: calc(28px + env(safe-area-inset-top)) 20px calc(28px + env(safe-area-inset-bottom));
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      color: #f6efd9; background: #11372f;
+    }
+    .box { width: 100%; max-width: 360px; display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; }
+    h1 { font-size: 1.6rem; margin: 6px 0 0; font-weight: 800; letter-spacing: -.02em; }
+    p { margin: 0; color: #cbdccd; line-height: 1.5; font-size: 1rem; }
+    .hint { font-size: .86rem; }
+    code { background: #0c2925; padding: 1px 6px; border-radius: 6px; font-size: .9em; }
+    form { width: 100%; display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+    label { text-align: left; font-size: .9rem; font-weight: 600; }
+    input { width: 100%; height: 50px; padding: 0 14px; border-radius: 12px; border: 2px solid #0c2925; background: #0c2925; color: #f6efd9; font: inherit; font-size: 16px; outline: none; }
+    input:focus { border-color: #f5b82e; }
+    button { width: 100%; height: 52px; border: 0; border-radius: 12px; font: inherit; font-weight: 700; font-size: 1.05rem; color: #0f2f28; background: #f5b82e; box-shadow: inset 0 1.5px 0 rgba(255,255,255,.4), inset 0 -2.5px 0 rgba(0,0,0,.18); }
+    button:active { transform: scale(.97); }
+    .error { color: #ffb3a1; font-size: .92rem; min-height: 1.2em; text-align: left; }
+  </style>
+</head>
+<body>
+  <main class="box">
+    <svg width="96" height="96" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="NiteGR"><rect width="512" height="512" rx="104" fill="#f5b82e"/><g><path fill="#12312c" d="M92 416V96H256A164 164 0 0 1 420 260V416H336V260A80 80 0 0 0 176 260V416Z"/><circle cx="256" cy="282" r="40" fill="#ec5b38"/><path fill="#ec5b38" d="M196 416V396A60 60 0 0 1 316 396V416Z"/></g></svg>
+    <h1>Sem conexão com o servidor</h1>
+    <p>Não foi possível abrir o NiteGR agora. Confira sua internet ou digite o endereço do servidor para tentar de novo.</p>
+    <form id="form" novalidate>
+      <label for="url">Endereço do servidor</label>
+      <input id="url" name="url" type="url" inputmode="url" autocomplete="url" autocapitalize="off" spellcheck="false" placeholder="https://discordgr.onrender.com" />
+      <div class="error" id="error" role="alert"></div>
+      <button type="submit">Conectar</button>
+    </form>
+    <p class="hint">No celular, use <code>https://</code> para servidores na internet ou <code>http://IP:3000</code> na mesma rede Wi-Fi.</p>
+  </main>
+  <script>
+    (function () {
+      var DEFAULT = 'https://discordgr.onrender.com';
+      var KEY = 'dgr_ultimo_servidor';
+      var input = document.getElementById('url');
+      var error = document.getElementById('error');
+      var saved = '';
+      try { saved = localStorage.getItem(KEY) || ''; } catch (e) {}
+      input.value = saved || DEFAULT;
+
+      function normalize(value) {
+        var v = String(value || '').trim();
+        if (!v) return '';
+        if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) v = 'https://' + v;
+        var u = new URL(v);
+        if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('protocolo');
+        return u.href;
+      }
+
+      document.getElementById('form').addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        error.textContent = '';
+        var url;
+        try { url = normalize(input.value); } catch (e) { url = ''; }
+        if (!url) { error.textContent = 'Digite um endereço válido, como https://discordgr.onrender.com'; return; }
+        try { localStorage.setItem(KEY, url); } catch (e) {}
+        window.location.href = url;
+      });
+    })();
+  </script>
+</body>
+</html>
