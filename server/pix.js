@@ -8,7 +8,7 @@
 const crypto = require('crypto');
 const { env } = require('./ambiente');
 
-const PIX_KEY = 'bmarinalva234@gmail.com';
+const PIX_KEY = String(env('PIX_CHAVE') || '').trim().slice(0, 77) || 'bmarinalva234@gmail.com'; // quem monta o próprio servidor põe a sua em NITEGR_PIX_CHAVE
 const GUI = 'br.gov.bcb.pix'; // identificador do arranjo Pix, exigido pelo Banco Central
 const ORDER_TTL_MS = 60 * 60 * 1000; // 60 minutos
 

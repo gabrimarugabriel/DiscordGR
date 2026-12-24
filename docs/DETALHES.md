@@ -1,4 +1,4 @@
-# NiteGR 1.0 beta
+# NiteGR: detalhes técnicos
 
 Conversas, chamadas, transmissão de tela, comunidades, loja e planos com Pix.
 
@@ -22,7 +22,7 @@ na primeira vez e a antiga fica intacta. As variáveis antigas `DISCORDGR_*` con
 
 Em Painel ADM > Plataforma, **Baixar backup** guarda contas, mensagens, fotos e anexos num arquivo só, e
 **Restaurar backup** põe tudo de volta (só a conta #1, com a senha). Num servidor sem nenhuma conta, o mesmo botão
-aparece na tela de entrada. No plano grátis do Render, siga [docs/ATUALIZAR-SEM-PERDER.md](docs/ATUALIZAR-SEM-PERDER.md)
+aparece na tela de entrada. No plano grátis do Render, siga [docs/ATUALIZAR-SEM-PERDER.md](ATUALIZAR-SEM-PERDER.md)
 **antes** de cada atualização.
 
 | Variável | Para que serve | Padrão |
@@ -42,7 +42,7 @@ Um QR com chave Pix **não avisa o app** quando alguém paga. O caminho é:
 3. em Painel ADM, você aprova e o plano é liberado.
 
 Liberação automática exige contrato com um provedor de pagamentos (PSP) que envie avisos (webhook).
-Nome do recebedor, cidade e preços ficam no Painel ADM (só a conta #1).
+Nome do recebedor, cidade e preços ficam no Painel ADM (só a conta #1). A chave fica na variável `NITEGR_PIX_CHAVE`.
 
 ## Moderação automática de imagens
 
