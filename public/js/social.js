@@ -266,7 +266,7 @@ async function aceitarPedido(id) {
 
 async function claimDaily() {
   const res = await rpc('daily:claim');
-  if (res.ok) { toast(`+${fmtNum(res.added)} cristais! Sequência de ${res.streak} dia(s).`, 'gem'); audioEngine.playTone('sound-chime'); }
+  if (res.ok) { toast(`+${fmtNum(res.added)} cristais! Sequência de ${res.streak} dia(s).`, 'gem'); audioEngine.playTone('sininho'); }
 }
 
 // Adicionar amigo pelo ID, com prévia de quem é antes de enviar

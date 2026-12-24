@@ -63,11 +63,11 @@ const SHOP_ITEMS = [
   { id: 'bubble-prism', name: 'Prisma', category: 'bubble', rarity: 'epic', price: 7000, icon: 'message-square', grOnly: true, desc: 'Exclusivo GR. Borda com gradiente de prisma.' },
 
   // Sons
-  { id: 'sound-laser', name: 'Laser', category: 'sound', rarity: 'common', price: 800, icon: 'zap', desc: 'Um disparo sintetizado.' },
-  { id: 'sound-alarm', name: 'Alarme', category: 'sound', rarity: 'rare', price: 1400, icon: 'siren', desc: 'Alerta futurista de duas notas.' },
-  { id: 'sound-laugh', name: 'Risada Synth', category: 'sound', rarity: 'rare', price: 2000, icon: 'smile', desc: 'Uma risada eletrônica para zoar na call.' },
-  { id: 'sound-drum', name: 'Ba-dum-tss', category: 'sound', rarity: 'common', price: 1000, icon: 'drum', desc: 'Para aquela piada ruim.' },
-  { id: 'sound-chime', name: 'Sininho', category: 'sound', rarity: 'common', price: 900, icon: 'bell', desc: 'Um acorde brilhante e curto.' },
+  { id: 'sound-laser', name: 'Grilos', category: 'sound', rarity: 'common', price: 800, icon: 'moon', desc: 'Toque durante a chamada e todo mundo ouve.', sound: '/sons/grilos.mp3' },
+  { id: 'sound-alarm', name: 'Suspense', category: 'sound', rarity: 'rare', price: 1400, icon: 'siren', desc: 'Toque durante a chamada e todo mundo ouve.', sound: '/sons/suspense.mp3' },
+  { id: 'sound-laugh', name: 'Pum', category: 'sound', rarity: 'rare', price: 2000, icon: 'wind', desc: 'Toque durante a chamada e todo mundo ouve.', sound: '/sons/pum.mp3' },
+  { id: 'sound-drum', name: 'Rufar de tambor', category: 'sound', rarity: 'common', price: 1000, icon: 'drum', desc: 'Toque durante a chamada e todo mundo ouve.', sound: '/sons/rufar.mp3' },
+  { id: 'sound-chime', name: 'Caixa registradora', category: 'sound', rarity: 'common', price: 900, icon: 'coins', desc: 'Toque durante a chamada e todo mundo ouve.', sound: '/sons/registradora.mp3' },
   // ---------- 3.2: coleção nova ----------
   // Molduras
   { id: 'frame-neon', name: 'Neon Rosa', category: 'frame', rarity: 'rare', price: 4500, icon: 'zap', desc: 'Anel duplo rosa e ciano que pisca como letreiro.' },
@@ -153,14 +153,14 @@ const SHOP_ITEMS = [
   { id: 'np-gr', name: 'Placa GR', category: 'nameplate', rarity: 'legendary', price: 11000, icon: 'gem', grOnly: true, desc: 'Exclusivo GR. Gradiente das cores do GR.' },
 
   // Sons
-  { id: 'sound-coin', name: 'Moedinha', category: 'sound', rarity: 'common', price: 800, icon: 'coins', desc: 'Pegou uma moeda.' },
-  { id: 'sound-boing', name: 'Boing', category: 'sound', rarity: 'common', price: 900, icon: 'smile', desc: 'Mola de desenho animado.' },
-  { id: 'sound-whoosh', name: 'Vush', category: 'sound', rarity: 'common', price: 900, icon: 'wind', desc: 'Passou voando.' },
-  { id: 'sound-tada', name: 'Tcharam', category: 'sound', rarity: 'rare', price: 1500, icon: 'party-popper', desc: 'Para anunciar algo incrível.' },
-  { id: 'sound-fail', name: 'Fracasso', category: 'sound', rarity: 'rare', price: 1500, icon: 'frown', desc: 'O trombone triste: uón, uón, uón...' },
-  { id: 'sound-powerup', name: 'Power-up', category: 'sound', rarity: 'rare', price: 1600, icon: 'zap', desc: 'Subiu de nível.' },
-  { id: 'sound-applause', name: 'Palmas', category: 'sound', rarity: 'rare', price: 1800, icon: 'hand', desc: 'Plateia aplaudindo.' },
-  { id: 'sound-gong', name: 'Gongo', category: 'sound', rarity: 'epic', price: 2500, icon: 'bell', desc: 'Um gongo grave que ecoa.' }
+  { id: 'sound-coin', name: 'Errou', category: 'sound', rarity: 'common', price: 800, icon: 'x', desc: 'Toque durante a chamada e todo mundo ouve.', sound: '/sons/errou.mp3' },
+  { id: 'sound-boing', name: 'Pato', category: 'sound', rarity: 'common', price: 900, icon: 'smile', desc: 'Toque durante a chamada e todo mundo ouve.', sound: '/sons/pato.mp3' },
+  { id: 'sound-whoosh', name: 'Disco riscado', category: 'sound', rarity: 'common', price: 900, icon: 'music', desc: 'Toque durante a chamada e todo mundo ouve.', sound: '/sons/disco.mp3' },
+  { id: 'sound-tada', name: 'Vitória', category: 'sound', rarity: 'rare', price: 1500, icon: 'trophy', desc: 'Toque durante a chamada e todo mundo ouve.', sound: '/sons/vitoria.mp3' },
+  { id: 'sound-fail', name: 'Violino triste', category: 'sound', rarity: 'rare', price: 1500, icon: 'frown', desc: 'Toque durante a chamada e todo mundo ouve.', sound: '/sons/violino.mp3' },
+  { id: 'sound-powerup', name: 'Bum', category: 'sound', rarity: 'rare', price: 1600, icon: 'zap', desc: 'Toque durante a chamada e todo mundo ouve.', sound: '/sons/bum.mp3' },
+  { id: 'sound-applause', name: 'Torcida', category: 'sound', rarity: 'rare', price: 1800, icon: 'users', desc: 'Toque durante a chamada e todo mundo ouve.', sound: '/sons/torcida.mp3' },
+  { id: 'sound-gong', name: 'Batidão', category: 'sound', rarity: 'epic', price: 2500, icon: 'party-popper', desc: 'Toque durante a chamada e todo mundo ouve.', sound: '/sons/batidao.mp3' }
 ];
 
 const BUNDLES = [

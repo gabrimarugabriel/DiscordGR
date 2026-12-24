@@ -16,6 +16,8 @@ services:
         value: "24"
       - key: NODE_ENV
         value: production
+      # IA completa no canal de dúvidas (opcional, tem custo): crie NITEGR_IA_CHAVE no painel do Render,
+      # nunca neste arquivo. Sem ela o Assistente responde no modo simples. Veja docs/DETALHES.md.
       # Com o disco grátis o banco volta vazio, e a primeira conta criada vira dona (#1).
       # Defina NITEGR_CHAVE_DONO no painel do Render (8 a 128 caracteres, com letras e números): os IDs de ADM
       # ficam guardados para quem criar a conta usando essa chave como senha. Troque a senha depois.

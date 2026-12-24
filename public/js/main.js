@@ -149,6 +149,8 @@ function saveLastView() {
 }
 
 function showView(name) {
+  const tela = $(`#view-${name}`);
+  if (tela.classList.contains('hidden')) { tela.classList.add('entrando'); setTimeout(() => tela.classList.remove('entrando'), 700); }
   ['chat', 'home', 'shop', 'gr', 'admin'].forEach(v => $(`#view-${v}`).classList.toggle('hidden', v !== name));
 }
 
@@ -331,7 +333,7 @@ function renderServerSidebar() {
       ${users.length ? `<div class="voice-users">${users.map(v => `
         <div class="voice-user" data-user="${esc(v.uid)}" data-voice-user="${esc(v.uid)}">
           ${avatarHtml(v.uid, 22)}<span>${esc(prof(v.uid).displayName)}</span>
-          ${v.streaming ? '<span class="live">AO VIVO</span>' : ''}
+          ${v.streaming ? '<span class="live">AO VIVO</span>' : ''}${v.camera ? icon('video', 13, 'dim') : ''}
           ${v.deafened ? icon('headphone-off', 13, 'dim') : v.muted ? icon('mic-off', 13, 'dim') : ''}
         </div>`).join('')}</div>` : ''}`;
   };
@@ -905,6 +907,20 @@ document.addEventListener('pointermove', (e) => {
     el.style.setProperty('--my', `${Math.round(ev.clientY - r.top)}px`);
   });
   luzEvento = e;
+}, { passive: true });
+
+// gota de luz no ponto do clique
+document.addEventListener('pointerdown', (e) => {
+  if (document.documentElement.dataset.effects !== 'full' || e.button) return;
+  const el = e.target.closest?.('.btn, .round-btn, .vp-btn, .modelo, .seg, .side-item, .rail-btn, .rail-srv, .tool.send, .passo, .side-equipe, .menu-item');
+  if (!el || el.disabled || getComputedStyle(el).position === 'static') return;
+  const r = el.getBoundingClientRect(), g = document.createElement('i');
+  g.className = 'gota-luz';
+  g.style.setProperty('--gx', `${e.clientX - r.left}px`);
+  g.style.setProperty('--gy', `${e.clientY - r.top}px`);
+  el.classList.add('gota');
+  el.append(g);
+  setTimeout(() => { g.remove(); if (!el.querySelector(':scope > .gota-luz')) el.classList.remove('gota'); }, 600);
 }, { passive: true });
 
 // ---------------- a tela se redesenha o tempo todo: o foco do teclado continua no mesmo lugar ----------------

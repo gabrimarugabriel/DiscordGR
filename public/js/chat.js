@@ -249,7 +249,7 @@ function messageHtml(msg, prev, info) {
   }
   if (msg.forwardedFrom) ref = `<div class="msg-ref fwd">${icon('forward', 13)}<span>Encaminhada · ${esc(msg.forwardedFrom.authorName)}</span></div>`;
   const head = grouped ? '' : `<div class="msg-head">
-      ${bot ? `<span class="uname">${esc(bot.name)}</span><span class="bot-tag">BOT</span>` : nameHtml(msg.authorId, { color: role?.color })}
+      ${bot ? `<span class="uname">${esc(bot.name)}</span><span class="bot-tag">${msg.isIA ? 'IA' : 'BOT'}</span>` : nameHtml(msg.authorId, { color: role?.color })}
       <span class="msg-time" title="${esc(FMT.completo.format(msg.createdAt))}">${esc(fmtStamp(msg.createdAt))}</span>
     </div>`;
   const reactions = Object.entries(msg.reactions || {}).map(([em, users]) =>
@@ -259,7 +259,7 @@ function messageHtml(msg, prev, info) {
   const content = msg.content && !cartao ? `<div class="msg-content ${isEmojiOnly(msg.content) ? 'emoji-only' : ''}">${renderMarkdown(msg.content, mdCtx())}${msg.editedAt ? '<span class="edited">(editada)</span>' : ''}</div>` : '';
   const own = msg.authorId === S.me.id && !msg.isBot;
   const figurinha = figurinhaDe(msg.content);
-  return `<div class="msg ${grouped ? 'grouped' : ''} ${figurinha ? 'com-figurinha' : ''} ${own ? 'own' : ''} ${mentionsMe(msg) ? 'mentioned' : ''} ${msg.pinned ? 'pinned' : ''} ${bubble}" data-mid="${esc(msg.id)}">
+  return `<div class="msg ${grouped ? 'grouped' : ''} ${figurinha ? 'com-figurinha' : ''} ${own ? 'own' : ''} ${msg.isIA ? 'ia' : ''} ${mentionsMe(msg) ? 'mentioned' : ''} ${msg.pinned ? 'pinned' : ''} ${bubble}" data-mid="${esc(msg.id)}">
     <div class="msg-gutter">${grouped ? `<span class="msg-time mini">${fmtTime(msg.createdAt)}</span>` : bot ? `<div class="avatar bot" style="--s:40px">${icon('sparkles', 18)}</div>` : `<span data-user="${esc(msg.authorId)}">${avatarHtml(msg.authorId, 40)}</span>`}</div>
     <div class="msg-body">${ref}${head}${content}
       ${(msg.attachments || []).length ? attachmentsHtml(msg.attachments) : ''}
@@ -331,6 +331,11 @@ function renderMessages({ toBottom = false, keepAnchor = null } = {}) {
   }
   const anchorTop = keepAnchor ? box.scrollHeight - box.scrollTop : null;
   const fresh = paintRows(box, rows);
+  const ultima = cache.list.at(-1); // só a mensagem que acabou de chegar se anima, e uma vez só
+  if (ultima && chat.animada !== ultima.id) {
+    if (chat.animada && Date.now() - ultima.createdAt < 5000) { const linha = fresh.at(-1); if (linha?.dataset?.mid === ultima.id) { linha.classList.add('chegou'); setTimeout(() => linha.classList.remove('chegou'), 1000); } }
+    chat.animada = ultima.id;
+  }
   if (keepAnchor) box.scrollTop = box.scrollHeight - anchorTop;
   else if (toBottom && box.querySelector('.sup-pagina')) box.scrollTop = 0; // boas-vindas e regras se leem do começo
   else if (toBottom || nearBottom) box.scrollTop = box.scrollHeight;
@@ -348,7 +353,7 @@ function channelIntroHtml(info) {
   const suporte = introSuporte(info);
   if (suporte) return suporte;
   if (info.kind === 'group') return `<div class="chan-intro"><div class="intro-ico">${icon('users', 30)}</div><h2>${esc(info.group?.name || 'Grupo')}</h2><p class="muted">Começo do grupo.</p></div>`;
-  return `<div class="chan-intro"><div class="intro-ico">${icon(channelIcon(info.ch), 30)}</div><h2>${esc(info.ch.name)}</h2><p class="muted">${esc(info.ch.topic || 'O canal começa aqui. Puxa uma cadeira.')}</p></div>`;
+  return `<div class="chan-intro"><div class="intro-ico">${icon(channelIcon(info.ch), 30)}</div><h2>${esc(info.ch.name)}</h2><p class="muted">${esc(info.ch.topic || 'O canal começa aqui. Puxa uma cadeira.')}</p>${avisoDaIA(info)}</div>`;
 }
 
 function updateJumpButton() {
@@ -571,7 +576,7 @@ function onTyping({ channelId, uid, on }) {
 function stopTypingOf(uid) { if (S.typing.has(uid)) { clearTimeout(S.typing.get(uid)); S.typing.delete(uid); renderTyping(); } }
 function clearTyping() { for (const t of S.typing.values()) clearTimeout(t); S.typing.clear(); renderTyping(); }
 function renderTyping() {
-  const names = Array.from(S.typing.keys()).map(u => `<b>${esc(prof(u).displayName)}</b>`);
+  const names = Array.from(S.typing.keys()).map(u => `<b>${esc(u === '0' ? traduzir('Assistente') : prof(u).displayName)}</b>`); // só a IA digita como sistema
   $('#typing').innerHTML = !names.length ? '' : `<span class="dots"><i></i><i></i><i></i></span>${names.length > 3 ? 'Várias pessoas estão digitando…' : names.join(', ') + (names.length > 1 ? ' estão digitando…' : ' está digitando…')}`;
 }
 

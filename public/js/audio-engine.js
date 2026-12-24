@@ -20,6 +20,7 @@ class NiteGRAudioEngine {
     this.eqFilters = [];
     this.masterVolume = Number(safeGet('dgr_master_vol') || 1);
     this.deafened = false;
+    this.tocando = new Map();
     this.spatialMode = 'stereo';
     this.peerNodes = new Map();   // socketId -> nó de voz
     this.streamNodes = new Map(); // socketId -> nó de áudio da transmissão de tela
@@ -134,6 +135,7 @@ class NiteGRAudioEngine {
 
   applyMaster() {
     if (this.masterGain) this.masterGain.gain.value = this.deafened ? 0 : this.masterVolume;
+    for (const el of this.tocando.values()) { el.muted = this.deafened; el.volume = Math.min(1, this.masterVolume * 0.8); }
     this.updatePanners();
   }
   setMasterVolume(v) { this.masterVolume = v; safeSet('dgr_master_vol', v); this.applyMaster(); }
@@ -210,13 +212,20 @@ class NiteGRAudioEngine {
     n.gain.gain.value = muted ? 0 : (n.volume ?? Number(safeGet('dgr_stream_vol') || 0.8));
   }
   // som personalizado (itens criados no painel ADM)
-  playUrl(url) {
+  // quem: de quem é o som. Cada pessoa toca um por vez, e dá para parar o de uma só.
+  playUrl(url, quem = '') {
     if (this.deafened) return;
+    this.pararSom(quem);
     const el = new Audio();
     el.crossOrigin = 'anonymous'; // antes do src: depois dele já não vale para este pedido
     el.src = url;
     el.volume = Math.min(1, this.masterVolume * 0.8);
+    this.tocando.set(quem, el);
+    el.onended = el.onerror = () => { if (this.tocando.get(quem) === el) this.tocando.delete(quem); };
     el.play().catch(() => {});
+  }
+  pararSom(quem) {
+    for (const [k, el] of this.tocando) if (quem === undefined || k === quem) { el.pause(); this.tocando.delete(k); }
   }
   detachStreamAudio(socketId) {
     const n = this.streamNodes.get(socketId);
@@ -390,73 +399,7 @@ class NiteGRAudioEngine {
         });
         break;
       }
-      case 'sound-laser': { const o = osc(1400, 'sawtooth'); o.frequency.exponentialRampToValueAtTime(120, now + 0.35); env(out, 0.18, 0.38); play(o, 0.38); break; }
-      case 'sound-alarm': { const o = osc(750, 'square'); o.frequency.setValueAtTime(980, now + 0.15); o.frequency.setValueAtTime(750, now + 0.3); o.frequency.setValueAtTime(980, now + 0.45); env(out, 0.1, 0.6); play(o, 0.6); break; }
-      case 'sound-laugh': { const o = osc(500, 'triangle'); [500, 420, 480, 380, 440, 360].forEach((f, i) => o.frequency.setValueAtTime(f, now + i * 0.08)); env(out, 0.2, 0.5); play(o, 0.5); break; }
-      case 'sound-drum': {
-        [0, 0.16, 0.32].forEach((t, i) => {
-          const g = c.createGain(); g.connect(this.masterGain);
-          if (i < 2) { const o = c.createOscillator(); o.frequency.setValueAtTime(i ? 180 : 110, now + t); o.frequency.exponentialRampToValueAtTime(50, now + t + 0.12); g.gain.setValueAtTime(0.3, now + t); g.gain.exponentialRampToValueAtTime(0.001, now + t + 0.15); o.connect(g); o.start(now + t); o.stop(now + t + 0.16); }
-          else { const len = c.sampleRate * 0.4, buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0); for (let k = 0; k < len; k++) d[k] = (Math.random() * 2 - 1) * (1 - k / len); const s = c.createBufferSource(); s.buffer = buf; const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 6000; s.connect(hp); hp.connect(g); g.gain.setValueAtTime(0.25, now + t); s.start(now + t); }
-        });
-        break;
-      }
-      case 'sound-chime': { [1046, 1318, 1568].forEach((f, i) => { const o = osc(f, 'sine'); const g = c.createGain(); g.connect(this.masterGain); g.gain.setValueAtTime(0.0001, now + i * 0.07); g.gain.exponentialRampToValueAtTime(0.1, now + i * 0.07 + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.07 + 0.6); o.connect(g); o.start(now + i * 0.07); o.stop(now + i * 0.07 + 0.62); }); break; }
-      case 'sound-coin': { const o = osc(988, 'square'); o.frequency.setValueAtTime(1319, now + 0.08); env(out, 0.09, 0.38); play(o, 0.38); break; }
-      case 'sound-boing': { const o = osc(180, 'sine'); o.frequency.exponentialRampToValueAtTime(620, now + 0.12); o.frequency.exponentialRampToValueAtTime(240, now + 0.5); const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 22; lg.gain.value = 40; lfo.connect(lg); lg.connect(o.frequency); lfo.start(now); lfo.stop(now + 0.6); env(out, 0.22, 0.58); play(o, 0.58); break; }
-      case 'sound-whoosh': {
-        const len = c.sampleRate * 0.6, buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
-        for (let k = 0; k < len; k++) d[k] = Math.random() * 2 - 1;
-        const src = c.createBufferSource(); src.buffer = buf;
-        const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.2; bp.frequency.setValueAtTime(300, now); bp.frequency.exponentialRampToValueAtTime(3500, now + 0.3); bp.frequency.exponentialRampToValueAtTime(600, now + 0.58);
-        const g = c.createGain(); g.connect(this.masterGain); g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.35, now + 0.25); g.gain.exponentialRampToValueAtTime(0.0001, now + 0.58);
-        src.connect(bp); bp.connect(g); src.start(now); src.stop(now + 0.6);
-        break;
-      }
-      case 'sound-tada': {
-        [[523, 0], [659, 0.09], [784, 0.18], [1046, 0.27]].forEach(([f, t], i) => {
-          const o = c.createOscillator(); o.type = i === 3 ? 'sawtooth' : 'triangle'; o.frequency.value = f;
-          const g = c.createGain(); g.connect(this.masterGain);
-          const dur = i === 3 ? 0.9 : 0.16;
-          g.gain.setValueAtTime(0.0001, now + t); g.gain.exponentialRampToValueAtTime(0.12, now + t + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, now + t + dur);
-          o.connect(g); o.start(now + t); o.stop(now + t + dur + 0.02);
-        });
-        break;
-      }
-      case 'sound-fail': {
-        [[392, 0, 0.32], [370, 0.36, 0.32], [349, 0.72, 0.32], [330, 1.08, 0.9]].forEach(([f, t, dur], i) => {
-          const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(f, now + t);
-          if (i === 3) { const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 6; lg.gain.value = 9; lfo.connect(lg); lg.connect(o.frequency); lfo.start(now + t); lfo.stop(now + t + dur); }
-          const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(500, now + t); lp.frequency.linearRampToValueAtTime(1500, now + t + 0.08); lp.frequency.linearRampToValueAtTime(600, now + t + dur);
-          const g = c.createGain(); g.connect(this.masterGain);
-          g.gain.setValueAtTime(0.0001, now + t); g.gain.exponentialRampToValueAtTime(0.14, now + t + 0.04); g.gain.exponentialRampToValueAtTime(0.0001, now + t + dur);
-          o.connect(lp); lp.connect(g); o.start(now + t); o.stop(now + t + dur + 0.02);
-        });
-        break;
-      }
-      case 'sound-powerup': { const o = osc(262, 'square'); [262, 330, 392, 523, 659, 784, 1046].forEach((f, i) => o.frequency.setValueAtTime(f, now + i * 0.06)); env(out, 0.08, 0.5); play(o, 0.5); break; }
-      case 'sound-applause': {
-        for (let i = 0; i < 26; i++) {
-          const t = now + Math.random() * 1.1;
-          const len = Math.floor(c.sampleRate * 0.03), buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
-          for (let k = 0; k < len; k++) d[k] = (Math.random() * 2 - 1) * Math.pow(1 - k / len, 3);
-          const src = c.createBufferSource(); src.buffer = buf;
-          const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1200 + Math.random() * 1800; bp.Q.value = 0.8;
-          const g = c.createGain(); g.gain.value = 0.25 + Math.random() * 0.2; g.connect(this.masterGain);
-          src.connect(bp); bp.connect(g); src.start(t);
-        }
-        break;
-      }
-      case 'sound-gong': {
-        [[110, 0.22], [164, 0.12], [233, 0.08], [311, 0.05], [420, 0.03]].forEach(([f, peak]) => {
-          const o = c.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(f * 1.02, now); o.frequency.exponentialRampToValueAtTime(f, now + 0.4);
-          const g = c.createGain(); g.connect(this.masterGain);
-          g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(peak, now + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, now + 2.6);
-          o.connect(g); o.start(now); o.stop(now + 2.7);
-        });
-        break;
-      }
-      default: { const o = osc(360, 'sawtooth'); o.frequency.setValueAtTime(365, now + 0.1); env(out, 0.16, 0.42); play(o, 0.42); }
+      case 'sininho': { [1046, 1318, 1568].forEach((f, i) => { const o = osc(f, 'sine'); const g = c.createGain(); g.connect(this.masterGain); g.gain.setValueAtTime(0.0001, now + i * 0.07); g.gain.exponentialRampToValueAtTime(0.1, now + i * 0.07 + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.07 + 0.6); o.connect(g); o.start(now + i * 0.07); o.stop(now + i * 0.07 + 0.62); }); break; }
     }
   }
 }

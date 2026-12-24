@@ -357,7 +357,7 @@ function renderGR() {
     const t = tiers[b.dataset.grBuy];
     if (await confirmDialog(`Ativar ${t.name}`, `Usar ${fmtNum(t.price)} cristais para 30 dias de ${t.name}?`, { ok: 'Ativar' })) {
       const r = await rpc('gr:buy', { tier: t.id });
-      if (r.ok) audioEngine.playTone('sound-chime');
+      if (r.ok) audioEngine.playTone('sininho');
     }
   });
   view.querySelectorAll('[data-gr-gift]').forEach(b => b.onclick = () => {
@@ -389,10 +389,9 @@ function renderGR() {
 }
 
 // ---------------- itens personalizados (criados no painel ADM) ----------------
-function playItemSound(id) {
-  const item = shopItem(id);
-  if (item?.sound) audioEngine.playUrl(asset(item.sound));
-  else audioEngine.playTone(id);
+function playItemSound(id, quem) {
+  const som = id === 'sound-free' ? '/sons/corneta.mp3' : shopItem(id)?.sound;
+  if (som) audioEngine.playUrl(asset(som), quem);
 }
 
 const cssUrl = (u) => `url("${String(asset(u)).replace(/["\\\n]/g, '')}")`;

@@ -17,6 +17,10 @@ A numeração recomeçou em 1.0 na primeira versão aberta para todo mundo. Por 
 
 Ainda não faz parte de uma versão lançada.
 
+- **Câmera nas chamadas:** mostre o rosto nas salas de voz e nas ligações, pelo celular ou pela webcam do PC. No celular dá para virar entre a câmera da frente e a de trás.
+- **Sons novos e os seus:** os sons da chamada foram trocados por 14 novos (grilos, suspense, torcida, batidão…). Agora dá para colocar o seu próprio som ou música em MP3, WAV, OGG ou M4A: até 20 sons de 15 MB, salvos na conta. Quem já tinha comprado um som antigo ficou com o novo que entrou no lugar.
+- **Assistente (IA) no suporte:** escreva sua dúvida em **dúvidas** ou **ajuda-com-erros** e ele responde na hora. Funciona de graça com as respostas do próprio NiteGR. Com uma chave da Anthropic, o Claude escreve as respostas ([como ligar](docs/DETALHES.md#assistente-ia)).
+- **Visual mais limpo:** uma cor de destaque só, fundos calmos e menos coisa disputando atenção. Os efeitos continuam, e há novos: a luz que se espalha no clique, a mensagem que chega deslizando e os cartões que entram em sequência.
 - **Transmitir a tela do iPhone:** entre em uma chamada e toque em **Tela**. Mostra qualquer aplicativo, com o som dele, em até 60 quadros por segundo na resolução do próprio iPhone. Esse é o máximo que a Apple permite.
 - Precisa do `NiteGR-iPhone.ipa` novo, da pasta [`download`](download), e do servidor atualizado.
 - Se as vozes da chamada entrarem no som da transmissão, o NiteGR desliga esse som e avisa, para ninguém ouvir a própria voz.

@@ -227,6 +227,50 @@ const resumo = (m) => `volume ouvido ${m.a.som.toFixed(3)}/${m.b.som.toFixed(3)}
       ver('tela: parar tira o vídeo do outro', await b.ate(`!document.querySelector('#stage-grid .tile')`, 4000) && await a.ate(`!document.querySelector('#stage-grid .tile')`, 4000));
     }
 
+    if (quero('camera')) {
+      console.log('\ncâmera');
+      await entrar(a); await entrar(b); await ligados(a); await ligados(b);
+      const vendo = (p, q = '.tile.camera:not(#tile-cam-local)') => p.ate(`document.querySelector('#stage-grid ${q} video')?.videoWidth > 0`);
+      await a.run('alternarCamera()');
+      ver('câmera: B vê A, com o nome certo', await vendo(b) && await b.run(`document.querySelector('.tile.camera').dataset.uid === '${caio.id}'`));
+      ver('câmera: A se vê espelhado', await vendo(a, '#tile-cam-local.espelho'));
+      ver('câmera: B sabe pela lista da sala', await b.run(`S.voiceStates['${SALA}'].find(u => u.uid === '${caio.id}').camera`));
+      await b.run('alternarCamera()');
+      ver('câmera: os dois se veem', await vendo(a) && await vendo(b));
+      let m = await medir(a, b);
+      ver('câmera: imagem e voz nos dois sentidos', doisLados(m) && m.a.quadros > 15 && m.b.quadros > 15, `${m.a.quadros} e ${m.b.quadros} quadros`);
+      await a.run(`startScreenShare({ quality: QUALITIES[0], audio: false })`);
+      ver('câmera e tela juntas, sem trocar uma pela outra', await vendo(b, '.tile:not(.camera)') && await vendo(b) && await b.run(`document.querySelectorAll('#stage-grid .tile').length === 3`));
+      await b.foto('cameras');
+      await a.run('stopScreenShare()');
+      ver('parar a tela deixa a câmera', await b.ate(`document.querySelectorAll('#stage-grid .tile').length === 2`, 4000) && await vendo(b));
+      await a.run('virarCamera()'); m = await medir(a, b, 1500);
+      ver('câmera: virar não interrompe', m.b.quadros > 8 && await vendo(b), `${m.b.quadros} quadros`);
+      await a.run('desligarCamera()');
+      ver('câmera: desligar tira a imagem e apaga a luz', await b.ate(`!document.querySelector('#stage-grid .tile.camera:not(#tile-cam-local)')`, 4000) && await a.run('!camera.minha'));
+      await a.run('alternarCamera()');
+      ver('câmera: liga de novo', await vendo(b));
+      await b.run('leaveVoice()'); await wait(500); await entrar(b); await ligados(b);
+      ver('câmera: quem chega depois já vê', await vendo(b));
+      await b.run('alternarCamera()'); await vendo(a);
+      await b.run('void S.socket.io.engine.close()');
+      ver('câmera: volta depois de uma queda', await b.ate(`voice.channelId === '${SALA}' && camera.minha && !camera.guardada`, 15000) && await ligados(b) && await vendo(a) && await vendo(b));
+      const tocando = (p, quem) => p.ate(`(() => { const s = audioEngine.tocando.get('${caio.id}'); return !!s && s.src.includes('${quem}') && s.currentTime > 0.05; })()`, 5000);
+      await a.run(`rpc('voice:soundboard', { soundId: 'sound-free' })`);
+      ver('sons: a corneta toca para o outro', await tocando(b, 'corneta.mp3'));
+      await wait(3200);
+      await a.run(`fetch('/sons/batidao.mp3').then(r => r.blob()).then(f => guardarMeuSom(new File([f], 'Minha música.mp3'), document.querySelector('#vp-sound').getBoundingClientRect()))`);
+      ver('sons: o meu aparece na lista', await a.ate(`document.querySelector('.sb-meu span')?.textContent === 'Minha música'`, 5000));
+      await a.foto('meus-sons');
+      await a.run(`document.querySelector('.sb-meu .sb-item').click()`);
+      ver('sons: o meu toca para o outro', await tocando(b, '/uploads/'));
+      await a.run(`document.querySelector('[data-act="som-parar"]').click()`);
+      ver('sons: parar vale para todos', await b.ate('audioEngine.tocando.size === 0', 3000));
+      await a.run('closePop()');
+      await a.run('leaveVoice()'); await b.run('leaveVoice()');
+      ver('câmera: sair fecha tudo', await a.run('!camera.minha && !camera.fluxos.size && !document.querySelector("#stage-grid .tile")'));
+    }
+
     if (quero('queda')) {
       console.log('\nquedas e conexões difíceis');
       await entrar(a); await entrar(b); await ligados(a); await ligados(b);
@@ -418,6 +462,11 @@ const resumo = (m) => `volume ouvido ${m.a.som.toFixed(3)}/${m.b.som.toFixed(3)}
       await z.run('delete window.Capacitor; true');
       await z.run('abrirChamada()'); await wait(300);
       ver('iphone: a voz sai pelo elemento de áudio', await z.run(`[...audioEngine.peerNodes.values()].every(n => n.direct && !n.keep.muted && !n.keep.paused)`));
+      await z.run('alternarCamera()'); await b.run('alternarCamera()');
+      ver('iphone: a câmera do outro enche a tela e a minha fica no canto', await z.ate(`document.querySelector('#chamada.com-video video.ch-outro')?.videoWidth > 0 && document.querySelector('#chamada video.ch-eu')?.videoWidth > 0`, 8000));
+      ver('iphone: o PC vê a câmera do celular', await b.ate(`document.querySelector('#stage-grid .tile.camera:not(#tile-cam-local) video')?.videoWidth > 0`, 8000));
+      await z.foto('iphone-camera'); await b.foto('pc-camera');
+      await z.run('desligarCamera()'); await b.run('desligarCamera()');
       ver('iphone: aviso de fala funciona', await z.ate(`audioEngine.speaking.has('${duda.id}')`, 4000));
       await z.run('toggleDeafen()');
       ver('iphone: desativar áudio cala o elemento', await z.run(`[...audioEngine.peerNodes.values()].every(n => n.keep.muted)`));
