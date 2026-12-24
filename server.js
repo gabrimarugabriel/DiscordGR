@@ -16,6 +16,8 @@ const moderation = require('./server/moderation');
 const pix = require('./server/pix');
 const { normIp, clientIp, redeIp, cota, limparCotas, limitarPacote, aliviar } = require('./server/protecao');
 const restauracao = require('./server/restauracao');
+const limpezaDeAnexos = require('./server/limpeza');
+const saidaDeConta = require('./server/conta');
 
 const database = require('./server/database');
 
@@ -250,9 +252,11 @@ app.get(['/js/socket.io.min.js', '/node_modules/socket.io-client/dist/socket.io.
   res.sendFile(file, { dotfiles: 'allow', ...(daVersaoAtual(req) ? { maxAge: '365d', immutable: true } : {}) });
 });
 
+// conta apagada vira só um cartão com nome genérico: não entra, não é achada e não conta
+const contaViva = (id) => { const u = db.users[id]; return u && !u.apagada ? u : null; };
 function sessionUser(token) {
   const s = db.sessions[store.sha256(String(token || ''))];
-  if (!s || s.expiresAt < Date.now() || !db.users[s.uid]) return null;
+  if (!s || s.expiresAt < Date.now() || !contaViva(s.uid)) return null;
   return db.users[s.uid];
 }
 function userFromBearer(req) {
@@ -380,7 +384,7 @@ app.post('/api/upload', (req, res) => {
 app.get('/uploads/:id', (req, res) => {
   const id = String(req.params.id);
   const meta = db.uploads[id];
-  if (!/^[0-9a-f]{24}$/.test(id) || !meta) return res.status(404).end();
+  if (!/^[0-9a-f]{24}$/.test(id) || !meta || meta.semUso) return res.status(404).end();
   const file = store.uploadPath(id);
   if (!file) return res.status(404).end();
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -450,6 +454,7 @@ function trocarBanco(novo, resumo, { vazio }) {
   }
   if (!Array.isArray(novo.meta.extraAdmins)) novo.meta.extraAdmins = [];
   novo.meta.backupBaixadoEm = resumo.ultimaAtividade || 0;
+  saidaDeConta.levarPedidos(db, novo);
   novo.adminLog.unshift({ id: msgId(), actorId: '1', action: `Restaurou um backup (${resumo.contas} contas, ${resumo.mensagens} mensagens)`, targetId: null, createdAt: now() });
 
   const bans = novo.platformBans;
@@ -513,8 +518,8 @@ restauracao.rotas(app, {
 
 // prova guardada pela moderação automática (só ADMs)
 app.get('/api/admin/evidence/:id', (req, res) => {
-  //Bearer é o preferido; ?t= continua funcionando para clientes antigos.
-  const u = sessionUser(req.query.t) || userFromBearer(req);
+  // Bearer é o preferido; ?t= só existe para apps antigos, porque a chave da sessão fica no endereço
+  const u = userFromBearer(req) || sessionUser(req.query.t);
   if (!u || !isPlatformAdmin(u.id)) return res.status(403).end();
   const flag = db.flags.find(f => f.id === String(req.params.id));
   const file = flag && store.uploadPath(path.join('quarentena', flag.id));
@@ -523,6 +528,8 @@ app.get('/api/admin/evidence/:id', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.sendFile(file, { dotfiles: 'allow' });
 });
+
+app.get('/api/minha-conta', (req, res) => conta.rota(req, res));
 
 // ---------- versão do app (sistema de atualização) ----------
 // Muda quando o conteúdo da interface muda (não só a data dos arquivos)
@@ -834,8 +841,9 @@ function publicProfile(u) {
     gr: grTier(u),
     isCreator: !!u.isCreator,
     level: levelFromXp(u.xp),
-    createdAt: u.createdAt || 0,
-    profileColors: tierInfo(u).customTheme ? u.profileColors : null
+    createdAt: u.apagada ? 0 : u.createdAt || 0,
+    profileColors: tierInfo(u).customTheme ? u.profileColors : null,
+    ...(u.apagada ? { apagada: true } : {})
   };
 }
 
@@ -1017,6 +1025,27 @@ async function checkImage(u, source, { kind = 'imagem', file = null, mime = 'ima
   scheduleSave();
   return { error: `Imagem bloqueada pela moderação automática (${what}).` };
 }
+
+// ====================== ANEXOS SEM USO E CONTAS APAGADAS ======================
+const limpeza = limpezaDeAnexos.criar(db, { gravar: () => flushNow('anexos'), salvarDepois: scheduleSave });
+const soltarAnexos = (mensagens) => limpeza.soltar((mensagens || []).flatMap(m => [m.attachments, m.content?.includes('/uploads/') ? m.content : '']));
+const conta = saidaDeConta.criar(db, {
+  equipe: isPlatformAdmin, limpeza,
+  usuario: (req) => { const u = userFromBearer(req); return u && !activeBan({ uid: u.id, ip: ipOf(req) }) ? u : null; },
+  marcar: (canal, id) => persist.markMessage(canal, id),
+  gravar: () => flushNow('conta apagada'),
+  avisar(uid, { pessoas, servidores, grupos, apagou }) {
+    for (const [k, t] of expiredTickets) if (t.uid === uid) expiredTickets.delete(k);
+    pushProfile(uid);
+    if (apagou) emitToAll('messages:purged', { uid });
+    for (const id of pessoas) pushMe(id);
+    for (const srv of servidores) { addAudit(srv, uid, 'Saiu do servidor'); srv.auditLog[0].actorName = saidaDeConta.NOME; pushServer(srv); }
+    for (const g of grupos) {
+      for (const id of g.members) emitToUser(id, 'groups:update', db.groups.filter(x => x.members.includes(id)));
+      systemMessage(resolveChannel(g.id), 'Uma pessoa apagou a conta e saiu do grupo.');
+    }
+  }
+});
 
 // ====================== CATÁLOGO DA LOJA (itens fixos + itens criados pelos ADMs) ======================
 function allItems() {
@@ -1232,6 +1261,7 @@ function writeError(uid, ctx) {
   if (ctx.kind === 'dm') {
     const other = ctx.members.find(m => m !== uid);
     const me = db.users[uid], them = db.users[other];
+    if (them.apagada) return 'Esta conta foi apagada. Você ainda pode ler a conversa.';
     if (me.blocked.includes(other)) return 'Você bloqueou esta pessoa. Desbloqueie para conversar.';
     if (them.blocked.includes(uid)) return 'Não é possível enviar mensagens para esta pessoa.';
     if (!me.friends.includes(other) && !sharesServer(uid, other)) return 'Vocês precisam ser amigos ou estar no mesmo servidor.';
@@ -1283,6 +1313,7 @@ function attachmentsFrom(uid, list) {
     const id = str(a?.id, 40);
     const meta = db.uploads[id];
     if (!meta || meta.ownerId !== uid) continue;
+    delete meta.semUso; // voltou a ser usado
     out.push({ id, name: meta.name, type: meta.mime, size: meta.size, isSpoiler: !!a.isSpoiler, isVoice: !!a.isVoice });
   }
   return out;
@@ -1571,6 +1602,7 @@ io.on('connection', (socket) => {
     // no máximo 40 sessões por conta: as paradas há mais tempo saem
     const mine = Object.entries(db.sessions).filter(([, s]) => s.uid === uid).sort((a, b) => b[1].lastSeen - a[1].lastSeen);
     for (const [k] of mine.slice(39)) delete db.sessions[k];
+    conta.cancelar(uid); // voltou dentro do prazo: a conta não é mais apagada
     db.sessions[store.sha256(token)] = { uid, createdAt: now(), lastSeen: now(), expiresAt: now() + SESSION_TTL, device: ua, ip };
     return token;
   }
@@ -1750,7 +1782,7 @@ io.on('connection', (socket) => {
 
   function findLoginUser(identifier) {
     const id = parseId(identifier);
-    if (id && db.users[id]) return db.users[id];
+    if (id && db.users[id]) return contaViva(id);
     const legacy = str(identifier, 60).trim().replace(/^@/, '').toLowerCase();
     return legacy ? Object.values(db.users).find(u => u.legacyUsername && u.legacyUsername.toLowerCase() === legacy) || null : null;
   }
@@ -1796,7 +1828,8 @@ io.on('connection', (socket) => {
     const key = str(data.ticket, 64);
     const t = expiredTickets.get(key);
     if (!t || t.exp < now()) return fail('Este pedido expirou. Entre de novo.');
-    const u = db.users[t.uid];
+    const u = contaViva(t.uid);
+    if (!u) return fail('Este pedido expirou. Entre de novo.');
     const banned = banCheck(u.id);
     if (banned) return banned;
     const pw = setPassword(u, data.mode === 'temp' ? 'temp' : 'fixed', data.newPassword);
@@ -1811,7 +1844,7 @@ io.on('connection', (socket) => {
     const idText = parseId(data.id) || str(data.id, 20);
     const lock = checkLock('rec:' + idText);
     if (lock) return fail(lock);
-    const u = db.users[idText];
+    const u = contaViva(idText);
     const code = str(data.code, 20).toUpperCase().replace(/[^A-Z0-9]/g, '');
     const entry = u && (u.recoveryCodes || []).find(c => !c.used && c.hash === store.sha256(code));
     { const banned = entry && banCheck(u.id); if (banned) return banned; }
@@ -1937,6 +1970,15 @@ io.on('connection', (socket) => {
     scheduleSave();
   });
 
+  on('account:delete', (data, me) => {
+    const no = conta.impedimento(me) || passwordError(me, data.password) || (me.totp?.enabled ? totpError(me, data.totp) : null);
+    if (no) return fail(no);
+    const apagarEm = conta.pedir(me, data.apagarMensagens);
+    kickRevokedSockets(me.id, socket.id);
+    setTimeout(() => socket.disconnect(true), 300); // depois de a resposta sair
+    return ok({ apagarEm });
+  }, { limit: 5, flush: true });
+
   // ---------------- PERFIL ----------------
   on('profile:update', async (data, me) => {
     if (data.displayName !== undefined) {
@@ -1953,10 +1995,12 @@ io.on('connection', (socket) => {
       me.richPresence = game ? { game, startedAt: me.richPresence?.game === game ? me.richPresence.startedAt : now() } : null;
     }
     if (data.friendRequests !== undefined && ['everyone', 'mutual', 'none'].includes(data.friendRequests)) me.settings.friendRequests = data.friendRequests;
+    if (data.imagensDeFora !== undefined) me.settings.imagensDeFora = !!data.imagensDeFora;
     if (data.profileColors !== undefined) {
       if (data.profileColors === null) me.profileColors = null;
       else if (tierInfo(me).customTheme && Array.isArray(data.profileColors) && data.profileColors.length === 2 && data.profileColors.every(isHex)) me.profileColors = data.profileColors;
     }
+    const imagensDeAntes = [me.avatar, me.banner];
     for (const field of ['avatar', 'banner']) {
       if (data[field] === undefined || data[field] === null) continue;
       if (data[field] === '') { me[field] = ''; continue; }
@@ -1970,6 +2014,7 @@ io.on('connection', (socket) => {
       if (saved.error) return fail(saved.error);
       me[field] = saved.url;
     }
+    limpeza.soltar(...imagensDeAntes);
     scheduleSave();
     pushMe(me.id);
     pushProfile(me.id);
@@ -1983,7 +2028,7 @@ io.on('connection', (socket) => {
 
   on('user:note', (data, me) => {
     const t = parseId(data.targetId);
-    if (!t || !db.users[t]) return fail('Usuário não encontrado.');
+    if (!t || !contaViva(t)) return fail('Usuário não encontrado.');
     const note = str(data.note, 200).trim();
     if (note) me.notes[t] = note; else delete me.notes[t];
     scheduleSave();
@@ -2007,7 +2052,7 @@ io.on('connection', (socket) => {
   // ---------------- AMIGOS (por ID) ----------------
   on('friends:lookup', (data, me) => {
     const id = parseId(data.id);
-    if (!id || !db.users[id]) return fail('Nenhuma conta com esse ID.');
+    if (!id || !contaViva(id)) return fail('Nenhuma conta com esse ID.');
     if (id === me.id) return fail('Esse é o seu próprio ID.');
     return ok({ profile: publicProfile(db.users[id]) });
   }, { limit: 30 });
@@ -2027,7 +2072,7 @@ io.on('connection', (socket) => {
 
   on('friends:request', (data, me) => {
     const id = parseId(data.id);
-    const target = id && db.users[id];
+    const target = id && contaViva(id);
     if (!target) return fail('Nenhuma conta com esse ID.');
     if (id === me.id) return fail('Você não pode adicionar a si mesmo.');
     if (me.friends.includes(id)) return fail('Vocês já são amigos.');
@@ -2131,7 +2176,7 @@ io.on('connection', (socket) => {
     if (!g || !g.members.includes(me.id)) return fail('Grupo não encontrado.');
     const before = [...g.members];
     g.members = g.members.filter(x => x !== me.id);
-    if (!g.members.length) { db.groups = db.groups.filter(x => x !== g); delete db.messages[g.id]; }
+    if (!g.members.length) { db.groups = db.groups.filter(x => x !== g); soltarAnexos(db.messages[g.id]); delete db.messages[g.id]; }
     else {
       if (g.ownerId === me.id) g.ownerId = g.members[0];
       systemMessage(resolveChannel(g.id), `**${me.displayName}** saiu do grupo.`);
@@ -2370,6 +2415,7 @@ io.on('connection', (socket) => {
     const isMod = ctx.kind === 'server' && hasPerm(ctx.srv, me.id, 'MANAGE_MESSAGES');
     if (!isAuthor && !isMod) return fail('Você precisa da permissão "Gerenciar mensagens".');
     db.messages[ctx.id] = db.messages[ctx.id].filter(m => m.id !== msg.id);
+    limpeza.soltar(msg.attachments, msg.content);
     if (ctx.kind === 'server' && !isAuthor) addAudit(ctx.srv, me.id, `Apagou uma mensagem de ${msg.isBot ? msg.botName : db.users[msg.authorId]?.displayName || 'alguém'}`);
     scheduleSave();
     deliver(ctx, 'message:deleted', { channelId: ctx.id, messageId: msg.id });
@@ -2715,6 +2761,7 @@ io.on('connection', (socket) => {
       srv.name = name;
     }
     if (data.icon !== undefined && data.icon !== null) {
+      const iconeDeAntes = srv.icon;
       if (data.icon === '') srv.icon = '';
       else {
         const parsed = store.dataUrlToBuffer(data.icon);
@@ -2725,6 +2772,7 @@ io.on('connection', (socket) => {
         if (saved.error) return fail(saved.error);
         srv.icon = saved.url;
       }
+      limpeza.soltar(iconeDeAntes);
     }
     addAudit(srv, me.id, 'Atualizou as informações do servidor');
     scheduleSave();
@@ -2736,7 +2784,9 @@ io.on('connection', (socket) => {
     if (error) return fail(error);
     if (srv.id === 'srv-geral') return fail('O servidor principal não pode ser excluído.');
     if (srv.ownerId !== me.id) return fail('Só quem criou o servidor pode excluí-lo.');
+    limpeza.soltar(srv.icon);
     for (const ch of srv.channels) {
+      soltarAnexos(db.messages[ch.id]);
       delete db.messages[ch.id];
       for (const sid of Array.from(voiceRooms.get(ch.id)?.keys() || [])) { const s = io.sockets.sockets.get(sid); if (s) leaveVoice(s); }
     }
@@ -2765,6 +2815,7 @@ io.on('connection', (socket) => {
     const to = parseId(data.toId);
     if (srv.ownerId !== me.id) return fail('Só quem é dono pode transferir.');
     if (!to || !srv.members[to] || to === me.id) return fail('A pessoa precisa ser membro do servidor.');
+    if (db.users[to]?.apagarEm) return fail('Não dá para passar o servidor para esta conta agora.');
     srv.ownerId = to;
     addAudit(srv, me.id, `Transferiu o servidor para ${db.users[to].displayName}`);
     scheduleSave();
@@ -2930,7 +2981,7 @@ io.on('connection', (socket) => {
     const target = parseId(data.targetId);
     srv.bans = srv.bans.filter(x => x !== target);
     addAudit(srv, me.id, `Removeu o banimento de ${db.users[target]?.displayName || '#' + target}`);
-    if (srv.id === 'srv-geral' && db.users[target]) addMember(srv, target);
+    if (srv.id === 'srv-geral' && contaViva(target)) addMember(srv, target);
     scheduleSave(); pushServer(srv, [target]);
   });
 
@@ -2995,6 +3046,7 @@ io.on('connection', (socket) => {
     if (!ch || !canViewChannel(srv, ch, me.id)) return fail('Canal não encontrado.');
     for (const sid of Array.from(voiceRooms.get(ch.id)?.keys() || [])) { const s = io.sockets.sockets.get(sid); if (s) leaveVoice(s); }
     srv.channels = srv.channels.filter(c => c !== ch);
+    soltarAnexos(db.messages[ch.id]);
     delete db.messages[ch.id];
     addAudit(srv, me.id, `Excluiu o canal ${ch.name}`);
     scheduleSave(); pushServer(srv);
@@ -3139,6 +3191,7 @@ io.on('connection', (socket) => {
     const id = parseId(data.id);
     const u = id && db.users[id];
     if (!u) return { error: 'Nenhuma conta com esse ID.' };
+    if (u.apagada) return { error: 'Esta conta foi apagada pela própria pessoa.' };
     if (!allowSelf && id === me.id) return { error: 'Você não pode fazer isso com a sua própria conta.' };
     if (id !== me.id && isPlatformAdmin(id) && (id === '1' || me.id !== '1')) return { error: 'Só o criador (#1) pode fazer isso com outro ADM, e ninguém mexe no #1.' };
     return { u };
@@ -3150,7 +3203,7 @@ io.on('connection', (socket) => {
     let msgCount = 0;
     for (const list of Object.values(db.messages)) msgCount += list.length;
     const uploadsBytes = Object.values(db.uploads).reduce((a, x) => a + (x.size || 0), 0);
-    const users = Object.values(db.users);
+    const users = Object.values(db.users).filter(u => !u.apagada);
     return ok({
       stats: {
         users: users.length,
@@ -3182,6 +3235,7 @@ io.on('connection', (socket) => {
     const id = parseId(data.id);
     const u = id && db.users[id];
     if (!u) return fail('Nenhuma conta com esse ID.');
+    if (u.apagada) return fail('Esta conta foi apagada pela própria pessoa.');
     if (isPlatformAdmin(id)) return fail(`${u.displayName} #${id} já é ADM.`);
     if (activeBan({ uid: id })) return fail('Essa conta está banida. Remova o ban antes de promover.');
     db.meta.extraAdmins.push(id);
@@ -3224,7 +3278,7 @@ io.on('connection', (socket) => {
 
   adminOn('admin:users', (data) => {
     const q = str(data.query, 60).trim().toLowerCase().replace(/^#/, '');
-    const list = Object.values(db.users).filter(u => !q || u.id === q || u.displayName.toLowerCase().includes(q) || (u.legacyUsername || '').toLowerCase().includes(q))
+    const list = Object.values(db.users).filter(u => !u.apagada).filter(u => !q || u.id === q || u.displayName.toLowerCase().includes(q) || (u.legacyUsername || '').toLowerCase().includes(q))
       .sort((a, b) => Number(b.id) - Number(a.id)).slice(0, 60)
       .map(u => ({ id: u.id, displayName: u.displayName, online: isOnline(u.id), banned: !!activeBan({ uid: u.id }), isAdmin: isPlatformAdmin(u.id), gr: grTier(u) }));
     return ok({ users: list });
@@ -3234,6 +3288,7 @@ io.on('connection', (socket) => {
     const id = parseId(data.id);
     const u = id && db.users[id];
     if (!u) return fail('Nenhuma conta com esse ID.');
+    if (u.apagada) return fail('Esta conta foi apagada pela própria pessoa.');
     let messages = 0;
     for (const list of Object.values(db.messages)) for (const m of list) if (m.authorId === u.id) messages++;
     const uploads = Object.values(db.uploads).filter(x => x.ownerId === u.id);
@@ -3348,6 +3403,7 @@ io.on('connection', (socket) => {
     const buyer = db.users[order.uid];
     if (!buyer) return fail('A conta do comprador não existe mais.');
     const target = (order.to && db.users[order.to]) || buyer;
+    if (buyer.apagada || target.apagada) return fail('Uma das contas deste pedido foi apagada. Recuse o pedido e devolva o Pix.');
     const tier = own(catalog.GR_TIERS, order.tier);
     if (!tier || tier.id === 'none') return fail('O plano deste pedido é inválido.');
     const result = activateGR(buyer, target, tier, { chargePoints: false });
@@ -3464,6 +3520,7 @@ io.on('connection', (socket) => {
     if (error) return fail(error);
     const changes = [];
     if (data.displayName !== undefined) { const n = cleanName(data.displayName); if (n.length < 2) return fail('Nome muito curto.'); u.displayName = n; changes.push('nome'); }
+    limpeza.soltar(data.clearAvatar && u.avatar, data.clearBanner && u.banner);
     if (data.clearAvatar) { u.avatar = ''; changes.push('avatar'); }
     if (data.clearBanner) { u.banner = ''; changes.push('banner'); }
     if (data.clearAbout) { u.about = ''; u.customStatus = ''; changes.push('sobre mim'); }
@@ -3494,6 +3551,7 @@ io.on('connection', (socket) => {
     for (const [chId, list] of Object.entries(db.messages)) {
       const kept = list.filter(m => !(m.authorId === u.id && !m.isSystem && !m.isBot));
       count += list.length - kept.length;
+      if (kept.length < list.length) soltarAnexos(list.filter(m => m.authorId === u.id));
       db.messages[chId] = kept;
     }
     adminLog(me.id, `Apagou ${count} mensagens de ${u.displayName} #${u.id}`, u.id);
@@ -3601,6 +3659,7 @@ io.on('connection', (socket) => {
     Object.assign(item, { name, category: cat, rarity, price, desc: str(data.desc, 160), grOnly: !!data.grOnly, hidden: !!data.hidden });
     if (Array.isArray(data.colors) && data.colors.length === 2 && data.colors.every(isHex)) item.colors = data.colors;
     if (data.animated !== undefined) item.animated = !!data.animated;
+    const arquivosDeAntes = [item.image, item.sound];
     if (data.image) {
       const parsed = store.dataUrlToBuffer(data.image);
       if (!parsed || parsed.buffer.length > 3 * 1024 * 1024) return fail('Imagem inválida (PNG, JPG, GIF ou WEBP até 3 MB).');
@@ -3617,6 +3676,7 @@ io.on('connection', (socket) => {
     if (['nameColor', 'bubble'].includes(cat) && !item.colors) return fail('Escolha as cores do item.');
     if (cat === 'nameplate' && !item.colors && !item.image) return fail('Escolha as cores ou envie uma imagem.');
     if (isNew) db.shopItems.push(item);
+    limpeza.soltar(...arquivosDeAntes);
     adminLog(me.id, `${isNew ? 'Criou' : 'Editou'} o item da loja "${name}" (${fmtNumBR(price)} cristais)`);
     scheduleSave();
     pushCatalog();
@@ -3641,6 +3701,7 @@ io.on('connection', (socket) => {
     const item = db.shopItems.find(i => i.id === data.itemId);
     if (!item) return fail('Só itens criados no painel podem ser apagados. Itens fixos podem ser escondidos.');
     db.shopItems = db.shopItems.filter(i => i !== item);
+    limpeza.soltar(item);
     for (const u of Object.values(db.users)) {
       u.inventory = u.inventory.filter(i => i !== item.id);
       if (u.equipped[item.category] === item.id) { u.equipped[item.category] = null; pushProfile(u.id); }
@@ -3676,7 +3737,7 @@ function dbInfo() {
 
 // aplica no servidor o que foi mudado direto no arquivo (colunas da tabela "usuarios")
 function applyExternalUserEdit(uid, cols, { log = true } = {}) {
-  const u = db.users[uid];
+  const u = contaViva(uid);
   if (!u) return;
   const { adminWanted, changed } = database.applyUserColumns(u, cols, catalog.GR_TIERS);
   let adminChanged = false;
@@ -3731,33 +3792,11 @@ setInterval(() => {
   try { for (const c of persist.pollExternal()) applyExternalUserEdit(c.uid, c.cols); } catch (e) { console.error('[banco] leitura externa:', e.message); }
 }, 2500);
 
-// ---------- anexos que ninguém mais usa ----------
-// Mensagem apagada, avatar trocado, envio desistido: o arquivo ficava no disco para sempre.
-// Desligada por padrão. NITEGR_LIMPEZA_DIAS=30 apaga arquivos sem nenhuma referência há mais de 30 dias.
-const CLEANUP_DAYS = Math.max(0, Number(env('LIMPEZA_DIAS')) || 0);
-function cleanUploads() {
-  if (!CLEANUP_DAYS) return;
-  const limit = now() - CLEANUP_DAYS * 86400000;
-  const used = new Set();
-  const scan = (text) => { for (const m of String(text).matchAll(/[0-9a-f]{24}/g)) used.add(m[0]); };
-  for (const list of Object.values(db.messages)) for (const m of list) {
-    for (const a of m.attachments || []) used.add(a.id);
-    if (m.content?.includes('/uploads/')) scan(m.content);
-    for (const t of m.thread || []) if (t.content?.includes('/uploads/')) scan(t.content);
-  }
-  scan(JSON.stringify([db.users, db.servers, db.groups, db.shopItems, db.reports, db.meta]));
-  let files = 0, bytes = 0;
-  for (const [id, meta] of Object.entries(db.uploads)) {
-    if (used.has(id) || !(meta.createdAt < limit)) continue;
-    // só apaga na pasta atual; as pastas de versões antigas nunca são alteradas
-    try { fs.rmSync(path.join(store.UPLOAD_DIR, id), { force: true }); } catch { continue; }
-    delete db.uploads[id];
-    files++; bytes += meta.size || 0;
-  }
-  if (files) { console.log(`[anexos] ${files} arquivo(s) sem uso removido(s) (${(bytes / 1048576).toFixed(1)} MB).`); scheduleSave(); }
-}
-setTimeout(cleanUploads, 10 * 60000).unref();
-setInterval(cleanUploads, 24 * 3600000).unref();
+// anexos que ninguém mais usa e contas com o prazo de arrependimento vencido
+limpeza.ligar();
+const apagarContas = () => { try { conta.finalizar(); } catch (e) { console.error('[conta]', e); avisarDono('servidor', e.message); } };
+setTimeout(apagarContas, 3000).unref();
+setInterval(apagarContas, 60000).unref();
 
 let closing = false;
 function shutdown() {
