@@ -162,7 +162,8 @@ async function openChannel(channelId, { force = false } = {}) {
   }
   renderAll();
   renderOutboxBar();
-  if (!changed && !force && S.channelCache.has(channelId)) return;
+  // já aberto, ou abrindo: um segundo pedido voltaria como "tudo lido" e apagaria a marca de novas
+  if (!changed && !force && (S.channelCache.has(channelId) || [...abrindo].some(a => a.channelId === channelId))) return;
   // o que chegar antes da resposta não está nela nem na tela: guarda e junta depois
   const vieram = { channelId, list: [] };
   abrindo.add(vieram);
