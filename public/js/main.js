@@ -28,6 +28,7 @@ function bootApp(data) {
   S.announcement = data.announcement;
   renderAnnouncement();
   lembrarBackup(data.lembreteBackup);
+  S.pendencias = data.pendencias || null;
   (data.notices || []).forEach(showNotice);
   S.voiceStates = data.voiceStates || {};
   if (data.naoLidas) S.unread = new Map(data.naoLidas.map(({ channelId, ...u }) => [channelId, u]));
@@ -224,6 +225,8 @@ function renderRail() {
   $('#rail-admin').classList.toggle('hidden', !S.me.isPlatformAdmin);
   $('#rail-admin').classList.toggle('active', S.view === 'admin');
   pintarTitulo();
+  $('#rail-admin').querySelector('.pill-badge')?.remove();
+  $('#rail-admin').insertAdjacentHTML('beforeend', seloAdm());
   const hb = homeBadge();
   $('#rail-home').querySelector('.pill-badge')?.remove();
   if (hb) $('#rail-home').insertAdjacentHTML('beforeend', `<span class="pill-badge">${hb > 99 ? '99+' : hb}</span>`);
@@ -554,6 +557,8 @@ function bindSocketEvents(sock) {
   sock.on('app:backup', lembrarBackup);
   sock.on('app:ligacao', receberLigacao);
   sock.on('auth:banned', (ban) => { S.authTerminated = true; voiceHardReset(); showBanScreen(ban); });
+  sock.on('admin:pendencias', aoMudarPendencias);
+  sock.on('admin:novidade', aoChegarNovidade);
   sock.on('admin:flag', ({ text }) => { if (S.me?.isPlatformAdmin) toast(text, 'error'); });
   sock.on('shop:catalog', (shop) => {
     S.shop = shop;

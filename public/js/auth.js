@@ -19,6 +19,7 @@ function showAuth() {
   $('#app').classList.add('hidden');
   showAuthForm('login');
   oferecerRestauracao();
+  mostrarAjudaNaEntrada();
   const idInput = $('#login-id');
   if (idInput && !idInput.value) idInput.value = lastUsedId();
   if (idInput?.value) setTimeout(() => $('#login-password')?.focus(), 30);
@@ -137,9 +138,13 @@ function showBanScreen(ban) {
   el.id = 'ban-screen';
   el.className = 'ban-screen';
   el.innerHTML = `<div class="ban-card">${icon('gavel', 34)}<h1>Acesso bloqueado</h1><p>${esc(ban.message || 'Você foi banido do NiteGR.')}</p>
-    <p class="muted small">${ban.auto ? 'Este banimento foi aplicado pela moderação automática. Se foi um engano, fale com a equipe do NiteGR (IDs 1, 2 ou 3) para revisar.' : 'Se acha que foi um engano, fale com a equipe do NiteGR.'}</p>
+    <p class="muted small">${ban.auto ? 'Este banimento foi aplicado pela moderação automática. Se foi um engano, peça uma revisão.' : 'Se acha que foi um engano, peça uma revisão.'}</p>
+    <button class="btn primary" id="ban-revisao">Pedir revisão</button>
+    ${codigosDeAjuda().length ? '<button class="btn" id="ban-resposta">Ver resposta da equipe</button>' : ''}
     <button class="btn" id="ban-leave">Voltar para a tela de entrada</button></div>`;
   document.body.appendChild(el);
+  $('#ban-revisao').onclick = () => pedirAjuda({ kind: 'banimento' });
+  if ($('#ban-resposta')) $('#ban-resposta').onclick = () => verAjuda();
   $('#ban-leave').onclick = () => { clearToken(); location.reload(); };
 }
 
@@ -201,6 +206,8 @@ function initAuth() {
   if (SERVED_BY_SERVER && !appShell?.setServerUrl) $('.server-url').classList.add('hidden');
   if (appShell?.setServerUrl) $('#server-url').addEventListener('change', (e) => changeServer(e.target.value));
   $$('[data-auth-go]').forEach(b => b.onclick = () => showAuthForm(b.dataset.authGo));
+  $$('[data-ajuda]').forEach(b => b.onclick = () => pedirAjuda());
+  $('#ver-ajuda').onclick = () => verAjuda();
   $$('[data-toggle-pw]').forEach(b => b.onclick = () => {
     const inp = $('#' + b.dataset.togglePw);
     inp.type = inp.type === 'password' ? 'text' : 'password';

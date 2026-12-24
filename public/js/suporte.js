@@ -133,7 +133,7 @@ function onSupportChanged({ ticket, novo, resposta, situacao }) {
     else if (situacao) toast('Seu pedido mudou de situação.');
   }
   if (S.me.isPlatformAdmin) {
-    if (novo && ticket.uid !== S.me.id) { toast(`Pedido novo de ${prof(ticket.uid).displayName}: ${ticket.title}`); desktopNotify('Pedido novo no suporte', ticket.title, () => { A.tab = 'support'; openAdmin(); }); }
+    if (novo && ticket.uid !== S.me.id) { toast(ticket.uid ? `Pedido novo de ${prof(ticket.uid).displayName}: ${ticket.title}` : 'Alguém que não consegue entrar pediu ajuda.'); desktopNotify('Pedido novo no suporte', ticket.title, () => { A.tab = 'support'; openAdmin(); }); }
     if (S.view === 'admin' && A.tab === 'support' && $('#adm-body')) admSupport($('#adm-body'));
   }
 }
@@ -147,17 +147,17 @@ async function admSupport(body) {
   const rascunho = body.querySelector('.ped-resposta textarea')?.value || '';
   const abertos = (t) => ['novo', 'analisando'].includes(t.status);
   const filtros = { abertos: ['Para analisar', abertos], fechados: ['Encerrados', (t) => !abertos(t)] };
-  const lista = res.tickets.filter(filtros[pedAdm.situacao][1]).filter(t => !pedAdm.tipo || t.kind === pedAdm.tipo);
+  const lista = res.tickets.filter(filtros[pedAdm.situacao][1]).filter(t => !pedAdm.tipo || t.kind === pedAdm.tipo || (pedAdm.tipo === 'visita' && t.visitante));
   const chip = (attr, valor, nome, ligado) => `<button class="chip ${ligado ? 'active' : ''}" data-${attr}="${valor}">${nome}</button>`;
   body.innerHTML = `<div class="adm-page ped-adm">
     <div class="ped-filtros">
       ${Object.entries(filtros).map(([k, [nome, f]]) => chip('fs', k, `${nome}: ${res.tickets.filter(f).length}`, pedAdm.situacao === k)).join('')}
-      <i></i>${chip('ft', '', 'Todos', !pedAdm.tipo)}${Object.entries(PEDIDO_TIPOS).map(([k, [nome]]) => chip('ft', k, nome, pedAdm.tipo === k)).join('')}
+      <i></i>${chip('ft', '', 'Todos', !pedAdm.tipo)}${Object.entries(PEDIDO_TIPOS).map(([k, [nome]]) => chip('ft', k, nome, pedAdm.tipo === k)).join('')}${chip('ft', 'visita', 'Sem login', pedAdm.tipo === 'visita')}
     </div>
     ${lista.length ? lista.map(t => `<article class="ped ${pedAdm.aberto === t.id ? 'aberto' : ''}">
-      <button class="ped-topo" data-ped="${esc(t.id)}" aria-expanded="${pedAdm.aberto === t.id}">${avatarHtml(t.uid, 34)}<span class="ped-titulo">${esc(t.title)}<small>${PEDIDO_TIPOS[t.kind]?.[0] || ''} · ${esc(t.name)} #${esc(t.uid)} · ${esc(t.device || '')} · ${esc(fmtStamp(t.createdAt))}</small></span>${situacaoHtml(t.status)}</button>
-      ${pedAdm.aberto === t.id ? `<div class="ped-corpo">${conversaHtml(t, true)}
-        <div class="ped-resposta"><textarea rows="2" maxlength="1500" placeholder="Responder para ${esc(t.name)}"></textarea><button class="btn sm primary" data-responder>Responder</button></div>
+      <button class="ped-topo" data-ped="${esc(t.id)}" aria-expanded="${pedAdm.aberto === t.id}">${t.uid ? avatarHtml(t.uid, 34) : `<span class="hoje-sem-login">${icon('key-round', 17)}</span>`}<span class="ped-titulo">${esc(t.title)}<small>${t.visitante ? 'Sem login' : `${PEDIDO_TIPOS[t.kind]?.[0] || ''} · ${esc(t.name)} #${esc(t.uid)}`} · ${esc(t.device || '')} · ${esc(fmtStamp(t.createdAt))}</small></span>${situacaoHtml(t.status)}</button>
+      ${pedAdm.aberto === t.id ? `<div class="ped-corpo">${t.visitante ? sinaisDaVisita(t.visitante) : ''}${conversaHtml(t, true)}
+        <div class="ped-resposta"><textarea rows="2" maxlength="1500" placeholder="${t.visitante ? 'A pessoa lê a resposta com o código dela' : `Responder para ${esc(t.name)}`}"></textarea><button class="btn sm primary" data-responder>Responder</button></div>
         <div class="ped-situacoes">${Object.entries(PEDIDO_SITUACAO).map(([k, nome]) => chip('sit', k, nome, t.status === k)).join('')}</div></div>` : ''}
     </article>`).join('') : emptyState('clock', 'Nenhum pedido aqui', 'Quando alguém falar com a equipe, o pedido aparece nesta lista.')}</div>`;
   const campo = body.querySelector('.ped-resposta textarea');
@@ -166,6 +166,7 @@ async function admSupport(body) {
   de('[data-fs]', b => { pedAdm.situacao = b.dataset.fs; pedAdm.aberto = null; admSupport(body); });
   de('[data-ft]', b => { pedAdm.tipo = b.dataset.ft; pedAdm.aberto = null; admSupport(body); });
   de('[data-ped]', b => { if (campo) campo.value = ''; pedAdm.aberto = pedAdm.aberto === b.dataset.ped ? null : b.dataset.ped; admSupport(body); });
+  de('[data-ver-conta]', b => admInspect(b.dataset.verConta));
   // a lista se redesenha pelo aviso "support:changed" que o servidor manda de volta
   de('[data-sit]', b => rpc('admin:support-update', { id: pedAdm.aberto, status: b.dataset.sit }));
   de('[data-responder]', async (b) => {
