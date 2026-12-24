@@ -86,6 +86,13 @@ function conviteHtml(i) {
     <div><b data-nt>${esc(i.name)}</b><small><i class="status-dot inline s-online"></i><span>${i.online} online</span><i class="status-dot inline s-offline"></i><span>${i.members} ${i.members === 1 ? 'membro' : 'membros'}</span></small></div></div>`;
 }
 
+// Quem acabou de entrar cai na conversa. No iPhone openServer mostra só a lista de canais, e a pessoa nova não saberia onde tocar.
+function chegarNoServidor(id) {
+  openServer(id);
+  const canal = S.servers.find(s => s.id === id)?.channels.find(c => c.type !== 'voice');
+  if (canal && !S.activeChannelId) openChannel(canal.id);
+}
+
 function joinServerDialog(code = '') {
   let espera = null;
   openModal({
@@ -109,7 +116,7 @@ function joinServerDialog(code = '') {
     },
     actions: [{ label: code ? 'Agora não' : 'Cancelar' }, { label: 'Entrar', kind: 'primary', fn: async (m) => {
       const res = await rpc('server:join', { code: m.el.querySelector('#js-code').value });
-      if (res.ok) setTimeout(() => openServer(res.serverId), 160);
+      if (res.ok) setTimeout(() => chegarNoServidor(res.serverId), 160);
       return res.ok;
     } }]
   });
@@ -173,7 +180,7 @@ function channelDialog(srv, channelId, type = 'text') {
     title: ch ? `Editar ${t === 'voice' ? 'sala' : 'canal'}` : 'Criar canal', size: 'sm',
     body: `${ch ? '' : `<div class="segmented three" id="cd-type">${[['text', 'hash', 'Texto'], ['announcement', 'megaphone', 'Anúncios'], ['voice', 'volume-2', 'Voz']].map(([k, ic, l]) => `<button type="button" class="seg ${t === k ? 'active' : ''}" data-v="${k}">${icon(ic, 18)}<strong>${l}</strong></button>`).join('')}</div>`}
       <label class="field"><span>Nome</span><input id="cd-name" maxlength="40" value="${esc(ch?.name || '')}" placeholder="${t === 'voice' ? 'Sala de jogo' : 'novo-canal'}" /></label>
-      <label class="field ${t === 'voice' ? 'hidden' : ''}" id="cd-topic-f"><span>Tópico</span><input id="cd-topic" maxlength="200" value="${esc(ch?.topic || '')}" placeholder="Sobre o que é este canal?" /></label>
+      <label class="field ${t === 'voice' ? 'hidden' : ''}" id="cd-topic-f"><span>Descrição</span><input id="cd-topic" maxlength="200" value="${esc(ch?.topic || '')}" placeholder="Sobre o que é este canal?" /></label>
       <label class="field ${t === 'voice' ? 'hidden' : ''}" id="cd-slow-f"><span>Modo lento</span><select id="cd-slow">${[[0, 'Desligado'], [5, '5 segundos'], [10, '10 segundos'], [30, '30 segundos'], [60, '1 minuto'], [300, '5 minutos'], [900, '15 minutos']].map(([v, l]) => `<option value="${v}" ${(ch?.slowmode || 0) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="switch-row"><span><b>Canal privado</b><small class="muted">Só cargos escolhidos (e administração) veem.</small></span><input type="checkbox" class="switch" id="cd-private" ${ch?.isPrivate ? 'checked' : ''} /></label>
       <div class="field ${ch?.isPrivate ? '' : 'hidden'}" id="cd-roles"><span>Quem pode ver</span><div class="role-picks">${roles.map(r => `<label class="role-pick" style="--rc:${esc(r.color)}"><input type="checkbox" value="${esc(r.id)}" ${(ch?.allowedRoles || []).includes(r.id) ? 'checked' : ''} />${esc(r.name)}</label>`).join('') || '<p class="muted small">Crie cargos nas configurações do servidor.</p>'}</div></div>
@@ -362,7 +369,7 @@ function ssMembers(box, srv) {
   const roles = srv.roles.filter(r => r.id !== 'role-everyone');
   const canRoles = canI('MANAGE_ROLES', srv);
   box.innerHTML = `<h2>Membros <span class="muted">${Object.keys(srv.members).length}</span></h2>
-    <input id="mm-filter" placeholder="Buscar por nome ou #ID" value="${esc(srvSettings.memberFilter)}" />
+    <input id="mm-filter" placeholder="Buscar por nome ou #número" value="${esc(srvSettings.memberFilter)}" />
     <div class="mm-list">${all.map(u => {
       const timed = (srv.timeouts?.[u] || 0) > Date.now();
       return `<div class="mm-row ${srvSettings.focusUid === u ? 'focus' : ''}">
@@ -380,7 +387,7 @@ function ssMembers(box, srv) {
       canI('TIMEOUT_MEMBERS', srv) && { label: (srv.timeouts?.[uid] || 0) > Date.now() ? 'Tirar do castigo' : 'Castigo', icon: 'timer', fn: () => timeoutDialog(srv, uid) },
       canI('KICK_MEMBERS', srv) && srv.id !== 'srv-geral' && { label: 'Expulsar', icon: 'door-open', danger: true, fn: () => kickMember(srv, uid) },
       canI('BAN_MEMBERS', srv) && { label: 'Banir', icon: 'hammer', danger: true, fn: () => banMember(srv, uid) },
-      { label: 'Copiar ID', icon: 'copy', fn: () => copyText(`#${uid}`, 'ID copiado.') }
+      { label: 'Copiar número', icon: 'copy', fn: () => copyText(`#${uid}`, 'Número copiado.') }
     ]);
   });
 }

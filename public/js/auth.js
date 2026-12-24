@@ -103,7 +103,7 @@ function showCredentials({ id, tempPassword, passwordExpiresAt, recoveryCodes, t
   const fileText = [
     'NiteGR — guarde este arquivo em um lugar seguro',
     `Servidor: ${S.serverUrl}`,
-    `ID da conta: #${id}`,
+    `Número da conta: #${id}`,
     tempPassword ? `Senha temporária: ${tempPassword} (vence em ${new Date(passwordExpiresAt).toLocaleDateString(LOCAL)})` : '',
     recoveryCodes?.length ? '\nCódigos de recuperação (cada um funciona uma vez):\n' + recoveryCodes.join('\n') : ''
   ].filter(Boolean).join('\n');
@@ -111,7 +111,7 @@ function showCredentials({ id, tempPassword, passwordExpiresAt, recoveryCodes, t
     <h1>${esc(title || 'Sua conta está pronta')}</h1>
     <p class="muted">${esc(intro || 'Guarde estas informações. Elas não serão mostradas de novo.')}</p>
     <div class="id-card">
-      <span class="id-label">Seu ID</span>
+      <span class="id-label">Seu número</span>
       <span class="id-number">#${esc(id)}</span>
       <button class="btn sm" type="button" id="cred-copy-id">${icon('copy', 15)} Copiar</button>
     </div>
@@ -121,9 +121,9 @@ function showCredentials({ id, tempPassword, passwordExpiresAt, recoveryCodes, t
       <button class="btn" type="button" id="cred-copy-all">${icon('copy', 16)} Copiar tudo</button>
       <button class="btn" type="button" id="cred-download">${icon('download', 16)} Baixar .txt</button>
     </div>
-    <label class="check"><input type="checkbox" id="cred-ok" /> Guardei meu ID${tempPassword ? ', a senha' : ''}${recoveryCodes?.length ? ' e os códigos' : ''}</label>
+    <label class="check"><input type="checkbox" id="cred-ok" /> Guardei meu número${tempPassword ? ', a senha' : ''}${recoveryCodes?.length ? ' e os códigos' : ''}</label>
     <button class="btn primary wide" type="button" id="cred-continue" disabled>Continuar</button>`;
-  $('#cred-copy-id').onclick = () => copyText(`#${id}`, 'ID copiado.');
+  $('#cred-copy-id').onclick = () => copyText(`#${id}`, 'Número copiado.');
   if (tempPassword) $('#cred-copy-pw').onclick = () => copyText(tempPassword, 'Senha copiada.');
   $('#cred-copy-all').onclick = () => copyText(fileText, 'Tudo copiado. Cole nas suas notas e guarde.');
   $('#cred-download').onclick = () => download(`nitegr-conta-${id}.txt`, fileText);

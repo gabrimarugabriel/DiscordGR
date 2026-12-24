@@ -83,7 +83,7 @@ function openSettings(tab = 'profile') {
 }
 
 async function logout() {
-  if (!(await confirmDialog('Sair da conta', 'Você vai precisar do seu ID e da senha para entrar de novo.', { ok: 'Sair', danger: true }))) return;
+  if (!(await confirmDialog('Sair da conta', 'Você vai precisar do seu número e da senha para entrar de novo.', { ok: 'Sair', danger: true }))) return;
   leaveVoice({ silent: true });
   await rpc('auth:logout', {}, { silent: true, timeout: 2000 });
   clearToken();
@@ -174,8 +174,8 @@ function settingsSecurity(box) {
   const pw = me.password;
   box.innerHTML = `<h2>Conta e segurança</h2>
     <div class="card-row">
-      <div class="id-card compact"><span class="id-label">Seu ID</span><span class="id-number">#${esc(me.id)}</span><button class="btn sm" id="sec-copy">${icon('copy', 15)} Copiar</button></div>
-      ${me.legacyUsername ? `<p class="muted small">Conta migrada do antigo @${esc(me.legacyUsername)}. Você ainda pode entrar com esse nome, mas use o ID daqui pra frente.</p>` : ''}
+      <div class="id-card compact"><span class="id-label">Seu número</span><span class="id-number">#${esc(me.id)}</span><button class="btn sm" id="sec-copy">${icon('copy', 15)} Copiar</button></div>
+      ${me.legacyUsername ? `<p class="muted small">Conta migrada do antigo @${esc(me.legacyUsername)}. Você ainda pode entrar com esse nome, mas use o número daqui pra frente.</p>` : ''}
     </div>
     <section class="set-sec">
       <h3>Senha</h3>
@@ -211,7 +211,7 @@ function settingsSecurity(box) {
       <div id="sec-sessions" class="sessions"><p class="muted small">Carregando…</p></div>
     </section>`;
   let mode = 'fixed';
-  $('#sec-copy').onclick = () => copyText(`#${me.id}`, 'ID copiado.');
+  $('#sec-copy').onclick = () => copyText(`#${me.id}`, 'Número copiado.');
   $$('#sec-mode .seg').forEach(b => b.onclick = () => { mode = b.dataset.mode; $$('#sec-mode .seg').forEach(x => x.classList.toggle('active', x === b)); $('#sec-new-field').classList.toggle('hidden', mode === 'temp'); });
   $('#sec-change').onclick = async () => {
     const res = await rpc('security:change-password', { current: $('#sec-current').value, mode, newPassword: $('#sec-new').value, logoutOthers: $('#sec-logout-others').checked });
@@ -313,7 +313,7 @@ function settingsPrivacy(box) {
       <p class="muted small">O servidor de suporte não conta, porque todo mundo está nele. Quem você já respondeu continua podendo falar com você.</p></section>
     <section class="set-sec"><h3>Quem pode te mandar pedido de amizade</h3>
       <div class="radio-list">
-        ${[['everyone', 'Qualquer pessoa com seu ID'], ['mutual', 'Só quem está em um servidor em comum'], ['none', 'Ninguém']].map(([v, l]) => `<label class="radio"><input type="radio" name="pv-fr" value="${v}" ${fr === v ? 'checked' : ''} /> ${l}</label>`).join('')}
+        ${[['everyone', 'Qualquer pessoa com seu número'], ['mutual', 'Só quem está em um servidor em comum'], ['none', 'Ninguém']].map(([v, l]) => `<label class="radio"><input type="radio" name="pv-fr" value="${v}" ${fr === v ? 'checked' : ''} /> ${l}</label>`).join('')}
       </div></section>
     <section class="set-sec"><h3>Bloqueados</h3><p class="muted">${S.me.blocked.length ? `Pessoas bloqueadas: ${S.me.blocked.length}.` : 'Você não bloqueou ninguém.'} <button class="link" id="pv-blocked">Ver lista</button></p></section>`;
   $$('input[name=pv-fr]').forEach(r => r.onchange = () => rpc('profile:update', { friendRequests: r.value }).then(x => x.ok && toast('Preferência salva.')));

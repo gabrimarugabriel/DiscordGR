@@ -1,10 +1,10 @@
 // Servidor de suporte: páginas de boas-vindas e regras, pedidos particulares para a equipe
-// e a aba "Pedidos" do painel ADM.
+// e a aba "Ajuda" do painel ADM.
 const PEDIDO_TIPOS = {
   duvida: ['Dúvida', 'message-circle', 'Não sei como fazer algo'],
   ajuda: ['Problema no app', 'bug', 'Algo travou ou deu erro'],
   reclamacao: ['Reclamação', 'flag', 'Algo me incomodou'],
-  ideia: ['Ideia de update', 'sparkles', 'Quero ver isto no app']
+  ideia: ['Ideia', 'sparkles', 'Quero ver isto no app']
 };
 const PEDIDO_SITUACAO = { novo: 'Recebido', analisando: 'Em análise', feito: 'Resolvido', recusado: 'Não vai ser feito' };
 const REGRAS = [
@@ -27,12 +27,12 @@ function introSuporte(info) {
       <p class="sup-lide">Aqui você tira dúvidas, avisa quando algo dá errado e ajuda a escolher o que vem no próximo update. Para conversar com amigos, crie o seu próprio servidor.</p>
       ${faltaAceitarRegras(info.srv) ? `<div class="sup-passo"><p>Comece pelas regras. São seis, e depois de aceitar você já pode escrever.</p><button class="btn primary" data-act="read-rules">Ler as regras</button></div>` : ''}
       <h3>Falar só com a equipe</h3>
-      <div class="sup-cartoes">${Object.entries(PEDIDO_TIPOS).map(([k, t]) => cartao([k, t[2]])).join('')}</div>
-      <p class="muted">Esses quatro botões mandam um pedido particular: só você e a equipe veem.</p>
+      <div class="sup-cartoes">${Object.entries(PEDIDO_TIPOS).filter(([k]) => k !== 'ideia').map(([k, t]) => cartao([k, t[2]])).join('')}</div>
+      <p class="muted">Esses botões mandam um pedido particular: só você e a equipe veem.</p>
       <h3>Falar com todo mundo</h3>
       <div class="sup-canais">
         <button class="sup-canal" data-act="mural">${icon('sparkles', 20)}<span><b>Mural de ideias</b><small>Veja o que já pediram e vote no que você também quer</small></span></button>
-        ${info.srv.channels.filter(c => !c.isPrivate && c.type !== 'voice' && !['ch-bem-vindo', 'ch-regras'].includes(c.id)).map(c => `<button class="sup-canal" data-channel="${esc(c.id)}">${icon(channelIcon(c), 20)}<span><b data-nt>${esc(c.name)}</b><small>${esc(c.topic || '')}</small></span></button>`).join('')}
+        ${info.srv.channels.filter(c => !c.isPrivate && c.type !== 'voice' && !['ch-bem-vindo', 'ch-regras', 'ch-ideias'].includes(c.id)).map(c => `<button class="sup-canal" data-channel="${esc(c.id)}">${icon(channelIcon(c), 20)}<span><b data-nt>${esc(c.name)}</b><small>${esc(c.topic || '')}</small></span></button>`).join('')}
       </div>
       <div class="row gap wrap"><button class="btn" data-act="new-server">Criar meu servidor</button></div></div>`;
   }
@@ -82,6 +82,7 @@ const conversaHtml = (t, equipe) => `<div class="ped-fala">${esc(t.text)}</div>$
 
 const suporte = { modal: null, tickets: [], aberto: null };
 
+// Ideia vai direto para o mural, onde todo mundo vota; aqui fica o que é só entre a pessoa e a equipe.
 async function openSupport({ kind = '', id = null } = {}) {
   suporte.modal?.close();
   suporte.aberto = id;
@@ -89,7 +90,6 @@ async function openSupport({ kind = '', id = null } = {}) {
     title: 'Falar com a equipe', size: 'md', cls: 'suporte',
     body: `<div class="sup-tipos" role="radiogroup" aria-label="Tipo do pedido">${Object.entries(PEDIDO_TIPOS).map(([k, [nome, ic]]) =>
       `<button type="button" role="radio" aria-checked="${k === kind}" class="sup-tipo ${k === kind ? 'on' : ''}" data-tipo="${k}">${icon(ic, 18)}<span>${nome}</span></button>`).join('')}</div>
-      <div class="note sup-mural ${kind === 'ideia' ? '' : 'hidden'}">${icon('sparkles', 18)}<div><p>No Mural de ideias todo mundo vê a sua ideia e pode votar nela. Por aqui, só a equipe lê.</p><button type="button" class="btn sm" data-ir-mural>Abrir o mural</button></div></div>
       <label class="field"><span>Título</span><input id="sup-titulo" maxlength="80" placeholder="Resuma em poucas palavras" /></label>
       <label class="field"><span>O que aconteceu ou o que você quer?</span><textarea id="sup-texto" rows="4" maxlength="1500"></textarea></label>
       <div class="sup-envio"><small class="muted">Só você e a equipe veem. O tipo do seu aparelho vai junto.</small><button class="btn primary" id="sup-enviar">Enviar pedido</button></div>
@@ -98,11 +98,10 @@ async function openSupport({ kind = '', id = null } = {}) {
   });
   const $m = (s) => m.el.querySelector(s);
   m.el.querySelectorAll('[data-tipo]').forEach(b => b.onclick = () => {
+    if (b.dataset.tipo === 'ideia') { m.close(); return openMural({ escrever: true }); }
     kind = b.dataset.tipo;
-    $m('.sup-mural').classList.toggle('hidden', kind !== 'ideia');
     m.el.querySelectorAll('[data-tipo]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); });
   });
-  $m('[data-ir-mural]').onclick = () => { m.close(); openMural(); };
   $m('#sup-enviar').onclick = async (e) => {
     if (!kind) return toast('Escolha o tipo do pedido.', 'error');
     const botao = e.currentTarget;
