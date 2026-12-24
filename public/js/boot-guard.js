@@ -9,6 +9,12 @@
     if (/iPhone|iPod/.test(navigator.userAgent) || localStorage.getItem('dgr_iphone') === '1') document.documentElement.classList.add('iphone');
   } catch { }
 
+  // Quem já tem sessão guardada vê "abrindo" em vez de a tela de entrada piscar antes do app.
+  try {
+    var casca = window.niteShell || window.electronAPI;
+    if (localStorage.getItem('dgr_token') || sessionStorage.getItem('dgr_token') || (casca && casca.savedSession && casca.savedSession.token)) document.documentElement.classList.add('abrindo');
+  } catch { }
+
   // ---------- aparência ----------
   var OPCOES = {
     theme: ['nite', 'midnight', 'aurora', 'sunset', 'forest', 'ocean', 'rose', 'light'],
