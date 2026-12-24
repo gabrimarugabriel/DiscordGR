@@ -16,6 +16,8 @@ const express = require('express');
 const { env } = require('./ambiente');
 const database = require('./database');
 const store = require('./store');
+const { conferir: conferirCombinado } = require('./combinados');
+const { conferir: conferirJogo } = require('./jogos');
 
 const MB = 1048576;
 const LIMITE_BANCO = Math.max(1, Number(env('RESTAURAR_MB')) || 256) * MB;
@@ -159,6 +161,9 @@ const CONFERIR = {
     consertar(m, { attachments: [], reactions: {}, thread: [], content: '' });
     for (const k of ['attachments', 'thread']) if (m[k]) m[k] = m[k].filter(objeto);
     for (const k of Object.keys(m.reactions || {})) if (!Array.isArray(m.reactions[k])) delete m.reactions[k];
+    // cartão torto sai, e a mensagem continua com o texto que já dizia a mesma coisa
+    if (m.combinado !== undefined && !(m.combinado = conferirCombinado(m.combinado))) delete m.combinado;
+    if (m.jogo !== undefined && !(m.jogo = conferirJogo(m.jogo))) delete m.jogo;
     return true;
   },
   servidores(s) {

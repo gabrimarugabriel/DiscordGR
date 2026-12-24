@@ -35,6 +35,7 @@ function bootApp(data) {
   if (data.naoLidas) S.unread = new Map(data.naoLidas.map(({ channelId, ...u }) => [channelId, u]));
   S.iceServers = data.voice?.iceServers || null;
   refreshIceServers();
+  buscarProximos();
   S.ready = true;
   $('#auth').classList.add('hidden');
   document.documentElement.classList.remove('abrindo');
@@ -273,6 +274,7 @@ function renderSidebar() {
   const pode = S.me.friends.length > 0;
   pintar($('#side-body'), `
     <div class="side-item nav ${S.view === 'home' && !S.activeChannelId ? 'active' : ''}" data-act="home">${icon('users', 19)}<span>Amigos</span>${incoming ? `<span class="pill-badge">${incoming}</span>` : ''}</div>
+    ${document.documentElement.classList.contains('iphone') ? proximosHtml() : ''}
     <div class="side-section"><span>Papos</span>${pode ? `<button class="ghost-icon xs" data-act="new-group" title="Criar grupo">${icon('plus', 15)}</button>` : ''}</div>
     ${dmRows || groupRows ? groupRows + dmRows : `<p class="side-empty">${pode ? 'Suas conversas aparecem aqui. Escolha um amigo na lista e mande um oi.' : 'Suas conversas aparecem aqui assim que você adicionar alguém.'}</p>`}`);
   tornarTeclavel($('#side-body'));
@@ -538,6 +540,8 @@ function bindSocketEvents(sock) {
   sock.on('message:new', onMessageNew);
   sock.on('message:updated', onMessageUpdated);
   sock.on('message:deleted', onMessageDeleted);
+  ouvirCombinados(sock);
+  sock.on('jogo:vez', onJogoVez);
   sock.on('typing', onTyping);
   sock.on('channel:read', onChannelRead);
   sock.on('friends:incoming', async ({ fromId }) => {
@@ -607,6 +611,10 @@ const ACTIONS = {
   'share-friend-link': () => compartilharLink(`Me adiciona no NiteGR, meu número é #${S.me.id}:`, linkDeAmigo()),
   'edit-profile': () => openSettings('profile'),
   'hide-steps': () => { safeSet(`dgr_passos_${S.me.id}`, '1'); renderHome(); renderSidebar(); },
+  'jogar': () => desafiarDialog(),
+  'combinar': () => combinarDialog(),
+  'ver-combinado': (el) => verCombinado(el),
+  'mais-composer': (el) => maisDoCompositor(el),
   'support-server': () => openServer('srv-geral'),
   'read-rules': () => lerRegras(),
   'mural': () => openMural(),

@@ -254,21 +254,22 @@ function messageHtml(msg, prev, info) {
   const reactions = Object.entries(msg.reactions || {}).map(([em, users]) =>
     `<button class="react ${users.includes(S.me.id) ? 'mine' : ''}" data-mact="react" data-emoji="${esc(em)}" title="${esc(users.map(u => prof(u).displayName).join(', '))}">${esc(em)}<b>${users.length}</b></button>`).join('');
   const thread = msg.thread?.length ? `<button class="thread-pill" data-mact="thread">${icon('messages-square', 14)}${msg.thread.length} resposta${msg.thread.length > 1 ? 's' : ''}<span class="muted">· ${esc(fmtStamp(msg.thread[msg.thread.length - 1].createdAt))}</span></button>` : '';
-  const content = msg.content ? `<div class="msg-content ${isEmojiOnly(msg.content) ? 'emoji-only' : ''}">${renderMarkdown(msg.content, mdCtx())}${msg.editedAt ? '<span class="edited">(editada)</span>' : ''}</div>` : '';
+  const cartao = msg.combinado ? combinadoHtml(msg) : msg.jogo ? jogoHtml(msg) : ''; // o texto da mensagem é para apps que não conhecem o cartão
+  const content = msg.content && !cartao ? `<div class="msg-content ${isEmojiOnly(msg.content) ? 'emoji-only' : ''}">${renderMarkdown(msg.content, mdCtx())}${msg.editedAt ? '<span class="edited">(editada)</span>' : ''}</div>` : '';
   const own = msg.authorId === S.me.id && !msg.isBot;
   const figurinha = figurinhaDe(msg.content);
   return `<div class="msg ${grouped ? 'grouped' : ''} ${figurinha ? 'com-figurinha' : ''} ${own ? 'own' : ''} ${mentionsMe(msg) ? 'mentioned' : ''} ${msg.pinned ? 'pinned' : ''} ${bubble}" data-mid="${esc(msg.id)}">
     <div class="msg-gutter">${grouped ? `<span class="msg-time mini">${fmtTime(msg.createdAt)}</span>` : bot ? `<div class="avatar bot" style="--s:40px">${icon('sparkles', 18)}</div>` : `<span data-user="${esc(msg.authorId)}">${avatarHtml(msg.authorId, 40)}</span>`}</div>
     <div class="msg-body">${ref}${head}${content}
       ${(msg.attachments || []).length ? attachmentsHtml(msg.attachments) : ''}
-      ${msg.poll ? pollHtml(msg) : ''}${msg.content ? extractEmbeds(msg.content) : ''}
+      ${msg.poll ? pollHtml(msg) : ''}${cartao}${msg.content && !cartao ? extractEmbeds(msg.content) : ''}
       ${reactions ? `<div class="reactions">${reactions}<button class="react add" data-mact="react-pick" title="Reagir">${icon('smile-plus', 15)}</button></div>` : ''}${thread}
     </div>
     <div class="msg-tools">
       ${chat.quickEmojis.map(em => `<button data-mact="react" data-emoji="${esc(em)}">${esc(em)}</button>`).join('')}
       <button data-mact="react-pick" title="Reagir">${icon('smile-plus', 17)}</button>
       <button data-mact="reply" title="Responder">${icon('reply', 17)}</button>
-      ${own && !figurinha ? `<button data-mact="edit" title="Editar">${icon('pencil', 16)}</button>` : ''}
+      ${own && !figurinha && !cartao ? `<button data-mact="edit" title="Editar">${icon('pencil', 16)}</button>` : ''}
       <button data-mact="more" title="Mais">${icon('ellipsis', 17)}</button>
     </div>
   </div>`;
@@ -286,6 +287,7 @@ function paintRows(box, rows) {
   for (const node of Array.from(box.children)) {
     if (node._key && !old.has(node._key)) old.set(node._key, node); else node.remove();
   }
+  const foco = document.activeElement?.closest?.('[data-foco]'), linha = foco && box.contains(foco) && foco.closest('[data-mid]')?.dataset.mid;
   const fresh = [], nodes = rows.map(([key, html]) => {
     const node = old.get(key);
     if (node && (node._html === html || node.classList.contains('editing'))) { old.delete(key); return node; }
@@ -303,6 +305,8 @@ function paintRows(box, rows) {
     if (node === at) at = at.nextElementSibling;
     else box.insertBefore(node, at);
   }
+  // o cartão foi redesenhado com o teclado nele: o foco continua no mesmo botão
+  if (linha && !foco.isConnected) box.querySelector(`[data-mid="${CSS.escape(linha)}"] [data-foco="${foco.dataset.foco}"]`)?.focus({ preventScroll: true });
   return fresh;
 }
 
@@ -737,7 +741,7 @@ function initComposer() {
     }
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendComposer(); }
     if (e.key === 'ArrowUp' && !inp.value) {
-      const last = [...currentList()].reverse().find(m => m.authorId === S.me.id && !m.isSystem && !m.isBot && !figurinhaDe(m.content));
+      const last = [...currentList()].reverse().find(m => m.authorId === S.me.id && !m.isSystem && !m.isBot && !figurinhaDe(m.content) && !ehCartao(m));
       if (last) { e.preventDefault(); startEdit(last.id); }
     }
     if (e.key === 'Escape' && chat.replyTo) { chat.replyTo = null; renderReplyBar(); }
@@ -996,6 +1000,8 @@ function onMessagesClick(e) {
   if (act === 'more') { const r = btn.getBoundingClientRect(); return messageMenu(msg.id, r.left - 200, r.bottom + 4); }
   if (act === 'thread') return openThread(msg.id);
   if (act === 'vote') return rpc('poll:vote', { channelId: S.activeChannelId, messageId: msg.id, optionId: btn.dataset.opt });
+  if (act.startsWith('comb-')) return acaoDoCombinado(act, btn, msg);
+  if (act.startsWith('jogo-')) return acaoDoJogo(act, btn, msg);
   if (act === 'unhide') { chat.revealed.add(msg.id); renderMessages(); }
 }
 
@@ -1070,7 +1076,8 @@ function messageMenu(id, x, y) {
     !msg.isSystem && { label: 'Abrir tópico', icon: 'messages-square', fn: () => openThread(msg.id) },
     !msg.isSystem && { label: 'Encaminhar', icon: 'forward', fn: () => forwardDialog(msg) },
     canManage && !msg.isSystem && { label: msg.pinned ? 'Desafixar' : 'Fixar', icon: 'pin', fn: () => rpc('message:pin', { channelId: S.activeChannelId, messageId: msg.id }) },
-    mine && (texto || !msg.content) && { label: 'Editar', icon: 'pencil', fn: () => startEdit(msg.id) },
+    mine && (texto || !msg.content) && !ehCartao(msg) && { label: 'Editar', icon: 'pencil', fn: () => startEdit(msg.id) },
+    ...menuDoCartao(msg),
     '-',
     texto && { label: 'Copiar texto', icon: 'copy', fn: () => copyText(msg.content, 'Texto copiado.') },
     texto && { label: 'Ler em voz alta', icon: 'volume-2', fn: () => { const u = new SpeechSynthesisUtterance(msg.content.replace(/<@(\d+)>/g, (_, i) => prof(i).displayName)); u.lang = 'pt-BR'; speechSynthesis.speak(u); } },

@@ -20,6 +20,8 @@ const convite = require('./server/convite');
 const criarHoje = require('./server/hoje');
 const criarVisitante = require('./server/visitante');
 const criarMural = require('./server/ideias');
+const { criar: criarCombinados } = require('./server/combinados');
+const { criar: criarJogos } = require('./server/jogos');
 
 const database = require('./server/database');
 
@@ -490,6 +492,7 @@ function trocarBanco(novo, resumo, { vazio }) {
   idleUsers.clear();
   for (const l of ligacoes.values()) clearTimeout(l.timer);
   ligacoes.clear();
+  combinados.refazer();
   lastFullScan = 0;
   writeNow();
 
@@ -594,6 +597,10 @@ function iceServersFor(uid = 'anon') {
   } else out.push({ urls: TURN_URLS });
   return out;
 }
+app.get('/combinado/:arquivo', (req, res) => {
+  if (!cota(`ics:${redeIp(ipOf(req))}`, 60, 60000)) return res.status(429).type('text/plain').send('Muitos pedidos. Espere um minuto.');
+  combinados.calendario(req, res);
+});
 app.get('/api/voice', (req, res) => {
   const u = sessionUser(req.query.t) || userFromBearer(req);
   res.setHeader('Cache-Control', 'no-store');
@@ -1435,6 +1442,20 @@ function trimChannel(channelId) {
   // folga de 200: sem ela, todo envio num canal cheio recortaria a lista inteira
   if (list && list.length > 5200) db.messages[channelId] = list.slice(-5000);
 }
+
+// ====================== CARTÕES NA CONVERSA ======================
+// combinados e jogos: a mensagem guarda o cartão, o módulo guarda as regras
+const servicosDoCartao = {
+  db, resolveChannel, canRead, canViewChannel, hasPerm, interactError, findMessage, cleanName, systemMessage, emitToUser, isOnline,
+  mudou(ctx, msg) {
+    persist.markMessage(ctx.id, msg.id);
+    scheduleSave();
+    deliver(ctx, 'message:updated', { channelId: ctx.id, message: msg });
+  }
+};
+const combinados = criarCombinados(servicosDoCartao);
+const jogos = criarJogos(servicosDoCartao);
+setInterval(() => { try { combinados.avisar(); } catch (e) { console.error('[combinados]', e); } }, 15000);
 
 // ====================== ECONOMIA ======================
 function addPoints(u, base, reason) {
@@ -2397,6 +2418,11 @@ io.on('connection', (socket) => {
       if (!question || options.length < 2) return fail('A enquete precisa de uma pergunta e pelo menos 2 opções.');
       poll = { question, multi: !!data.poll.multi, options: options.map((text, i) => ({ id: 'o' + i, text, votes: [] })) };
     }
+    // cartão: o servidor escreve o texto, que é o que apps antigos mostram no lugar dele
+    const objeto = (v) => v && typeof v === 'object';
+    const cartao = objeto(data.combinado) ? combinados.montar(ctx, me, data.combinado) : objeto(data.jogo) ? jogos.montar(ctx, me, data.jogo) : null;
+    if (cartao?.error) return cartao;
+    if (cartao) { content = cartao.texto; attachments.length = 0; poll = null; }
     if (!content && !attachments.length && !poll) return fail('Mensagem vazia.');
     if (figurinhaRuim(content)) return fail('Esta figurinha não existe.');
 
@@ -2411,10 +2437,12 @@ io.on('connection', (socket) => {
     const msg = {
       id: msgId(), channelId: ctx.id, authorId: me.id, content,
       replyTo: replyMsg ? { id: replyMsg.id, authorId: replyMsg.authorId, botName: replyMsg.botName, content: str(replyMsg.content, 120) } : null,
-      attachments, poll, forwardedFrom: null, reactions: {}, pinned: false, editedAt: null, thread: [], createdAt: now()
+      attachments, poll, forwardedFrom: null, reactions: {}, pinned: false, editedAt: null, thread: [], createdAt: now(), ...cartao?.campos
     };
     if (!db.messages[ctx.id]) db.messages[ctx.id] = [];
     db.messages[ctx.id].push(msg);
+    combinados.registrar(ctx.id, msg);
+    cartao?.depois?.();
     rememberSend(me.id, nonce, msg.id);
     trimChannel(ctx.id);
 
@@ -2470,6 +2498,8 @@ io.on('connection', (socket) => {
     const content = cleanMentions(ctx, me, str(data.content, tierInfo(me).messageLength).trim());
     if (!content && !msg.attachments?.length) return fail('A mensagem não pode ficar vazia.');
     if (ehFigurinha(msg.content)) return fail('Figurinhas não podem ser editadas.');
+    if (msg.combinado) return fail('Um combinado não pode ser editado. Cancele e marque outro.');
+    if (msg.jogo) return fail('Uma partida não pode ser editada.');
     if (figurinhaRuim(content)) return fail('Esta figurinha não existe.');
     const much = textQuota(me.id, content.length);
     if (much) return fail(much);
@@ -2558,6 +2588,28 @@ io.on('connection', (socket) => {
     scheduleSave();
     updated(ctx, msg);
   });
+
+  on('combinado:responder', (data, me) => {
+    const { ctx, msg } = msgContext(data, me);
+    return combinados.responder(ctx, msg, me, data.resposta);
+  });
+  on('combinado:cancelar', (data, me) => {
+    const { ctx, msg } = msgContext(data, me);
+    return combinados.cancelar(ctx, msg, me);
+  }, { limit: 10 });
+  on('jogo:aceitar', (data, me) => {
+    const { ctx, msg } = msgContext(data, me);
+    return jogos.aceitar(ctx, msg, me);
+  });
+  on('jogo:jogar', (data, me) => {
+    const { ctx, msg } = msgContext(data, me);
+    return jogos.jogar(ctx, msg, me, data.coluna);
+  });
+  on('jogo:sair', (data, me) => {
+    const { ctx, msg } = msgContext(data, me);
+    return jogos.sair(ctx, msg, me);
+  });
+  on('combinado:proximos', (data, me) => combinados.proximos(me), { limit: 10 });
 
   on('report:submit', (data, me) => {
     if (!cooldown(`report:${me.id}`, 15000)) return fail('Aguarde um pouco antes de enviar outra denúncia.');

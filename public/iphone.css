@@ -118,7 +118,7 @@ html.iphone .messages .msg.own:has(.edit-box):not(.system) .msg-body { justify-s
 html.iphone .composer-area { padding: 0 8px calc(6px + var(--baixo)); }
 html.iphone.teclado .composer-area { padding-bottom: 6px; }
 html.iphone .composer { gap: 0; padding: 5px; }
-html.iphone .composer > :is(label.tool, #btn-poll) { display: none; }
+html.iphone .composer > :is(label.tool, #btn-poll, #btn-combinar, #btn-jogar, #btn-mais) { display: none; }
 html.iphone .composer .tool { width: 44px; height: 44px; }
 html.iphone .composer :is(#btn-record, .send) { order: 1; }
 html.iphone .composer .tool.send { margin-left: 2px; }
