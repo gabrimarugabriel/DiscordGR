@@ -56,17 +56,26 @@ async function abrirNavegador() {
   if (!exe) return null;
   const perfil = fs.mkdtempSync(path.join(os.tmpdir(), 'nitegr-edge-'));
   const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${perfil}`, '--no-first-run', '--no-default-browser-check',
-    '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-default-apps', '--mute-audio', '--hide-scrollbars',
+    // sem isto o Edge entra sozinho na conta Microsoft de quem usa o Windows e sincroniza
+    '--inprivate', '--disable-sync', '--disable-features=msImplicitSignin,msEdgeSyncConsent', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-default-apps', '--mute-audio', '--hide-scrollbars',
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
     '--lang=pt-BR', '--accept-lang=pt-BR', 'about:blank'], { stdio: 'ignore' });
   const arquivo = path.join(perfil, 'DevToolsActivePort');
   for (let i = 0; i < 100 && !(fs.existsSync(arquivo) && fs.readFileSync(arquivo, 'utf8').includes('\n')); i++) await sleep(100);
   const fechar = async () => {
+    // o processo aberto aqui pode passar a vez para outro e sair: quem fecha é o PID que o próprio Edge informa
+    if (ws) await Promise.race([mandar('Browser.close').catch(() => {}), sleep(1500)]);
     try { ws?.close(); } catch {}
-    if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' }); else proc.kill('SIGKILL');
+    for (const pid of new Set([pidDoEdge, proc.pid])) {
+      if (!pid) continue;
+      for (let i = 0; i < 20 && vivo(pid); i++) await sleep(100);
+      if (!vivo(pid)) continue;
+      if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' }); else process.kill(pid, 'SIGKILL');
+    }
     for (let i = 0; i < 10; i++) { try { fs.rmSync(perfil, { recursive: true, force: true }); break; } catch { await sleep(200); } }
   };
-  let ws = null;
+  let ws = null, pidDoEdge = 0;
+  const vivo = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
   if (!fs.existsSync(arquivo)) { await fechar(); throw new Error('o Edge não abriu'); }
   const [porta, caminho] = fs.readFileSync(arquivo, 'utf8').split('\n');
   ws = new WebSocket(`ws://127.0.0.1:${porta}${caminho.trim()}`);
@@ -86,6 +95,8 @@ async function abrirNavegador() {
     esperando.set(id, { ok, erro, metodo });
     ws.send(JSON.stringify({ id, method: metodo, params, sessionId }));
   });
+
+  pidDoEdge = (await mandar('SystemInfo.getProcessInfo')).processInfo.find(x => x.type === 'browser')?.id || 0;
 
   // iphone: 393x852 com toque, nas telas próprias do iPhone
   async function novaPagina({ nome, iphone = false, largura = 1366, altura = 768, armazenar = {}, baixarEm = null }) {

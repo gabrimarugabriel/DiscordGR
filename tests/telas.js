@@ -434,7 +434,10 @@ async function todos(lista) {
     await criarEquipe();
     navegador = await abrirNavegador();
     const nova = async (o) => { const p = await navegador.novaPagina({ armazenar: { dgr_idioma: 'pt' }, baixarEm: path.join(DIR, 'baixados'), ...o }); paginas.push(p); return p; };
-    const abrirEquipe = async (o) => {
+    // uma entrada por vez: o aviso de "novo acesso" é da conta, e duas juntas o entregariam na tela errada
+    let fila = Promise.resolve();
+    const abrirEquipe = (o) => { const r = fila.then(() => entrarNaEquipe(o)); fila = r.catch(() => {}); return r; };
+    const entrarNaEquipe = async (o) => {
       const p = await nova({ ...o, armazenar: { dgr_idioma: 'pt', dgr_welcomed_1: '1' } });
       await p.abrir(URL_APP);
       await entrar(p, '1', 'SenhaDaEquipe1');
