@@ -27,6 +27,8 @@
     </div>
     <div class="auth-panel">
       <div class="brand"><img class="brand-mark" src="/icon.svg?v=4000" width="40" height="40" alt="" /><span>NiteGR</span><select id="auth-idioma" data-nt aria-label="Idioma"></select></div>
+      <div id="auth-link" class="auth-link hidden" role="status"></div>
+      <div class="abrindo-aviso" role="status"><span data-icon="loader-circle" data-size="26"></span><p>Abrindo suas conversas…</p></div>
 
       <!-- Entrar -->
       <form id="form-login" class="auth-form" autocomplete="on">
@@ -42,11 +44,10 @@
           <input id="login-totp" inputmode="text" autocomplete="one-time-code" maxlength="20" placeholder="000000 ou código de recuperação" />
         </label>
         <label class="check"><input id="login-remember" type="checkbox" checked /> Manter conectado neste aparelho</label>
+        <p class="auth-erro" role="alert"></p>
         <button class="btn primary wide" type="submit">Entrar</button>
-        <div class="auth-links">
-          <button type="button" class="link" data-auth-go="register">Criar conta</button>
-          <button type="button" class="link" data-auth-go="recover">Esqueci a senha</button>
-        </div>
+        <div class="auth-links"><button type="button" class="link" data-auth-go="recover">Esqueci a senha</button></div>
+        <div class="auth-novo"><span>Primeira vez aqui?</span><button type="button" class="btn wide" data-auth-go="register">Criar conta</button></div>
       </form>
 
       <!-- Criar conta -->
@@ -54,18 +55,14 @@
         <h1>Conta nova</h1>
         <p class="muted">Você recebe um número de ID na hora. É com ele que seus amigos te encontram.</p>
         <label class="field"><span>Como quer ser chamado</span><input id="reg-name" maxlength="32" placeholder="Seu nome" required /></label>
-        <div class="field"><span>Tipo de senha</span>
-          <div class="segmented" id="reg-mode">
-            <button type="button" class="seg active" data-mode="fixed"><strong>Fixa</strong><small>Você escolhe e ela não expira</small></button>
-            <button type="button" class="seg" data-mode="temp"><strong>Temporária</strong><small>Gerada para você, troca a cada 7 dias</small></button>
-          </div>
-        </div>
         <label class="field" id="reg-pw-field"><span>Senha</span>
           <div class="pw-wrap"><input id="reg-password" type="password" autocomplete="new-password" minlength="8" /><button type="button" class="ghost-icon" data-toggle-pw="reg-password" data-icon="eye" aria-label="Mostrar senha"></button></div>
           <div class="meter"><i id="reg-meter"></i></div>
           <small class="muted" id="reg-hint">Mínimo de 8 caracteres, com letras e números.</small>
         </label>
-        <p class="note hidden" id="reg-temp-note">A senha será criada pelo sistema e mostrada uma única vez. Quando ela vencer, você escolhe uma nova ao entrar.</p>
+        <p class="note hidden" id="reg-temp-note">O app cria uma senha forte e mostra uma única vez. Ela vale 7 dias; quando vencer, você escolhe outra ao entrar.</p>
+        <button type="button" class="link small" id="reg-troca">Prefiro uma senha criada pelo app</button>
+        <p class="auth-erro" role="alert"></p>
         <button class="btn primary wide" type="submit">Criar conta</button>
         <div class="auth-links"><button type="button" class="link" data-auth-go="login">Já tenho conta</button></div>
       </form>
@@ -116,8 +113,9 @@
       <div class="rail-sep"></div>
       <div id="rail-servers" class="rail-list"></div>
       <button class="rail-btn soft" id="rail-add" title="Criar servidor" data-icon="plus" data-size="22"></button>
-      <button class="rail-btn soft" id="rail-join" title="Entrar com convite" data-icon="compass" data-size="22"></button>
+      <button class="rail-btn soft" id="rail-join" title="Entrar com convite" data-icon="link" data-size="20"></button>
       <div class="rail-grow"></div>
+      <button class="rail-btn soft" id="rail-busca" title="Buscar conversa, servidor ou ação (Ctrl K)" data-icon="search" data-size="20" data-act="quick-switch"></button>
       <button class="rail-btn soft" id="rail-help" title="Falar com a equipe" data-icon="hand" data-size="20" data-act="support"><span class="rail-lbl">Ajuda</span></button>
       <button class="rail-btn soft" id="rail-shop" title="Loja" data-icon="shopping-bag" data-size="20"><span class="rail-lbl">Loja</span></button>
       <button class="rail-btn gr" id="rail-gr" title="Planos GR" data-icon="gem" data-size="20"><span class="rail-lbl">Planos</span></button>

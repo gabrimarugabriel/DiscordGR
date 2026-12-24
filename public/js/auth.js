@@ -5,17 +5,33 @@ function showAuthForm(name) {
   ['login', 'register', 'recover', 'expired'].forEach(n => $(`#form-${n}`).classList.toggle('hidden', n !== name));
   if (name !== 'login') $('#login-totp-field')?.classList.add('hidden');
   $('#auth-credentials').classList.add('hidden');
+  $$('.auth-erro').forEach(e => { e.textContent = ''; });
   const f = $(`#form-${name} input`);
   if (f) setTimeout(() => f.focus(), 20);
 }
 
+// O erro aparece junto do botão que a pessoa acabou de apertar, não no canto da tela.
+function erroNoForm(form, texto) { $('.auth-erro', form).textContent = texto || 'Não foi possível entrar.'; }
+
 function showAuth() {
+  document.documentElement.classList.remove('abrindo');
   $('#auth').classList.remove('hidden');
   $('#app').classList.add('hidden');
   showAuthForm('login');
   const idInput = $('#login-id');
   if (idInput && !idInput.value) idInput.value = lastUsedId();
   if (idInput?.value) setTimeout(() => $('#login-password')?.focus(), 30);
+  mostrarLinkNaEntrada();
+}
+
+// Quem chega por um convite vê de onde ele veio; sem conta neste aparelho, já cai em Criar conta.
+async function mostrarLinkNaEntrada() {
+  const link = linkRecebido(), box = $('#auth-link');
+  if (!link || !box) return;
+  if (!lastUsedId()) showAuthForm('register');
+  const r = link.convite ? await rpc('invite:info', { code: link.convite }, { silent: true }) : null;
+  box.innerHTML = r?.ok ? `<p class="small">Você foi convidado para</p>${conviteHtml(r)}` : link.amigo ? `<p>A conta <b data-nt>#${esc(link.amigo)}</b> quer conversar com você. Entre ou crie sua conta para adicionar.</p>` : `<p>${esc(r?.error === 'timeout' ? 'Você tem um convite. Entre ou crie sua conta para usar.' : r?.error)}</p>`;
+  box.classList.remove('hidden');
 }
 
 function saveToken(token, remember = true) {
@@ -188,10 +204,14 @@ function initAuth() {
     b.innerHTML = icon(inp.type === 'password' ? 'eye' : 'eye-off', 18);
   });
 
-  bindSegmented('reg-mode', 'regMode', (m) => {
-    $('#reg-pw-field').classList.toggle('hidden', m === 'temp');
-    $('#reg-temp-note').classList.toggle('hidden', m !== 'temp');
-  });
+  // quase todo mundo escolhe a própria senha; a gerada pelo app fica a um clique
+  $('#reg-troca').onclick = () => {
+    const temp = authState.regMode !== 'temp';
+    authState.regMode = temp ? 'temp' : 'fixed';
+    $('#reg-pw-field').classList.toggle('hidden', temp);
+    $('#reg-temp-note').classList.toggle('hidden', !temp);
+    $('#reg-troca').textContent = temp ? 'Quero escolher a minha senha' : 'Prefiro uma senha criada pelo app';
+  };
   bindSegmented('rec-mode', 'recMode', (m) => $('#rec-pw-field').classList.toggle('hidden', m === 'temp'));
   bindSegmented('exp-mode', 'expMode', (m) => $('#exp-pw-field').classList.toggle('hidden', m === 'temp'));
 
@@ -207,6 +227,7 @@ function initAuth() {
   $('#form-login').onsubmit = async (e) => {
     e.preventDefault();
     const form = e.target;
+    $('.auth-erro', form).textContent = '';
     setBusy(form, true);
     if (!(await ensureConnected())) return setBusy(form, false);
     authState.remember = $('#login-remember').checked;
@@ -218,11 +239,11 @@ function initAuth() {
     if (res.needsTotp) {
       field2fa.classList.remove('hidden');
       $('#login-totp').value = '';
-      toast(res.error, 'error');
+      erroNoForm(form, res.error);
       $('#login-totp').focus();
       return;
     }
-    if (!res.ok) return toast(res.error || 'Não foi possível entrar.', 'error');
+    if (!res.ok) return erroNoForm(form, res.error === 'timeout' ? 'O servidor não respondeu. Tente de novo em alguns segundos.' : res.error);
     if (res.passwordExpired) { authState.ticket = res.ticket; return showAuthForm('expired'); }
     saveToken(res.token, authState.remember);
     $('#login-password').value = '';
@@ -233,11 +254,12 @@ function initAuth() {
   $('#form-register').onsubmit = async (e) => {
     e.preventDefault();
     const form = e.target;
+    $('.auth-erro', form).textContent = '';
     setBusy(form, true);
     if (!(await ensureConnected())) return setBusy(form, false);
-    const res = await rpc('auth:register', { displayName: $('#reg-name').value, passwordMode: authState.regMode, password: $('#reg-password').value });
+    const res = await rpc('auth:register', { displayName: $('#reg-name').value, passwordMode: authState.regMode, password: $('#reg-password').value }, { silent: true });
     setBusy(form, false);
-    if (!res.ok) return;
+    if (!res.ok) return erroNoForm(form, res.error === 'timeout' ? 'O servidor não respondeu. Tente de novo em alguns segundos.' : res.error);
     $('#reg-password').value = '';
     showCredentials({
       ...res,

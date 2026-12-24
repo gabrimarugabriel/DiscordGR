@@ -13,15 +13,47 @@ const SETTINGS_TABS = [
   ['about', 'Sobre', 'info']
 ];
 
+// O que cada aba tem dentro, para a busca. O texto é o mesmo que aparece na tela.
+const AJUSTES = [
+  ['profile', 'Trocar avatar', 'foto imagem'], ['profile', 'Trocar banner', 'capa'], ['profile', 'Nome de exibição', 'apelido'], ['profile', 'Sobre mim', 'bio'], ['profile', 'Status personalizado', ''], ['profile', 'Cores do cartão', ''],
+  ['security', 'Senha', 'trocar password'], ['security', 'Códigos de recuperação', 'esqueci'], ['security', 'Verificação em duas etapas', '2fa totp'], ['security', 'Aparelhos conectados', 'sessões sair'],
+  ['privacy', 'Quem pode te mandar pedido de amizade', ''], ['privacy', 'Bloqueados', ''],
+  ['voice', 'Microfone', 'mic'], ['voice', 'Saída de áudio', 'fone caixa som'], ['voice', 'Teste do microfone', ''], ['voice', 'Supressão de ruído', 'barulho'], ['voice', 'Apertar para falar', 'ptt'], ['voice', 'Volume geral', ''], ['voice', 'Equalizador', ''], ['voice', 'Radar de áudio 3D', ''],
+  ['appearance', 'Idioma', 'language lingua inglês espanhol'], ['appearance', 'Tema', 'claro escuro cor modo'], ['appearance', 'Cor de destaque', ''], ['appearance', 'Fonte', 'letra'], ['appearance', 'Tamanho do texto', 'letra grande zoom'], ['appearance', 'Fundo do chat', 'papel de parede'], ['appearance', 'Densidade das mensagens', 'compacto'], ['appearance', 'Estilo das mensagens', 'balões lista'], ['appearance', 'Cantos', ''], ['appearance', 'Efeitos', 'animação movimento'], ['appearance', 'Modo leve', 'lento travando pc fraco'],
+  ['notifications', 'Avisos na área de trabalho', ''], ['notifications', 'Som de menção e mensagem direta', 'barulho'], ['notifications', 'Sons da chamada', 'call'], ['notifications', 'Volume dos avisos', ''],
+  ['keys', 'Atalhos', 'teclado tecla'], ['about', 'Sobre', 'versão baixar aplicativo windows celular']
+];
+function buscarAjustes(texto) {
+  const q = semAcento(texto.trim());
+  if (!q) return [];
+  const nomes = Object.fromEntries(SETTINGS_TABS.map(([k, l]) => [k, l]));
+  return AJUSTES.filter(([aba, nome, extra]) => semAcento(`${nome} ${extra} ${traduzir(nome)} ${nomes[aba]} ${traduzir(nomes[aba])}`).includes(q)).slice(0, 9);
+}
+// abre a aba e leva até o ajuste, com um destaque rápido para achar com os olhos
+function irParaAjuste(aba, nome) {
+  showSettingsTab(aba);
+  const box = settingsModal.el.querySelector('#settings-content');
+  const igual = (el) => Array.from(el.childNodes).some(n => n.nodeType === 3 && [nome, traduzir(nome)].includes(n.data.trim()));
+  const alvo = Array.from(box.querySelectorAll('h3, .field > span, .switch-row b, .btn')).find(igual);
+  if (!alvo) return;
+  const bloco = alvo.closest('.field, .switch-row, .set-sec, .btn') || alvo;
+  bloco.scrollIntoView({ block: 'center' });
+  bloco.classList.add('achado');
+  setTimeout(() => bloco.classList.remove('achado'), 1800);
+  (bloco.matches('button') ? bloco : bloco.querySelector('input, select, textarea, button'))?.focus({ preventScroll: true });
+}
+
 function openSettings(tab = 'profile') {
   settingsDraft.avatar = undefined;
   settingsDraft.banner = undefined;
   settingsModal?.close();
   settingsModal = openModal({
-    size: 'full', cls: 'settings',
+    size: 'full', cls: 'settings', label: 'Configurações',
     body: `<div class="settings-layout">
       <nav class="settings-nav">
         <div class="settings-user">${avatarHtml(S.me.id, 36)}<div><b>${esc(S.me.displayName)}</b><small>#${esc(S.me.id)}</small></div></div>
+        <label class="set-busca">${icon('search', 15)}<input id="st-busca" type="search" placeholder="Buscar ajuste" aria-label="Buscar ajuste" autocomplete="off" /></label>
+        <div id="st-achados" class="set-achados hidden" aria-live="polite"></div>
         ${SETTINGS_TABS.map(([k, l, ic]) => `<button class="settings-tab" data-stab="${k}">${icon(ic, 17)}<span>${l}</span></button>`).join('')}
         <div class="menu-sep"></div>
         <button class="settings-tab danger" id="st-logout">${icon('log-out', 17)}<span>Sair da conta</span></button>
@@ -34,6 +66,19 @@ function openSettings(tab = 'profile') {
   });
   settingsModal.el.querySelectorAll('[data-stab]').forEach(b => b.onclick = () => showSettingsTab(b.dataset.stab));
   settingsModal.el.querySelector('#st-logout').onclick = logout;
+  const busca = settingsModal.el.querySelector('#st-busca'), achados = settingsModal.el.querySelector('#st-achados');
+  busca.oninput = () => {
+    const lista = buscarAjustes(busca.value), ligada = !!busca.value.trim();
+    settingsModal.el.querySelector('.settings-nav').classList.toggle('buscando', ligada);
+    achados.classList.toggle('hidden', !ligada);
+    achados.innerHTML = lista.map(([aba, nome]) => `<button class="settings-tab" data-ajuste="${esc(nome)}" data-aba="${aba}"><span>${nome}<small>${SETTINGS_TABS.find(t => t[0] === aba)[1]}</small></span></button>`).join('') || '<p class="muted small pad">Nada com esse nome.</p>';
+    achados.querySelectorAll('[data-ajuste]').forEach(b => b.onclick = () => irParaAjuste(b.dataset.aba, b.dataset.ajuste));
+  };
+  busca.onkeydown = (e) => {
+    if (e.key === 'Enter') achados.querySelector('button')?.click();
+    if (e.key === 'ArrowDown') { e.preventDefault(); achados.querySelector('button')?.focus(); }
+    if (e.key === 'Escape' && busca.value) { e.stopPropagation(); e.preventDefault(); busca.value = ''; busca.oninput(); }
+  };
   showSettingsTab(tab);
 }
 
@@ -51,7 +96,7 @@ function showSettingsTab(tab) {
   if (!settingsModal) return;
   stopMicTest();
   stopKeyCapture();
-  settingsModal.el.querySelectorAll('[data-stab]').forEach(b => b.classList.toggle('active', b.dataset.stab === tab));
+  settingsModal.el.querySelectorAll('[data-stab]').forEach(b => { b.classList.toggle('active', b.dataset.stab === tab); b.toggleAttribute('aria-current', b.dataset.stab === tab); });
   const box = settingsModal.el.querySelector('#settings-content');
   box.scrollTop = 0;
   const renderers = { profile: settingsProfile, security: settingsSecurity, privacy: settingsPrivacy, voice: settingsVoice, appearance: settingsAppearance, notifications: settingsNotifications, keys: settingsKeys, about: settingsAbout };
@@ -256,7 +301,7 @@ function settingsPrivacy(box) {
       <div class="radio-list">
         ${[['everyone', 'Qualquer pessoa com seu ID'], ['mutual', 'Só quem está em um servidor em comum'], ['none', 'Ninguém']].map(([v, l]) => `<label class="radio"><input type="radio" name="pv-fr" value="${v}" ${fr === v ? 'checked' : ''} /> ${l}</label>`).join('')}
       </div></section>
-    <section class="set-sec"><h3>Bloqueados</h3><p class="muted">Você bloqueou ${S.me.blocked.length} pessoa(s). <button class="link" id="pv-blocked">Ver lista</button></p></section>`;
+    <section class="set-sec"><h3>Bloqueados</h3><p class="muted">${S.me.blocked.length ? `Pessoas bloqueadas: ${S.me.blocked.length}.` : 'Você não bloqueou ninguém.'} <button class="link" id="pv-blocked">Ver lista</button></p></section>`;
   $$('input[name=pv-fr]').forEach(r => r.onchange = () => rpc('profile:update', { friendRequests: r.value }).then(x => x.ok && toast('Preferência salva.')));
   $('#pv-blocked').onclick = () => { settingsModal?.close(); goHome('blocked'); };
 }
@@ -561,7 +606,7 @@ function settingsKeys(box) {
   box.innerHTML = `<h2>Atalhos</h2>
     <div class="keys">
       ${[['ptt', 'Apertar para falar', ''], ['mute', 'Silenciar microfone', 'Ctrl + '], ['deafen', 'Desativar áudio', 'Ctrl + ']].map(([k, l, pre]) => `<div class="key-row"><span>${l}</span><button class="kbd-btn" data-key="${k}">${pre}${esc(keyLabel(voice.keys[k]))}</button></div>`).join('')}
-      <div class="key-row"><span>Trocar de conversa rápido</span><kbd>Ctrl + K</kbd></div>
+      <div class="key-row"><span>Buscar conversa, servidor ou ação</span><kbd>Ctrl + K</kbd></div>
       <div class="key-row"><span>Editar sua última mensagem</span><kbd>↑</kbd></div>
       <div class="key-row"><span>Nova linha na mensagem</span><kbd>Shift + Enter</kbd></div>
       <div class="key-row"><span>Apagar sem confirmar</span><kbd>Shift + clique em Apagar</kbd></div>

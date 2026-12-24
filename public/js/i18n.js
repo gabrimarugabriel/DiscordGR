@@ -20,6 +20,7 @@ const IDIOMA = idiomaEscolhido || (() => {
 })();
 const LOCAL = IDIOMAS[IDIOMA][1];
 document.documentElement.lang = LOCAL;
+if (['ar', 'fa', 'ur'].includes(IDIOMA)) document.documentElement.dir = 'rtl';
 
 function mudarIdioma(cod) {
   try { if (cod) localStorage.setItem('dgr_idioma', cod); else localStorage.removeItem('dgr_idioma'); } catch { }

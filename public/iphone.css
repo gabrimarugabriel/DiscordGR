@@ -19,7 +19,7 @@ html.iphone button:active { opacity: .7; }
 /* ----- telas ----- */
 html.iphone .app { display: block; position: fixed; inset: 0; height: auto; padding: 0; overflow: hidden; background: var(--bg1); }
 html.iphone .rail { position: absolute; inset: 0 0 auto; z-index: 2; height: calc(60px + var(--cima)); padding: var(--cima) 10px 0; gap: 6px; }
-html.iphone :is(#rail-shop, #rail-gr, #rail-admin, #rail-help, .rail-sep) { display: none; }
+html.iphone :is(#rail-busca, #rail-shop, #rail-gr, #rail-admin, #rail-help, .rail-sep) { display: none; }
 html.iphone .rail-list { flex: 1; min-width: 0; padding: 8px 0; }
 html.iphone .rail-grow { display: none; }
 html.iphone .rail-btn, html.iphone .rail-srv { min-width: 44px; }
