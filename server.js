@@ -14,6 +14,7 @@ const store = require('./server/store');
 const catalog = require('./server/catalog');
 const moderation = require('./server/moderation');
 const pix = require('./server/pix');
+const { normIp, clientIp, redeIp, cota, limparCotas, limitarPacote, aliviar } = require('./server/protecao');
 
 const database = require('./server/database');
 
@@ -139,6 +140,7 @@ const TEMP_PASSWORD_TTL = 7 * 86400000;
 // ADMs fixos da plataforma (não podem ser removidos). Outros podem ser promovidos pelo painel.
 const FIXED_ADMINS = String(process.env.ADMIN_IDS || '1,2,3').split(',').map(x => x.trim()).filter(Boolean);
 if (!Array.isArray(db.meta.extraAdmins)) db.meta.extraAdmins = [];
+const OWNER_KEY = String(env('CHAVE_DONO') || '');
 const MIN_SHELL_VERSION = '3.0.0'; // os apps Electron antigos (3.x) continuam entrando
 const GAMES = ['Valorant', 'Counter-Strike 2', 'League of Legends', 'Minecraft', 'Fortnite', 'Roblox', 'EA FC', 'Spotify'];
 const STATUSES = ['online', 'idle', 'dnd', 'invisible'];
@@ -158,11 +160,14 @@ app.disable('x-powered-by');
 // Atrás do proxy do Render/Railway/Fly, o IP real vem em X-Forwarded-For.
 // Sem isso, todo mundo compartilha o IP do proxy (rate-limit e banimentos por IP errados).
 if (EPHEMERAL_HOST) app.set('trust proxy', 1);
+const PROXY = { render: !!process.env.RENDER, fly: !!process.env.FLY_APP_NAME, proxy: EPHEMERAL_HOST };
+const ipOf = (req) => clientIp(req.headers, req.socket?.remoteAddress, PROXY);
 // Cabeçalhos de segurança para todas as respostas (HTML, API e anexos).
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
+  if (EPHEMERAL_HOST) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
   res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=()');
   const cspHost = String(req.headers.host || '').replace(/[^A-Za-z0-9.:[\]-]/g, '');
   res.setHeader('Content-Security-Policy', [
@@ -210,7 +215,6 @@ app.use((req, res, next) => {
   }
   next();
 });
-app.use(express.json({ limit: '200kb' }));
 const PUBLIC_DIR = path.join(ROOT, 'public');
 app.use(express.static(PUBLIC_DIR));
 // cliente do Socket.IO: a cópia pronta em public/js, se existir, ou a de node_modules
@@ -229,7 +233,6 @@ function userFromBearer(req) {
   const h = String(req.headers.authorization || '');
   return sessionUser(h.startsWith('Bearer ') ? h.slice(7) : '');
 }
-const normIp = (ip) => String(ip || '').replace(/^::ffff:/, '');
 const isFixedAdmin = (uid) => FIXED_ADMINS.includes(String(uid));
 const isPlatformAdmin = (uid) => isFixedAdmin(uid) || db.meta.extraAdmins.includes(String(uid));
 const platformAdmins = () => [...new Set([...FIXED_ADMINS, ...db.meta.extraAdmins])];
@@ -251,13 +254,30 @@ function freeDiskBytes() {
 const GB = 1024 * 1024 * 1024;
 
 // Upload de anexos: grava direto no disco (suporta arquivos de vários GB sem encher a memória)
-const uploadWindow = new Map(); // uid -> {start, bytes}
+const uploadWindow = new Map(); // uid -> {start, bytes, files, open}
+const UPLOADS_POR_HORA = 300, UPLOADS_JUNTOS = 12;
+function uploadUsage(uid) {
+  const t = Date.now();
+  let w = uploadWindow.get(uid);
+  if (!w) uploadWindow.set(uid, w = { start: t, bytes: 0, files: 0, open: 0 });
+  if (t - w.start > 3600000) { w.start = t; w.bytes = 0; w.files = 0; }
+  return w;
+}
+// Imagem enviada pelo socket (avatar, banner, ícone): mesma cota e mesma folga de disco dos anexos.
+function saveImage(u, parsed, name) {
+  const w = uploadUsage(u.id), free = freeDiskBytes();
+  if (free !== null && free < 2 * GB) return { error: 'O servidor está sem espaço em disco para receber este arquivo. Avise um ADM.' };
+  if (w.files >= UPLOADS_POR_HORA || !cota(`imagem:${u.id}`, 30, 3600000)) return { error: 'Você enviou muitas imagens na última hora. Aguarde um pouco.' };
+  w.files++;
+  w.bytes += parsed.buffer.length;
+  return { url: `/uploads/${store.saveUploadBuffer(db, u.id, parsed.buffer, parsed.mime, name)}` };
+}
 const uploadKeys = new Map();   // uid|Idempotency-Key -> {id, at}
 const UPLOAD_KEY_TTL = 10 * 60000;
 app.post('/api/upload', (req, res) => {
   const u = userFromBearer(req);
   if (!u) return res.status(401).json({ error: 'Sessão inválida. Entre novamente.' });
-  const ban = activeBan({ uid: u.id, ip: normIp(req.ip || req.socket.remoteAddress) });
+  const ban = activeBan({ uid: u.id, ip: ipOf(req) });
   if (ban) return res.status(403).json({ error: banMessage(ban), banned: true });
   // retry depois de uma resposta perdida devolve o MESMO anexo, sem criar órfão no disco
   const idem = String(req.headers['idempotency-key'] || '').slice(0, 120);
@@ -280,6 +300,7 @@ app.post('/api/upload', (req, res) => {
     res.on('finish', () => setTimeout(() => req.destroy(), 50));
     res.status(413).set('Connection', 'close').json({ error: `O limite é ${fmtLimit(limitMB)} por arquivo${limitMB < MAX_FILE_LIMIT_MB ? ` (com GR Ultra são ${fmtLimit(MAX_FILE_LIMIT_MB)})` : ''}.` });
   };
+  const tooMany = () => { if (!res.headersSent) res.status(429).json({ error: 'Você enviou muitos arquivos na última hora. Aguarde um pouco.' }); };
   if (declared > limit) { req.resume(); return tooBig(); }
   // não aceita o envio se o disco não tem folga para o arquivo (2 GB de margem)
   const free = freeDiskBytes();
@@ -287,23 +308,28 @@ app.post('/api/upload', (req, res) => {
     return res.status(507).json({ error: 'O servidor está sem espaço em disco para receber este arquivo. Avise um ADM.' });
   }
   // anti-abuso: até 4x o limite por hora
-  const t = Date.now();
-  const w = uploadWindow.get(u.id) || { start: t, bytes: 0 };
-  if (t - w.start > 3600000) { w.start = t; w.bytes = 0; }
-  if (w.bytes + declared > limit * 4) return res.status(429).json({ error: 'Você enviou muitos arquivos na última hora. Aguarde um pouco.' });
+  const w = uploadUsage(u.id);
+  if (w.bytes + declared > limit * 4 || w.files >= UPLOADS_POR_HORA || w.open >= UPLOADS_JUNTOS) return tooMany();
 
   let name = 'arquivo';
   try { name = decodeURIComponent(String(req.query.name || 'arquivo')); } catch {}
-  name = name.replace(/[\\/:*?"<>|\r\n]/g, '_').slice(0, 120) || 'arquivo';
+  name = store.safeFileName(name);
   const mime = String(req.query.type || 'application/octet-stream').toLowerCase().slice(0, 100);
   const id = crypto.randomBytes(12).toString('hex');
   const file = path.join(store.UPLOAD_DIR, id);
   const out = fs.createWriteStream(file);
-  let bytes = 0, failed = false;
-  const cleanup = () => { failed = true; out.destroy(); fs.unlink(file, () => {}); };
+  let bytes = 0, failed = false, closed = false;
+  // conta enquanto chega: vários envios juntos (ou sem dizer o tamanho) não passam da cota
+  w.open++; w.files++;
+  const release = () => { if (!closed) { closed = true; w.open--; } };
+  res.on('close', release);
+  const cleanup = () => { if (!failed) w.bytes = Math.max(0, w.bytes - bytes); failed = true; release(); out.destroy(); fs.unlink(file, () => {}); };
   req.on('data', (chunk) => {
+    if (failed) return;
     bytes += chunk.length;
-    if (bytes > limit && !failed) { req.unpipe(out); cleanup(); req.resume(); tooBig(); }
+    w.bytes += chunk.length;
+    if (bytes > limit) { req.unpipe(out); cleanup(); req.resume(); tooBig(); }
+    else if (w.bytes > limit * 4) { req.unpipe(out); cleanup(); req.resume(); tooMany(); }
   });
   req.on('aborted', cleanup);
   req.on('error', cleanup);
@@ -312,8 +338,6 @@ app.post('/api/upload', (req, res) => {
   out.on('finish', async () => {
     if (failed) return;
     if (bytes === 0) { fs.unlink(file, () => {}); return res.status(400).json({ error: 'Arquivo vazio.' }); }
-    w.bytes += bytes;
-    uploadWindow.set(u.id, w);
     // moderação automática de imagens: o arquivo é lido do disco pelo sharp (sem
     // carregar o anexo inteiro na RAM do servidor) e os modelos só sobem se preciso
     if (moderation.isImage(mime) && bytes <= 150 * 1024 * 1024) {
@@ -339,7 +363,7 @@ app.get('/uploads/:id', (req, res) => {
     res.setHeader('Content-Type', meta.mime);
   } else {
     res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(meta.name)}`);
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(String(meta.name).toWellFormed())}`);
   }
   res.sendFile(file, { dotfiles: 'allow' });
 });
@@ -469,6 +493,8 @@ app.get('/api/health', (req, res) => res.json({
 }));
 
 app.use((err, req, res, next) => {
+  // endereço malformado é erro de quem pediu, não do servidor
+  if (err.status >= 400 && err.status < 500 && !res.headersSent) return res.status(err.status).json({ error: 'Pedido inválido.' });
   console.error('[http]', err);
   if (!res.headersSent) res.status(500).json({ error: 'Erro interno.' });
 });
@@ -478,9 +504,40 @@ server.requestTimeout = 0; // uploads grandes podem demorar
 const io = new Server(server, {
   maxHttpBufferSize: 8e6,
   // reconectar não serve para driblar a origem: a checagem vale por conexão
-  allowRequest: (req, cb) => cb(null, originAllowed(req.headers.origin, req.headers.host)),
+  allowRequest: (req, cb) => cb(null, originAllowed(req.headers.origin, req.headers.host) && connectionAllowed(req)),
   cors: { origin: (origin, cb) => cb(null, originAllowed(origin, null)), methods: ['GET', 'POST'] }
 });
+
+// ---------- limites por conexão ----------
+const MAX_CONEXOES = 1500, MAX_CONEXOES_REDE = 100, MAX_CONEXOES_CONTA = 25;
+const PACOTE_VISITANTE = 64e3, PACOTE_CONTA = 8e6;
+const conexoes = new Set();
+const conexoesRede = new Map(); // rede -> quantas
+function connectionAllowed(req) {
+  if (/[?&]sid=/.test(req.url || '')) return true; // conexão que já existe
+  const ip = ipOf(req);
+  return conexoes.size < MAX_CONEXOES && (LOOPBACK_IPS.has(ip) || (conexoesRede.get(redeIp(ip)) || 0) < MAX_CONEXOES_REDE);
+}
+function watchEngine(engine) {
+  engine.on('connection', (conn) => {
+    const rede = redeIp(ipOf(conn.request));
+    conexoes.add(conn);
+    conexoesRede.set(rede, (conexoesRede.get(rede) || 0) + 1);
+    limitarPacote(conn, PACOTE_VISITANTE);
+    conn.on('upgrading', (transport) => limitarPacote(conn, conn.limitePacote, transport));
+    conn.on('upgrade', () => limitarPacote(conn, conn.limitePacote));
+    conn.once('close', () => {
+      conexoes.delete(conn);
+      const n = (conexoesRede.get(rede) || 1) - 1;
+      if (n > 0) conexoesRede.set(rede, n); else conexoesRede.delete(rede);
+    });
+  });
+}
+watchEngine(io.engine);
+setInterval(() => {
+  const n = aliviar(conexoes);
+  if (n) console.warn(`[memória] ${n} conexão(ões) lenta(s) demais encerrada(s).`);
+}, 2000).unref();
 
 // quando os arquivos do app mudam, avisa todo mundo que tem atualização
 try {
@@ -509,10 +566,16 @@ const globalRates = new Map();    // "u:id|evento" -> {start, count} — sobrevi
 
 // ====================== HELPERS ======================
 const now = () => Date.now();
-const str = (v, max = 200) => (typeof v === 'string' ? v : v == null ? '' : String(v)).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').slice(0, max);
-const cleanName = (v, max = 32) => str(v, max * 2).replace(/\s+/g, ' ').trim().slice(0, max);
-const parseId = (v) => { const m = /^#?\s*(\d{1,9})$/.exec(String(v ?? '').trim()); return m ? String(Number(m[1])) : null; };
-const isHex = (c) => /^#[0-9a-f]{6}$/i.test(String(c));
+// só texto e número viram texto: um objeto malicioso faria String() estourar
+const plain = (v) => (typeof v === 'string' ? v : ['number', 'boolean'].includes(typeof v) ? String(v) : '');
+const str = (v, max = 200) => plain(v).slice(0, max * 4 + 100).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').slice(0, max);
+// sem caracteres invisíveis nem os que invertem a leitura (serviam para imitar o nome de outra pessoa)
+const cleanName = (v, max = 32) => {
+  const n = str(v, max * 2).replace(store.HIDDEN_CHARS, '').replace(/\s+/g, ' ').trim().slice(0, max).toWellFormed();
+  return /[^\s\u200c\u200d\ufe0f]/.test(n) ? n : '';
+};
+const parseId = (v) => { const m = /^#?\s*(\d{1,9})$/.exec(plain(v).trim()); return m ? String(Number(m[1])) : null; };
+const isHex = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
 function cooldown(key, ms) {
   const last = cooldowns.get(key) || 0;
   if (now() - last < ms) return false;
@@ -532,6 +595,9 @@ function globalRateOk(key, limitPer10s) {
 const own = (obj, key) => (typeof key === 'string' && Object.hasOwn(obj, key) ? obj[key] : undefined);
 // comparação de texto sem acento e sem diferença de maiúsculas
 const fold = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+// nomes que passariam por aviso do app ou pela equipe
+const OFFICIAL_NAME = /^(sistema|nitegr|(equipe|suporte|staff|adm|admin|administracao|moderacao|dono)(do|da|de)?nitegr)$/;
+const nameError = (uid, name) => (!isPlatformAdmin(uid) && OFFICIAL_NAME.test(fold(name).replace(/[^a-z0-9]/g, '')) ? 'Esse nome é reservado para a equipe do NiteGR.' : null);
 const fmtNumBR = (n) => Number(n || 0).toLocaleString('pt-BR');
 const msgId = () => `${now()}${crypto.randomBytes(3).toString('hex')}`;
 
@@ -715,7 +781,9 @@ function avisarDono(tipo, detalhe = '') {
 }
 const emitToUser = (uid, event, payload) => io.to(`user:${uid}`).emit(event, payload);
 function pushMe(uid) { const u = db.users[uid]; if (u) emitToUser(uid, 'me:update', privateUser(u)); }
-function pushProfile(uid) { const u = db.users[uid]; if (u) io.emit('profile:update', publicProfile(u)); }
+// só quem entrou numa conta recebe: uma conexão anônima não acompanha quem está online
+const emitToAll = (event, payload) => io.to('contas').emit(event, payload);
+function pushProfile(uid) { const u = db.users[uid]; if (u) emitToAll('profile:update', publicProfile(u)); }
 
 // Liga/desliga o painel ADM de alguém na hora (sem precisar sair e entrar)
 function applyAdminChange(uid, byName = null) {
@@ -739,9 +807,10 @@ const LOOPBACK_IPS = new Set(['127.0.0.1', '::1', 'localhost', 'local', '']);
 function banIsActive(b) { return b.active && (!b.expiresAt || b.expiresAt > now()); }
 
 function activeBan({ uid, ip, device }) {
+  const rede = ip && redeIp(ip);
   return db.platformBans.find(b => banIsActive(b) && (
     (b.account && uid && b.uid === uid) ||
-    (b.ip && ip && b.ip === ip) ||
+    (b.ip && rede && redeIp(b.ip) === rede) ||
     (b.device && device && b.device === device)
   )) || null;
 }
@@ -758,14 +827,14 @@ const banPublic = (b) => ({ message: banMessage(b), expiresAt: b.expiresAt, reas
 function protectedIdentity(kind, value) {
   if (!value) return true;
   if (kind === 'ip' && LOOPBACK_IPS.has(value)) return true;
-  return platformAdmins().some(a => db.users[a] && (kind === 'ip' ? db.users[a].ips : db.users[a].devices).includes(value));
+  return platformAdmins().some(a => db.users[a] && (kind === 'ip' ? db.users[a].ips.some(x => redeIp(x) === redeIp(value)) : db.users[a].devices.includes(value)));
 }
 
 function kickBanned(ban) {
   if (ban.account && ban.uid) for (const [k, s] of Object.entries(db.sessions)) if (s.uid === ban.uid) delete db.sessions[k];
   for (const sock of io.sockets.sockets.values()) {
     const d = sock.data;
-    if ((ban.account && ban.uid && d.uid === ban.uid) || (ban.ip && d.ip === ban.ip) || (ban.device && d.device === ban.device)) {
+    if ((ban.account && ban.uid && d.uid === ban.uid) || (ban.ip && d.ip && redeIp(d.ip) === redeIp(ban.ip)) || (ban.device && d.device === ban.device)) {
       sock.emit('auth:banned', banPublic(ban));
       setTimeout(() => sock.disconnect(true), 100);
     }
@@ -865,8 +934,9 @@ function repairPixOrders() {
 }
 // guarda todos os pedidos em aberto e os 1000 encerrados mais recentes
 function trimPixOrders() {
-  let done = 0;
-  db.meta.pixOrders = db.meta.pixOrders.filter(o => PIX_ACTIVE.includes(o.status) || ++done <= 1000);
+  // os cancelados contam à parte: criar e cancelar em série não pode apagar pedido pago
+  let done = 0, cancelled = 0;
+  db.meta.pixOrders = db.meta.pixOrders.filter(o => PIX_ACTIVE.includes(o.status) || (o.status === 'cancelled' ? ++cancelled <= 200 : ++done <= 1000));
 }
 repairPixOrders();
 
@@ -878,7 +948,7 @@ function shopPayload() {
     featured: { ...feat, items: feat.items.filter(id => !items.find(i => i.id === id)?.hidden) }, grTiers: grTiersView()
   };
 }
-const pushCatalog = () => io.emit('shop:catalog', shopPayload());
+const pushCatalog = () => emitToAll('shop:catalog', shopPayload());
 
 // ====================== SERVIDORES / PERMISSÕES ======================
 const findServer = (id) => db.servers.find(s => s.id === id);
@@ -953,8 +1023,14 @@ function syncServerRooms(uid) {
       if (srv.members[uid] && !sock.rooms.has(room)) sock.join(room);
       if (!srv.members[uid] && sock.rooms.has(room)) sock.leave(room);
     }
-    for (const room of sock.rooms) {
+    for (const room of [...sock.rooms]) {
       if (room.startsWith('server:') && !findServer(room.slice(7))) sock.leave(room);
+      // perdeu o acesso ao canal: para de receber "digitando" e sai da chamada
+      if (room.startsWith('channel:') && !canRead(uid, resolveChannel(room.slice(8)))) sock.leave(room);
+      if (room.startsWith('voice:')) {
+        const ctx = resolveChannel(room.slice(6));
+        if (ctx?.kind === 'server' && !canViewChannel(ctx.srv, ctx.ch, uid)) leaveVoice(sock);
+      }
     }
   }
 }
@@ -970,12 +1046,21 @@ function pushServer(srv, extraUids = []) {
   }
 }
 
+// Conta nova no servidor principal: a lista inteira vai para todo mundo, então junta as
+// entradas próximas num envio só (cem pessoas chegando juntas não viram cem envios).
+const lateServers = new Map();
+function pushServerLater(srv) {
+  if (lateServers.has(srv.id)) return;
+  lateServers.set(srv.id, setTimeout(() => { lateServers.delete(srv.id); const s = findServer(srv.id); if (s) pushServer(s); }, 3000));
+}
+
 function addAudit(srv, actorId, action) {
   srv.auditLog.unshift({ id: msgId(), actorId, actorName: db.users[actorId]?.displayName || 'Sistema', action: str(action, 200), createdAt: now() });
   srv.auditLog = srv.auditLog.slice(0, 120);
 }
 
-const sharesServer = (a, b) => db.servers.some(s => s.members[a] && s.members[b]);
+// main = false deixa de fora o servidor de suporte, onde todo mundo está
+const sharesServer = (a, b, main = true) => db.servers.some(s => (main || s.id !== 'srv-geral') && s.members[a] && s.members[b]);
 
 function addMember(srv, uid) {
   if (srv.members[uid]) return false;
@@ -988,7 +1073,7 @@ function resolveChannel(channelId) {
   const id = str(channelId, 120);
   if (id.startsWith('dm:')) {
     const parts = id.split(':').slice(1);
-    if (parts.length !== 2 || !parts.every(p => db.users[p]) || parts[0] === parts[1]) return null;
+    if (parts.length !== 2 || !parts.every(p => own(db.users, p)) || parts[0] === parts[1]) return null;
     if ([...parts].sort((a, b) => a - b).join(':') !== parts.join(':')) return null;
     return { kind: 'dm', id, members: parts };
   }
@@ -1032,6 +1117,23 @@ function writeError(uid, ctx) {
   return null;
 }
 
+// reagir, votar e fixar: não exige aceitar as regras, mas quem está de castigo, silenciado ou bloqueado não pode
+function interactError(uid, ctx) {
+  if ((db.users[uid]?.globalMuteUntil || 0) > now()) return 'Você foi silenciado pela equipe do NiteGR.';
+  if (ctx.kind === 'server' && isTimedOut(ctx.srv, uid)) return 'Você está de castigo neste servidor.';
+  if (ctx.kind === 'dm') return writeError(uid, ctx);
+  return null;
+}
+
+// Uma conta sozinha não pode encher a memória do servidor. Os limites ficam bem acima de
+// uma conversa rápida: 600 mensagens em 10 minutos, 10 mil por dia.
+function textQuota(uid, chars) {
+  if (isPlatformAdmin(uid)) return null;
+  const MIN10 = 600000, DIA = 86400000;
+  return cota(`msg:${uid}`, 600, MIN10) && cota(`msgdia:${uid}`, 10000, DIA) && cota(`texto:${uid}`, 400000, MIN10, chars) && cota(`textodia:${uid}`, 5e6, DIA, chars)
+    ? null : 'Você enviou mensagens demais. Espere alguns minutos.';
+}
+
 function recipientsOf(ctx) {
   if (ctx.kind === 'server') return Object.keys(ctx.srv.members).filter(uid => canViewChannel(ctx.srv, ctx.ch, uid));
   return ctx.members;
@@ -1047,6 +1149,7 @@ function systemMessage(ctx, content) {
   const msg = { id: msgId(), channelId: ctx.id, authorId: SYSTEM_ID, isSystem: true, content, attachments: [], reactions: {}, thread: [], createdAt: now() };
   if (!db.messages[ctx.id]) db.messages[ctx.id] = [];
   db.messages[ctx.id].push(msg);
+  trimChannel(ctx.id);
   deliver(ctx, 'message:new', { channelId: ctx.id, serverId: ctx.srv?.id || null, message: msg });
 }
 
@@ -1168,7 +1271,7 @@ function removeFromServerVoice(srv, uid) {
 // ====================== BOTS (agora exigem token) ======================
 const BOT_TOKEN = process.env.BOT_TOKEN || db.meta.botToken;
 const botNamespace = io.of('/bots');
-botNamespace.use((sock, next) => (sock.handshake.auth?.token === BOT_TOKEN ? next() : next(new Error('Token de bot inválido'))));
+botNamespace.use((sock, next) => (equalText(plain(sock.handshake.auth?.token), BOT_TOKEN) ? next() : next(new Error('Token de bot inválido'))));
 botNamespace.on('connection', (botSocket) => {
   const botName = cleanName(botSocket.handshake.auth?.botName || 'Bot', 24) || 'Bot';
   botSocket.on('message:send', (payload) => {
@@ -1190,12 +1293,11 @@ botNamespace.on('connection', (botSocket) => {
 
 // ====================== SOCKETS ======================
 io.on('connection', (socket) => {
-  // No Render o handshake chega pelo proxy; o IP do cliente está no X-Forwarded-For.
-  const forwarded = EPHEMERAL_HOST ? String(socket.handshake.headers['x-forwarded-for'] || '').split(',')[0].trim() : '';
-  const ip = normIp(forwarded) || normIp(socket.handshake.address) || 'local';
+  const ip = clientIp(socket.handshake.headers, socket.handshake.address, PROXY) || 'local';
+  const rede = redeIp(ip);
   const ua = str(socket.handshake.headers['user-agent'], 200);
   // "serial" do aparelho: no app é derivado do ID da máquina; no navegador é um ID salvo localmente
-  const device = /^[a-z0-9-]{8,80}$/i.test(String(socket.handshake.auth?.device || '')) ? String(socket.handshake.auth.device) : null;
+  const device = /^[a-z0-9-]{8,80}$/i.test(plain(socket.handshake.auth?.device)) ? socket.handshake.auth.device : null;
   const shellVersion = str(socket.handshake.auth?.shell, 20) || null;
   socket.data.ip = ip;
   socket.data.device = device;
@@ -1212,7 +1314,7 @@ io.on('connection', (socket) => {
 
   // Todo evento passa por aqui: valida payload, exige login e captura erros
   // (na versão antiga um payload vazio derrubava o servidor inteiro).
-  function on(event, handler, { auth = true, limit = 20, flush = false } = {}) {
+  function on(event, handler, { auth = true, limit = 20, geral = Math.max(limit * 3, 30), flush = false } = {}) {
     socket.on(event, async (payload, ack) => {
       const reply = typeof ack === 'function' ? ack : () => {};
       try {
@@ -1222,12 +1324,14 @@ io.on('connection', (socket) => {
         const me = socket.data.uid ? db.users[socket.data.uid] : null;
         if (auth && !me) return reply({ ok: false, error: 'Conta não encontrada.' });
         // ritmo global: reconectar não zera mais o limite (por conta logada ou por IP)
-        const rateKey = auth ? `u:${me.id}:${event}` : `ip:${ip}:${event}`;
-        if (!globalRateOk(rateKey, Math.max(limit * 3, 30))) return reply({ ok: false, error: 'Calma! Você está fazendo isso rápido demais.' });
+        const rateKey = auth ? `u:${me.id}:${event}` : `ip:${rede}:${event}`;
+        if (!globalRateOk(rateKey, geral)) return reply({ ok: false, error: 'Calma! Você está fazendo isso rápido demais.' });
         const res = await handler(data, me);
         if (flush && (res === undefined || res.ok !== false)) flushNow(event);
         reply(res === undefined ? { ok: true } : res);
       } catch (err) {
+        // campo que não vira número nem texto ({"valueOf":1}): pedido torto, não erro do servidor
+        if (err instanceof TypeError && /object to primitive/.test(err.message)) return reply({ ok: false, error: 'Dados inválidos.' });
         console.error(`[socket:${event}]`, err);
         avisarDono('servidor', `${event}: ${err.message}`);
         reply({ ok: false, error: 'Erro interno no servidor.' });
@@ -1250,14 +1354,18 @@ io.on('connection', (socket) => {
   function attach(uid, sessionKey) {
     if (socket.data.uid !== uid) {
       socket.data.uid = uid;
-      socket.join(`user:${uid}`);
+      socket.join([`user:${uid}`, 'contas']);
+      limitarPacote(socket.conn, PACOTE_CONTA);
+      // abas demais na mesma conta: a conexão mais antiga sai
+      const abertas = [...(presence.get(uid) || [])];
+      for (const sid of abertas.slice(0, Math.max(0, abertas.length + 1 - MAX_CONEXOES_CONTA))) io.sockets.sockets.get(sid)?.disconnect(true);
       if (!presence.has(uid)) presence.set(uid, new Set());
     }
     socket.data.sessionKey = sessionKey;
     const wasOnline = presence.get(uid).size > 0;
     presence.get(uid).add(socket.id);
     const main = findServer('srv-geral');
-    if (main && !main.bans.includes(uid) && addMember(main, uid)) { addAudit(main, uid, 'Entrou no servidor'); pushServer(main); }
+    if (main && !main.bans.includes(uid) && addMember(main, uid)) { addAudit(main, uid, 'Entrou no servidor'); pushServerLater(main); }
     syncServerRooms(uid);
     if (!wasOnline) pushProfile(uid);
     const u = db.users[uid];
@@ -1291,17 +1399,34 @@ io.on('connection', (socket) => {
     };
   }
 
-  const attemptKey = (id) => `${ip}|${id}`;
+  // "conta:" vale para a conta venha de onde vier; o resto conta por rede
+  const attemptKey = (id) => (id.startsWith('conta:') ? id : `${rede}|${id}`);
   function checkLock(id) {
     const a = loginAttempts.get(attemptKey(id));
     return a && a.until > now() ? `Muitas tentativas. Tente de novo em ${Math.ceil((a.until - now()) / 60000)} min.` : null;
   }
-  function registerFail(id) {
+  function registerFail(id, max = 5) {
     const k = attemptKey(id);
     const a = loginAttempts.get(k) || { fails: 0, until: 0 };
     a.fails++;
-    if (a.fails >= 5) { a.until = now() + 5 * 60000; a.fails = 0; }
+    if (a.fails >= max) { a.until = now() + 5 * 60000; a.fails = 0; }
     loginAttempts.set(k, a);
+  }
+
+  // senha pedida de novo dentro da conta: quem pegou o aparelho aberto não fica chutando
+  function passwordError(u, pw) {
+    const key = `conta:senha:${u.id}`, lock = checkLock(key);
+    if (lock) return lock;
+    if (store.verifyPassword(str(pw, 200), u.password?.hash)) { loginAttempts.delete(key); return null; }
+    registerFail(key);
+    return 'Senha atual incorreta.';
+  }
+  function totpError(u, code) {
+    const key = `conta:2fa:${u.id}`, lock = checkLock(key);
+    if (lock) return lock;
+    if (verifyTotp(u.totp.secret, str(code, 20)) || use2faCode(u, str(code, 20))) { loginAttempts.delete(key); return null; }
+    registerFail(key);
+    return 'Código de verificação inválido.';
   }
 
   function passwordPolicy(pw) {
@@ -1337,18 +1462,36 @@ io.on('connection', (socket) => {
     return codes;
   }
 
+  // Os primeiros IDs são ADM. Com o banco vazio (primeira vez, ou disco apagado pela hospedagem)
+  // o primeiro desconhecido a criar conta viraria dono. Com NITEGR_CHAVE_DONO definida, esses IDs
+  // ficam guardados: só recebe um deles quem cria a conta usando a chave como senha.
+  function reserveId(password) {
+    let next = db.meta.nextUserId;
+    if (!OWNER_KEY) return { id: String(next), next: next + 1 };
+    if (equalText(plain(password), OWNER_KEY)) {
+      const free = FIXED_ADMINS.find(x => /^\d{1,9}$/.test(x) && !db.users[x]);
+      if (free) return { id: free, next };
+    }
+    while (isFixedAdmin(next) || db.users[next]) next++;
+    return { id: String(next), next: next + 1 };
+  }
+
   on('auth:register', (data) => {
     const banned = banCheck(null);
     if (banned) return banned;
-    if (!cooldown(`register:${ip}`, 8000)) return fail('Aguarde alguns segundos antes de criar outra conta.');
+    if (!cooldown(`register:${rede}`, 8000)) return fail('Aguarde alguns segundos antes de criar outra conta.');
     const displayName = cleanName(data.displayName);
     if (displayName.length < 2) return fail('Escolha um nome com pelo menos 2 caracteres.');
     const mode = data.passwordMode === 'temp' ? 'temp' : 'fixed';
-    const id = String(db.meta.nextUserId);
+    if (mode === 'fixed') { const err = passwordPolicy(data.password); if (err) { cooldowns.delete(`register:${rede}`); return fail(err); } }
+    const { id, next } = reserveId(data.password);
+    if (nameError(id, displayName)) { cooldowns.delete(`register:${rede}`); return fail(nameError(id, displayName)); }
+    if (!LOOPBACK_IPS.has(ip) && !cota(`contas:${rede}`, 15, 3600000)) return fail('Muitas contas novas nesta rede. Tente de novo daqui a uma hora.');
+    const nextBefore = db.meta.nextUserId;
     const u = { id, ...store.defaultUserFields(), displayName, createdAt: now(), isCreator: id === '1' };
     const pw = setPassword(u, mode, data.password);
-    if (pw.error) { cooldowns.delete(`register:${ip}`); return fail(pw.error); }
-    db.meta.nextUserId++;
+    if (pw.error) { cooldowns.delete(`register:${rede}`); return fail(pw.error); }
+    db.meta.nextUserId = next;
     if (u.isCreator) {
       u.gr = { tier: 'plus', expiresAt: 0, lifetime: true };
       u.inventory.push('badge-crown');
@@ -1364,7 +1507,7 @@ io.on('connection', (socket) => {
     if (!flushNow('auth:register')) {
       delete db.users[id];
       delete db.sessions[tokenKey];
-      if (db.meta.nextUserId === Number(id) + 1) db.meta.nextUserId = Number(id);
+      if (db.meta.nextUserId === next) db.meta.nextUserId = nextBefore;
       const main = findServer('srv-geral');
       if (main) {
         delete main.members[id];
@@ -1373,7 +1516,7 @@ io.on('connection', (socket) => {
       }
       return fail('Não foi possível gravar sua conta agora. Tente de novo em instantes.');
     }
-    io.emit('profile:update', publicProfile(u));
+    emitToAll('profile:update', publicProfile(u));
     return ok({ id, token, tempPassword: pw.tempPassword, passwordExpiresAt: u.password.expiresAt, recoveryCodes: codes, isCreator: u.isCreator });
   }, { auth: false, limit: 5 });
 
@@ -1388,20 +1531,23 @@ io.on('connection', (socket) => {
     const u = findLoginUser(str(data.id, 60).trim());
     // a trava vale para a conta: "1", "#1" e "01" contam como a mesma tentativa
     const idText = u ? u.id : fold(str(data.id, 60).trim());
-    const lock = checkLock(idText);
+    // "*" soma os erros em contas diferentes: tentar a mesma senha em vários IDs também trava
+    const loginKey = `id:${idText}`;
+    const lock = checkLock(loginKey) || checkLock('*');
     if (lock) return fail(lock);
     if (!u || !store.verifyPassword(str(data.password, 200), u.password?.hash)) {
-      registerFail(idText);
+      registerFail(loginKey);
+      registerFail('*', 40);
       return fail('ID ou senha incorretos.');
     }
-    loginAttempts.delete(attemptKey(idText));
     // 2FA: a senha sozinha não basta quando a conta tem verificação em duas etapas
     if (u.totp?.enabled) {
       if (!data.totp && !data.recoveryCode) return { ok: false, needsTotp: true, error: 'Esta conta usa verificação em duas etapas. Digite o código do app (ou um código de recuperação).' };
-      const okCode = (data.totp && (verifyTotp(u.totp.secret, data.totp) || use2faCode(u, data.totp))) ||
-        (data.recoveryCode && use2faCode(u, data.recoveryCode));
-      if (!okCode) { registerFail(idText); return fail('Código de verificação inválido.'); }
+      const err = totpError(u, data.totp || data.recoveryCode);
+      if (err) return fail(err);
     }
+    // só zera os erros depois das duas etapas: zerar na senha deixava chutar o código sem limite
+    loginAttempts.delete(attemptKey(loginKey));
     if ((device && !(u.devices || []).includes(device)) || (ip && !(u.ips || []).includes(ip))) {
       const onde = shellVersion ? `app ${shellVersion}` : 'navegador';
       u.notices = (u.notices || []).slice(-19);
@@ -1469,12 +1615,14 @@ io.on('connection', (socket) => {
   on('auth:logout', () => {
     if (socket.data.sessionKey) delete db.sessions[socket.data.sessionKey];
     scheduleSave();
+    kickRevokedSockets(socket.data.uid, socket.id); // outras abas com a mesma sessão
     setTimeout(() => socket.disconnect(true), 50);
   });
 
   // ---------------- SEGURANÇA ----------------
   on('security:change-password', (data, me) => {
-    if (!store.verifyPassword(str(data.current, 200), me.password.hash)) return fail('Senha atual incorreta.');
+    const wrong = passwordError(me, data.current);
+    if (wrong) return fail(wrong);
     const pw = setPassword(me, data.mode === 'temp' ? 'temp' : 'fixed', data.newPassword);
     if (pw.error) return fail(pw.error);
     if (data.logoutOthers) {
@@ -1487,7 +1635,8 @@ io.on('connection', (socket) => {
   }, { limit: 5, flush: true });
 
   on('security:recovery-codes', (data, me) => {
-    if (!store.verifyPassword(str(data.current, 200), me.password.hash)) return fail('Senha atual incorreta.');
+    const wrong = passwordError(me, data.current);
+    if (wrong) return fail(wrong);
     const codes = issueRecoveryCodes(me);
     scheduleSave();
     pushMe(me.id);
@@ -1518,8 +1667,8 @@ io.on('connection', (socket) => {
 
   on('security:totp-disable', (data, me) => {
     if (!me.totp?.enabled) return fail('A verificação não está ativada.');
-    if (!store.verifyPassword(str(data.password, 200), me.password.hash)) return fail('Senha incorreta.');
-    if (!verifyTotp(me.totp.secret, data.code) && !use2faCode(me, data.code)) return fail('Código de verificação inválido.');
+    const wrong = passwordError(me, data.password) || totpError(me, data.code);
+    if (wrong) return fail(wrong);
     me.totp.enabled = false;
     me.totp.codes = [];
     scheduleSave(); pushMe(me.id);
@@ -1528,8 +1677,8 @@ io.on('connection', (socket) => {
 
   on('security:totp-codes', (data, me) => {
     if (!me.totp?.enabled) return fail('Ative a verificação em duas etapas primeiro.');
-    if (!store.verifyPassword(str(data.password, 200), me.password.hash)) return fail('Senha incorreta.');
-    if (!verifyTotp(me.totp.secret, data.code) && !use2faCode(me, data.code)) return fail('Código de verificação inválido.');
+    const wrong = passwordError(me, data.password) || totpError(me, data.code);
+    if (wrong) return fail(wrong);
     const codes = issue2faCodes(me);
     scheduleSave();
     return ok({ codes });
@@ -1541,8 +1690,9 @@ io.on('connection', (socket) => {
     })).sort((a, b) => b.lastSeen - a.lastSeen)
   }));
 
-  function kickRevokedSockets(uid) {
+  function kickRevokedSockets(uid, except = null) {
     for (const sid of Array.from(presence.get(uid) || [])) {
+      if (sid === except) continue;
       const sock = io.sockets.sockets.get(sid);
       if (sock && !db.sessions[sock.data.sessionKey]) { sock.emit('auth:revoked'); sock.disconnect(true); }
     }
@@ -1564,6 +1714,7 @@ io.on('connection', (socket) => {
     if (data.displayName !== undefined) {
       const n = cleanName(data.displayName);
       if (n.length < 2) return fail('O nome precisa ter pelo menos 2 caracteres.');
+      if (n !== me.displayName && nameError(me.id, n)) return fail(nameError(me.id, n));
       me.displayName = n;
     }
     if (data.about !== undefined) me.about = str(data.about, 190);
@@ -1587,18 +1738,20 @@ io.on('connection', (socket) => {
       if (parsed.buffer.length > 2.5 * 1024 * 1024) return fail('Imagem muito grande (máx. 2,5 MB).');
       const blocked = await checkImage(me, parsed.buffer, { kind: field === 'avatar' ? 'avatar' : 'banner', mime: parsed.mime });
       if (blocked) return { ok: false, ...blocked };
-      me[field] = `/uploads/${store.saveUploadBuffer(db, me.id, parsed.buffer, parsed.mime, field)}`;
+      const saved = saveImage(me, parsed, field);
+      if (saved.error) return fail(saved.error);
+      me[field] = saved.url;
     }
     scheduleSave();
     pushMe(me.id);
     pushProfile(me.id);
-  }, { limit: 10 });
+  }, { limit: 10, geral: 12 });
 
   on('presence:idle', (data, me) => {
     const before = idleUsers.has(me.id);
     if (data.idle) idleUsers.add(me.id); else idleUsers.delete(me.id);
     if (before !== idleUsers.has(me.id)) pushProfile(me.id);
-  });
+  }, { geral: 20 });
 
   on('user:note', (data, me) => {
     const t = parseId(data.targetId);
@@ -1654,9 +1807,10 @@ io.on('connection', (socket) => {
     if (target.blocked.includes(me.id)) return fail('Não foi possível enviar o pedido.');
     if (me.incoming.includes(id)) return acceptFriend(me, id); // ela já tinha pedido: vira amizade
     if (target.settings.friendRequests === 'none') return fail('Esta pessoa não está aceitando pedidos de amizade.');
-    if (target.settings.friendRequests === 'mutual' && !sharesServer(me.id, id)) return fail('Esta pessoa só aceita pedidos de quem está em um servidor em comum.');
+    if (target.settings.friendRequests === 'mutual' && !sharesServer(me.id, id, false)) return fail('Esta pessoa só aceita pedidos de quem está em um servidor em comum.');
     if (me.outgoing.includes(id)) return fail('Pedido já enviado. Aguarde a resposta.');
     if (me.outgoing.length >= 100) return fail('Você tem pedidos pendentes demais.');
+    if (!cooldown(`pedido:${me.id}:${id}`, 30000)) return fail('Espere um pouco para pedir de novo a esta pessoa.');
     me.outgoing.push(id);
     target.incoming.push(me.id);
     scheduleSave();
@@ -1733,6 +1887,7 @@ io.on('connection', (socket) => {
     const members = Array.from(new Set((Array.isArray(data.members) ? data.members : []).map(parseId)))
       .filter(id => id && me.friends.includes(id)).slice(0, 9);
     if (!members.length) return fail('Escolha pelo menos um amigo.');
+    if (db.groups.filter(g => g.ownerId === me.id).length >= 50) return fail('Você já tem 50 grupos. Saia de algum para criar outro.');
     const group = { id: store.newId('gdm'), name, ownerId: me.id, members: [me.id, ...members], createdAt: now() };
     db.groups.push(group);
     scheduleSave();
@@ -1753,6 +1908,7 @@ io.on('connection', (socket) => {
     }
     scheduleSave();
     pushGroups(before);
+    syncServerRooms(me.id);
   });
 
   on('group:add', (data, me) => {
@@ -1817,7 +1973,7 @@ io.on('connection', (socket) => {
       if (words.every(w => text.includes(w))) results.push(list[i]);
     }
     return ok({ results });
-  }, { limit: 10 });
+  }, { limit: 10, geral: 10 });
 
   // todas as fixadas do canal, mesmo as que estão fora do histórico carregado
   on('message:pins', (data, me) => {
@@ -1868,7 +2024,10 @@ io.on('connection', (socket) => {
     }
     if (!content && !attachments.length && !poll) return fail('Mensagem vazia.');
 
-    const slow = slowmodeError(ctx, me);
+    // começar conversa com muita gente que não é amiga é o jeito mais comum de spam
+    if (ctx.kind === 'dm' && !isPlatformAdmin(me.id) && !(db.messages[ctx.id] || []).length && !me.friends.includes(ctx.members.find(m => m !== me.id)) &&
+      !cota(`dmnova:${me.id}`, 10, 3600000)) return fail('Você começou conversas demais na última hora. Espere um pouco ou adicione a pessoa como amiga.');
+    const slow = slowmodeError(ctx, me) || textQuota(me.id, content.length + (poll ? poll.question.length + poll.options.reduce((a, o) => a + o.text.length, 0) : 0));
     if (slow) return fail(slow);
     content = cleanMentions(ctx, me, content);
 
@@ -1904,7 +2063,7 @@ io.on('connection', (socket) => {
     const orig = findMessage(src.id, data.messageId);
     if (!orig) return fail('Mensagem original não encontrada.');
     const dst = resolveChannel(data.toChannelId);
-    const err = writeError(me.id, dst) || slowmodeError(dst, me);
+    const err = writeError(me.id, dst) || slowmodeError(dst, me) || textQuota(me.id, (orig.content || '').length);
     if (err) return fail(err);
     const authorName = orig.isBot ? orig.botName : (db.users[orig.authorId]?.displayName || 'Alguém');
     const msg = {
@@ -1934,6 +2093,8 @@ io.on('connection', (socket) => {
     if (err) return fail(err);
     const content = cleanMentions(ctx, me, str(data.content, tierInfo(me).messageLength).trim());
     if (!content && !msg.attachments?.length) return fail('A mensagem não pode ficar vazia.');
+    const much = textQuota(me.id, content.length);
+    if (much) return fail(much);
     msg.content = content;
     msg.editedAt = now();
     persist.markMessage(ctx.id, msg.id);
@@ -1956,7 +2117,7 @@ io.on('connection', (socket) => {
   on('message:react', (data, me) => {
     const { ctx, msg } = msgContext(data, me);
     if (!msg) return fail('Mensagem não encontrada.');
-    if (ctx.kind === 'dm' && writeError(me.id, ctx)) return fail('Não é possível reagir aqui.');
+    if (interactError(me.id, ctx)) return fail('Não é possível reagir aqui.');
     const emoji = str(data.emoji, 16);
     if (!emoji || /[<>"'&\s\\]/.test(emoji) || [...emoji].length > 4) return fail('Emoji inválido.');
     if (!msg.reactions) msg.reactions = {};
@@ -1973,22 +2134,27 @@ io.on('connection', (socket) => {
     const { ctx, msg } = msgContext(data, me);
     if (!msg) return fail('Mensagem não encontrada.');
     if (ctx.kind === 'server' && !hasPerm(ctx.srv, me.id, 'MANAGE_MESSAGES')) return fail('Você precisa da permissão "Gerenciar mensagens" para fixar.');
+    const no = interactError(me.id, ctx);
+    if (no) return fail(no);
     msg.pinned = !msg.pinned;
     persist.markMessage(ctx.id, msg.id);
     scheduleSave();
     updated(ctx, msg);
     if (msg.pinned) systemMessage(ctx, `**${me.displayName}** fixou uma mensagem.`);
-  });
+  }, { limit: 10, geral: 10 });
 
   on('thread:send', (data, me) => {
     const { ctx, msg } = msgContext(data, me);
     if (!msg) return fail('Mensagem não encontrada.');
     const err = writeError(me.id, ctx);
     if (err) return fail(err);
-    const content = str(data.content, 2000).trim();
+    const content = cleanMentions(ctx, me, str(data.content, 2000).trim());
     if (!content) return fail('Resposta vazia.');
     if (!msg.thread) msg.thread = [];
-    if (msg.thread.length >= 500) return fail('Este tópico atingiu o limite de respostas.');
+    // o tópico viaja inteiro com a mensagem, para todo mundo do canal, a cada resposta ou reação
+    if (msg.thread.length >= 500 || msg.thread.reduce((a, t) => a + t.content.length, 0) + content.length > 60000) return fail('Este tópico atingiu o limite de respostas.');
+    const much = textQuota(me.id, content.length);
+    if (much) return fail(much);
     msg.thread.push({ id: msgId(), authorId: me.id, content, createdAt: now() });
     persist.markMessage(ctx.id, msg.id);
     scheduleSave();
@@ -1998,6 +2164,8 @@ io.on('connection', (socket) => {
   on('poll:vote', (data, me) => {
     const { ctx, msg } = msgContext(data, me);
     if (!msg?.poll) return fail('Enquete não encontrada.');
+    const no = interactError(me.id, ctx);
+    if (no) return fail(no);
     const opt = msg.poll.options.find(o => o.id === str(data.optionId, 4));
     if (!opt) return fail('Opção inválida.');
     if (msg.poll.multi) {
@@ -2034,7 +2202,8 @@ io.on('connection', (socket) => {
     db.reports = db.reports.slice(0, 300);
     scheduleSave();
     const srv = findServer(rep.serverId);
-    if (srv) pushServer(srv);
+    // só a moderação vê denúncias: não precisa reenviar o servidor para todo mundo
+    if (srv) for (const uid of Object.keys(srv.members)) if (isOnline(uid) && (hasPerm(srv, uid, 'BAN_MEMBERS') || hasPerm(srv, uid, 'KICK_MEMBERS'))) emitToUser(uid, 'server:update', serverView(srv, uid));
     return ok({ text: 'Denúncia enviada para a moderação.' });
   }, { limit: 5 });
 
@@ -2083,6 +2252,7 @@ io.on('connection', (socket) => {
     if (!t || t.uid !== me.id) return fail('Pedido não encontrado.');
     if (!text) return fail('Escreva a resposta.');
     if (t.replies.length >= 100) return fail('Esta conversa ficou longa demais. Abra um pedido novo.');
+    if (t.replies.length >= 10 && t.replies.slice(-10).every(r => r.by === 'pessoa')) return fail('Espere a equipe responder antes de mandar mais.');
     t.replies.push({ by: 'pessoa', text, at: now() });
     t.updatedAt = now();
     if (['feito', 'recusado'].includes(t.status)) t.status = 'novo';
@@ -2283,7 +2453,9 @@ io.on('connection', (socket) => {
         if (!parsed || parsed.buffer.length > 1024 * 1024) return fail('Ícone inválido (imagem de até 1 MB).');
         const blocked = await checkImage(me, parsed.buffer, { kind: 'ícone de servidor', mime: parsed.mime });
         if (blocked) return { ok: false, ...blocked };
-        srv.icon = `/uploads/${store.saveUploadBuffer(db, me.id, parsed.buffer, parsed.mime, 'icon')}`;
+        const saved = saveImage(me, parsed, 'icon');
+        if (saved.error) return fail(saved.error);
+        srv.icon = saved.url;
       }
     }
     addAudit(srv, me.id, 'Atualizou as informações do servidor');
@@ -2370,7 +2542,8 @@ io.on('connection', (socket) => {
     scheduleSave();
     pushServer(srv);
     const first = srv.channels.find(c => c.type === 'text' && !c.isPrivate);
-    if (first) systemMessage(resolveChannel(first.id), `**${me.displayName}** entrou no servidor. Boas-vindas!`);
+    // entrar e sair em série não enche o canal de avisos
+    if (first && cooldown(`entrou:${me.id}:${srv.id}`, 10 * 60000)) systemMessage(resolveChannel(first.id), `**${me.displayName}** entrou no servidor. Boas-vindas!`);
     return ok({ serverId: srv.id });
   }, { limit: 10 });
 
@@ -2504,7 +2677,7 @@ io.on('connection', (socket) => {
     const isPrivate = !!data.isPrivate;
     const ch = {
       id: store.newId('ch'), name, type, isPrivate,
-      allowedRoles: isPrivate && Array.isArray(data.allowedRoles) ? data.allowedRoles.filter(r => srv.roles.some(x => x.id === r)) : [],
+      allowedRoles: isPrivate && Array.isArray(data.allowedRoles) ? srv.roles.map(x => x.id).filter(r => data.allowedRoles.includes(r)) : [],
       slowmode: Math.max(0, Math.min(3600, Number(data.slowmode) || 0)),
       topic: str(data.topic, 200)
     };
@@ -2526,7 +2699,7 @@ io.on('connection', (socket) => {
     }
     if (data.topic !== undefined) ch.topic = str(data.topic, 200);
     if (data.isPrivate !== undefined) ch.isPrivate = !!data.isPrivate;
-    if (Array.isArray(data.allowedRoles)) ch.allowedRoles = data.allowedRoles.filter(r => srv.roles.some(x => x.id === r));
+    if (Array.isArray(data.allowedRoles)) ch.allowedRoles = srv.roles.map(x => x.id).filter(r => data.allowedRoles.includes(r));
     if (!ch.isPrivate) ch.allowedRoles = [];
     if (data.slowmode !== undefined) ch.slowmode = Math.max(0, Math.min(3600, Number(data.slowmode) || 0));
     if (data.move === 'up' || data.move === 'down') {
@@ -2990,7 +3163,7 @@ io.on('connection', (socket) => {
     }
     adminLog(me.id, `Apagou ${count} mensagens de ${u.displayName} #${u.id}`, u.id);
     scheduleSave();
-    io.emit('messages:purged', { uid: u.id });
+    emitToAll('messages:purged', { uid: u.id });
     return ok({ text: `${count} mensagem(ns) apagada(s).` });
   });
 
@@ -2999,7 +3172,7 @@ io.on('connection', (socket) => {
     if (!text) return fail('Escreva o aviso.');
     const notice = { id: msgId(), text, createdAt: now(), from: me.displayName };
     if (data.id === 'all') {
-      io.emit('app:notice', notice);
+      emitToAll('app:notice', notice);
       adminLog(me.id, `Enviou aviso para todos online: ${text.slice(0, 80)}`);
       return ok({ text: 'Aviso enviado para quem está online.' });
     }
@@ -3012,7 +3185,8 @@ io.on('connection', (socket) => {
   });
 
   on('app:erro', (data, me) => {
-    if (me.id !== '1') avisarDono('cliente', `Conta #${me.id}: ${str(data.texto, 160)}`);
+    // uma pessoa consegue tocar a ligação do dono no máximo uma vez por dia
+    if (me.id !== '1' && cota(`erro:${me.id}`, 1, 86400000)) avisarDono('cliente', `Conta #${me.id}: ${str(data.texto, 160)}`);
     return ok();
   }, { limit: 3 });
   adminOn('admin:ligacao', (data, me) => {
@@ -3048,7 +3222,7 @@ io.on('connection', (socket) => {
     db.meta.announcement = text ? { id: msgId(), text, createdAt: now(), by: me.displayName } : null;
     adminLog(me.id, text ? `Publicou o comunicado: ${text.slice(0, 80)}` : 'Removeu o comunicado');
     scheduleSave();
-    io.emit('app:announcement', db.meta.announcement);
+    emitToAll('app:announcement', db.meta.announcement);
     return ok({ text: text ? 'Comunicado publicado para todos.' : 'Comunicado removido.' });
   });
 
@@ -3211,6 +3385,8 @@ setInterval(() => {
   for (const [k, v] of globalRates) if (!v || t - v.start > 60000) globalRates.delete(k);
   for (const [k, v] of cooldowns) if (t - v > 3600000) cooldowns.delete(k);
   for (const [k, v] of sendNonces) if (t - v.at > SEND_NONCE_TTL) sendNonces.delete(k);
+  for (const [k, w] of uploadWindow) if (!w.open && t - w.start > 3600000) uploadWindow.delete(k);
+  limparCotas();
   for (const [k, v] of uploadKeys) if (t - v.at > UPLOAD_KEY_TTL) uploadKeys.delete(k);
   if (changed) scheduleSave();
 }, 10 * 60000);
@@ -3308,6 +3484,7 @@ async function startHttps() {
     const httpsServer = https.createServer(tls, app);
     httpsServer.requestTimeout = 0;
     io.attach(httpsServer, { maxHttpBufferSize: 8e6 });
+    watchEngine(io.engine);
     httpsServer.on('error', (err) => console.error('[https] erro:', err.message));
     httpsServer.listen(HTTPS_PORT, '0.0.0.0', () => {
       httpsListenerEnabled = true;
@@ -3334,5 +3511,6 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`Banco de dados (${info.driver}): ${info.path}`);
   if (info.counts) console.log(`  ${info.counts.usuarios} contas, ${info.counts.servidores} servidores, ${info.counts.mensagens} mensagens. Backups em ${info.backupDir}`);
   console.log(`Token para bots: ${BOT_TOKEN}`);
+  if (EPHEMERAL_HOST && !OWNER_KEY && !db.users['1']) console.warn('[segurança] ATENÇÃO: banco vazio e sem NITEGR_CHAVE_DONO. A primeira conta criada vira dona do NiteGR.');
 });
 startHttps();

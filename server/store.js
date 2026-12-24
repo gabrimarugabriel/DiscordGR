@@ -99,6 +99,9 @@ async function rescueUploads(db) {
   if (files) console.log(`[anexos] ${files} arquivo(s) da pasta antiga copiado(s) para ${UPLOAD_DIR} (${(bytes / 1048576).toFixed(1)} MB). Os originais continuam lá.`);
   return { files, failed };
 }
+// invisíveis e marcas que invertem a leitura: "foto\u202Egpj.exe" aparece como "fotoexe.jpg"
+const HIDDEN_CHARS = /[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u00ad\u115f\u1160\u3164]/g;
+const safeFileName = (name) => String(name || '').replace(HIDDEN_CHARS, '').replace(/[\u0000-\u001f\\/:*?"<>|\u007f]/g, '_').slice(0, 120).toWellFormed() || 'arquivo';
 const ALLOWED_INLINE = /^(image\/(png|jpeg|gif|webp)|video\/(mp4|webm|ogg)|audio\/(webm|ogg|mpeg|mp4|wav|x-wav))$/;
 
 function saveUploadBuffer(db, ownerId, buffer, mime, name) {
@@ -107,7 +110,7 @@ function saveUploadBuffer(db, ownerId, buffer, mime, name) {
   db.uploads[id] = {
     ownerId: String(ownerId),
     mime: String(mime || 'application/octet-stream').slice(0, 100),
-    name: String(name || 'arquivo').replace(/[\\/:*?"<>|\r\n]/g, '_').slice(0, 120),
+    name: safeFileName(name),
     size: buffer.length,
     createdAt: Date.now()
   };
@@ -390,7 +393,7 @@ function parseRawDB(raw, file) {
 }
 
 module.exports = {
-  UPLOAD_DIR, uploadPath, rescueUploads, ALLOWED_INLINE,
+  UPLOAD_DIR, uploadPath, rescueUploads, ALLOWED_INLINE, HIDDEN_CHARS, safeFileName,
   hashPassword, verifyPassword, sha256, generateTempPassword, generateRecoveryCodes, newId,
   saveUploadBuffer, dataUrlToBuffer, createDefaultRoles, defaultUserFields,
   DB_VERSION, freshDB, normalize, loadJsonFile, parseRawDB,
