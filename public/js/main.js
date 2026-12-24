@@ -56,6 +56,8 @@ function bootApp(data) {
 function maybeWelcome() {
   if (safeGet(`dgr_welcomed_${S.me.id}`)) return;
   safeSet(`dgr_welcomed_${S.me.id}`, '1');
+  // quem chegou por um link já tem com quem falar: perguntar "por onde começar" só atrapalha
+  if (S.me.friends.length || S.me.outgoing.length || S.servers.some(s => s.id !== 'srv-geral')) return;
   const m = openModal({
     title: `Boas-vindas, ${S.me.displayName}`,
     body: `<div class="welcome">
@@ -75,9 +77,19 @@ function maybeWelcome() {
   m.el.querySelectorAll('[data-ir]').forEach(b => b.onclick = () => { m.close(); ir[b.dataset.ir](); });
 }
 
-// Só pede para mandar avisos quando a pessoa já tem de quem receber, e nunca na primeira tela.
+// Depois da primeira mensagem ou do primeiro amigo, explica para que servem os avisos. A pergunta
+// do navegador só vem se a pessoa quiser: recusada uma vez, ele não deixa perguntar de novo.
 function pedirAvisos() {
-  try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {}); } catch {}
+  // no celular o navegador só avisa por service worker, que o app não tem: não prometer o que não chega
+  if (matchMedia('(pointer: coarse)').matches || !('Notification' in window) || Notification.permission !== 'default' || !notifyOn() || safeGet('dgr_avisos_pedidos') || $('#avisos-bar')) return;
+  const bar = document.createElement('div');
+  bar.id = 'avisos-bar';
+  bar.className = 'announce-bar';
+  bar.innerHTML = `${icon('bell', 16)}<span>Quer um aviso na tela quando te responderem?</span><button class="btn sm primary" id="avisos-sim">Quero</button><button class="ghost-icon xs" id="avisos-nao" title="Agora não">${icon('x', 14)}</button>`;
+  $('.main').prepend(bar);
+  const fim = () => { safeSet('dgr_avisos_pedidos', '1'); bar.remove(); };
+  $('#avisos-nao').onclick = fim;
+  $('#avisos-sim').onclick = () => { fim(); Promise.resolve(Notification.requestPermission()).catch(() => {}); };
 }
 
 // ---------------- links de convite (/?convite=código) e de amizade (/?amigo=número) ----------------
@@ -85,6 +97,8 @@ function lerLink(url) {
   try {
     const u = new URL(url, location.href);
     if (u.origin !== new URL(S.serverUrl).origin && u.origin !== location.origin) return null;
+    const [, tipo, valor] = u.pathname.match(/^\/(convite|amigo)\/([\w-]+)\/?$/) || [];
+    if (tipo) u.searchParams.set(tipo, valor);
     const convite = (u.searchParams.get('convite') || '').replace(/[^\w-]/g, '').slice(0, 40);
     const amigo = (u.searchParams.get('amigo') || '').replace(/\D/g, '').slice(0, 9);
     return convite ? { convite } : amigo ? { amigo } : null;
@@ -105,8 +119,14 @@ function usarLinkRecebido() {
   abrirLink(link);
   return true;
 }
-function abrirLink({ convite, amigo }) {
-  if (convite) return joinServerDialog(convite);
+async function abrirLink({ convite, amigo }) {
+  if (convite) {
+    // quem já é membro vai direto para o servidor
+    const r = await rpc('invite:info', { code: convite }, { silent: true });
+    if (!r.ok || !r.joined) return joinServerDialog(convite);
+    toast('Você já está neste servidor.');
+    return openServer(r.serverId);
+  }
   if (amigo === S.me.id) return toast('Esse link é seu. Mande para um amigo.');
   addFriendDialog(amigo);
 }
@@ -552,9 +572,10 @@ const ACTIONS = {
   support: () => openSupport(),
   'new-server': (el) => createServerDialog(el.dataset.modelo),
   'join-server': () => joinServerDialog(),
-  'copy-friend-link': () => copyText(linkDeAmigo(), 'Link copiado. Quem abrir já pode te adicionar.'),
+  'copy-friend-link': () => copyText(linkDeAmigo(), avisoDoEndereco() ? `Link copiado. ${avisoDoEndereco()}` : 'Link copiado. Quem abrir já pode te adicionar.'),
+  'share-friend-link': () => compartilharLink(`Me adiciona no NiteGR, meu número é #${S.me.id}:`, linkDeAmigo()),
   'edit-profile': () => openSettings('profile'),
-  'hide-steps': () => { safeSet(`dgr_passos_${S.me.id}`, '1'); renderHome(); },
+  'hide-steps': () => { safeSet(`dgr_passos_${S.me.id}`, '1'); renderHome(); renderSidebar(); },
   'support-server': () => openServer('srv-geral'),
   'read-rules': () => openChannel('ch-regras'),
   'accept-rules': (el) => aceitarRegras(el),

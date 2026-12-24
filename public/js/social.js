@@ -152,7 +152,7 @@ function inicioVazio() {
       <div class="comeco-desenho">${DESENHOS.gato}</div>
       <div><h2>Traga alguém para conversar</h2>
         <p>Mande o seu link. Quem abrir te adiciona com um clique, mesmo que ainda precise criar a conta.</p>
-        <div class="row gap wrap"><button class="btn primary" data-act="copy-friend-link">${icon('link', 16)} Copiar meu link</button><button class="btn" data-act="add-friend">${icon('user-plus', 16)} Tenho o número de alguém</button></div></div>
+        <div class="row gap wrap"><button class="btn primary" data-act="copy-friend-link">${icon('link', 16)} Copiar meu link</button>${podeCompartilhar() ? `<button class="btn" data-act="share-friend-link">${icon('send', 16)} Compartilhar</button>` : ''}<button class="btn" data-act="add-friend">${icon('user-plus', 16)} Tenho o número de alguém</button></div></div>
     </section>
     <section class="comeco-servidor"><header><h2>Monte um lugar para a turma</h2><button class="link" data-act="join-server">${icon('link', 15)} Tenho um convite</button></header>
       <div class="modelos">${Object.entries(MODELOS_DE_SERVIDOR).filter(([k]) => k !== 'vazio').map(([k, [nome, ic, desc]]) => `<button class="modelo m-${k}" data-act="new-server" data-modelo="${k}">${icon(ic, 22)}<b>${nome}</b><small>${desc}</small></button>`).join('')}</div>
@@ -195,7 +195,7 @@ function renderHome() {
       <div class="id-banner">
         <div><div class="id-number sm">#${esc(me.id)}</div></div>
         <p class="muted small">Esse número é só seu. Passa pra galera te adicionar.</p>
-        <div class="row gap wrap"><button class="btn sm" data-copy-id="${esc(me.id)}">${icon('copy', 15)} Copiar</button>${sozinho ? '' : `<button class="btn sm" data-act="copy-friend-link">${icon('link', 15)} Copiar link</button>`}</div>
+        <div class="row gap wrap"><button class="btn sm" data-copy-id="${esc(me.id)}">${icon('copy', 15)} Copiar</button>${sozinho ? '' : `<button class="btn sm" data-act="copy-friend-link">${icon('link', 15)} Copiar link</button>${podeCompartilhar() ? `<button class="btn sm" data-act="share-friend-link">${icon('send', 15)} Compartilhar</button>` : ''}`}</div>
       </div>
       ${sozinho ? inicioVazio() : `<div class="list-title">${esc(title)}</div>
       <div class="friend-list">${list.join('') || emptyState(empty[0], empty[1], empty[2], tab === 'online' ? '<button class="btn" data-home-tab="all">Ver todos os amigos</button>' : tab !== 'blocked' ? `<button class="btn primary" data-act="add-friend">${icon('user-plus', 16)} Adicionar amigo</button>` : '')}</div>`}

@@ -226,8 +226,8 @@ function settingsSecurity(box) {
     const res = await rpc('security:recovery-codes', { current: $('#sec-codes-pw').value });
     if (!res.ok) return;
     $('#sec-codes-pw').value = '';
-    $('#sec-codes-out').innerHTML = `<div class="codes"><div class="code-grid">${res.codes.map(c => `<code>${esc(c)}</code>`).join('')}</div><button class="btn sm" id="sec-codes-dl">${icon('download', 15)} Baixar .txt</button></div>`;
-    $('#sec-codes-dl').onclick = () => download(`nitegr-codigos-${me.id}.txt`, `NiteGR — códigos de recuperação da conta #${me.id}\n\n${res.codes.join('\n')}`);
+    $('#sec-codes-out').innerHTML = `<div class="codes"><div class="code-grid">${res.codes.map(c => `<code>${esc(c)}</code>`).join('')}</div>${guardarCodigosHtml()}</div>`;
+    ligarGuardarCodigos($('#sec-codes-out'), `nitegr-codigos-${me.id}.txt`, `NiteGR — códigos de recuperação da conta #${me.id}\n\n${res.codes.join('\n')}`);
   };
   if (me.totpEnabled) {
     $('#totp-newcodes').onclick = async () => {
@@ -269,13 +269,20 @@ function settingsSecurity(box) {
   loadSessions();
 }
 
+// Copiar vem primeiro: no aplicativo do iPhone o arquivo baixado pode não aparecer em lugar nenhum.
+const guardarCodigosHtml = () => `<div class="row gap wrap"><button class="btn sm" data-codigos="copiar">${icon('copy', 15)} Copiar tudo</button><button class="btn sm" data-codigos="baixar">${icon('download', 15)} Baixar .txt</button></div>`;
+function ligarGuardarCodigos(raiz, arquivo, texto) {
+  $('[data-codigos="copiar"]', raiz).onclick = () => copyText(texto, 'Tudo copiado. Cole nas suas notas e guarde.');
+  $('[data-codigos="baixar"]', raiz).onclick = () => download(arquivo, texto);
+}
+
 function showTotpCodes(codes) {
   openModal({
     title: 'Códigos de recuperação 2FA', size: 'sm', dismissable: false,
     body: `<p class="muted">Guarde estes códigos em lugar seguro. Cada um funciona uma vez, no lugar do código do app.</p>
       <div class="codes"><div class="code-grid">${codes.map(c => `<code>${esc(c)}</code>`).join('')}</div>
-      <button class="btn sm" id="totp-dl">${icon('download', 15)} Baixar .txt</button></div>`,
-    onMount: (m) => m.el.querySelector('#totp-dl').onclick = () => download(`nitegr-2fa-${S.me.id}.txt`, `NiteGR — códigos 2FA da conta #${S.me.id}\n\n${codes.join('\n')}`),
+      ${guardarCodigosHtml()}</div>`,
+    onMount: (m) => ligarGuardarCodigos(m.el, `nitegr-2fa-${S.me.id}.txt`, `NiteGR — códigos 2FA da conta #${S.me.id}\n\n${codes.join('\n')}`),
     actions: [{ label: 'Guardei', kind: 'primary' }]
   });
 }
@@ -481,7 +488,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
 
 const THEMES = [['nite', 'Casa'], ['light', 'Azulejo'], ['ocean', 'Litoral'], ['sunset', 'Goiaba'], ['forest', 'Abacate'], ['rose', 'Açaí'], ['aurora', 'Piscina'], ['midnight', 'Breu']];
 const ACCENTS = ['#f5b82e', '#f0704a', '#f7b9b0', '#ee4f7b', '#c3da62', '#6cc4b4', '#7db5e3', '#cfaede'];
-const FONTS = [['inter', 'Hanken', 'Padrão'], ['grotesk', 'Gabarito', 'Redondinha e forte'], ['system', 'Do sistema', 'A mesma do Windows'], ['rounded', 'Arredondada', 'Mais suave'], ['mono', 'Monoespaçada', 'Letras de mesma largura'], ['readable', 'Leitura fácil', 'Letras bem distintas']];
+const FONTS = [['inter', 'Hanken', 'Padrão'], ['grotesk', 'Gabarito', 'Redondinha e forte'], ['system', 'Do sistema', 'A do seu aparelho'], ['rounded', 'Arredondada', 'Mais suave'], ['mono', 'Monoespaçada', 'Letras de mesma largura'], ['readable', 'Leitura fácil', 'Letras bem distintas']];
 const WALLPAPERS = [['none', 'Nenhum'], ['stars', 'Azulejo'], ['aurora', 'Calçadão'], ['grid', 'Caderno'], ['dots', 'Bolinhas']];
 const APPEARANCE_SEGS = {
   density: ['Densidade das mensagens', [['cozy', 'Confortável', 'Avatares e espaço'], ['compact', 'Compacta', 'Mais mensagens na tela']]],
@@ -512,7 +519,7 @@ function settingsAppearance(box) {
     ${Object.entries(APPEARANCE_SEGS).map(([name, [title, opts]]) => `<section class="set-sec"><h3>${title}</h3>
       <div class="segmented">${opts.map(([k, l, d]) => `<button class="seg ${a[name] === k ? 'active' : ''}" data-ap="${name}" data-v="${k}" aria-pressed="${a[name] === k}"><strong>${l}</strong><small>${d}</small></button>`).join('')}</div></section>`).join('')}
     <section class="set-sec">
-      <label class="switch-row"><span><b>Modo leve</b><small class="muted">Para PC mais fraco: desliga efeitos e fundo do chat de uma vez.</small></span><input type="checkbox" class="switch" id="ap-light" ${light ? 'checked' : ''} /></label>
+      <label class="switch-row"><span><b>Modo leve</b><small class="muted">Para aparelho mais lento: desliga efeitos e fundo do chat de uma vez.</small></span><input type="checkbox" class="switch" id="ap-light" ${light ? 'checked' : ''} /></label>
       <div class="row end"><button class="btn" id="ap-reset">${icon('undo-2', 15)} Restaurar padrão</button></div>
     </section>`;
   const change = (name, value) => {

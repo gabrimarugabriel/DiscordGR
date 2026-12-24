@@ -662,6 +662,7 @@ async function sendComposer() {
   if (res.ok) {
     delete chat.outbox[nonce]; saveOutbox(); renderOutboxBar();
     prevUploads.forEach(dropPreview);
+    pedirAvisos();
     return;
   }
   // Sem conexão: fica na fila com o MESMO nonce (o servidor ignora repetição) e sai quando voltar.
