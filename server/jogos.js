@@ -46,6 +46,25 @@ function criar(s) {
   const nome = (uid) => String(s.db.users[uid]?.displayName || 'alguém').replace(/@/g, '@\u200b');
   const ativa = (j) => !j.fim && agora() - j.em < PARADA;
 
+  // partidas de pé, para a primeira tela lembrar quem esteve fora de que é a vez dela
+  const lista = new Map(); // id da mensagem -> { canal, msg }
+  const registrar = (canal, msg) => { if (msg.jogo && ativa(msg.jogo)) lista.set(msg.id, { canal, msg }); };
+  function refazer() {
+    lista.clear();
+    for (const [canal, msgs] of Object.entries(s.db.messages)) for (const m of msgs) if (m.jogo) registrar(canal, m);
+  }
+  function meus(me) {
+    const saida = [];
+    for (const [id, { canal, msg }] of [...lista]) {
+      const j = msg.jogo, ctx = s.resolveChannel(canal);
+      if (!ctx || !ativa(j) || s.findMessage(canal, id) !== msg) { lista.delete(id); continue; }
+      const contra = j.a === me.id ? j.b : j.a;
+      if ((j.b ? j[j.vez] : j.para) !== me.id || me.blocked.includes(contra) || !s.canRead(me.id, ctx)) continue;
+      saida.push({ channelId: canal, messageId: id, contra, desafio: !j.b });
+    }
+    return saida.slice(0, 10);
+  }
+
   function porExtenso(j) {
     if (j.fim === 'cancelado') return `Desafio de Ligue Quatro de ${nome(j.a)} cancelado.`;
     if (!j.b) return `${nome(j.a)} quer jogar Ligue Quatro. Para jogar, use a versão mais nova do NiteGR.`;
@@ -140,7 +159,8 @@ function criar(s) {
     if (j.b) chamar(ctx, msg, me.id === j.a ? j.b : j.a);
   }
 
-  return { montar, aceitar, jogar, sair };
+  refazer();
+  return { montar, registrar, refazer, meus, aceitar, jogar, sair };
 }
 
 module.exports = { criar, conferir, cai, linhaDe };

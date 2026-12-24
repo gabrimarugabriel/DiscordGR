@@ -39,7 +39,7 @@ function profileCardHtml(p, { full = false, srv = null, preview = false } = {}) 
     </div>
     <div class="pc-body">
       <div class="pc-name"><span class="uname ${esc(eq.nameColor || '')}">${esc(p.displayName)}</span></div>
-      <button class="id-chip" data-copy-id="${esc(p.id)}" title="Copiar ID">#${esc(p.id)} ${icon('copy', 12)}</button>
+      <button class="id-chip" data-copy-id="${esc(p.id)}" title="Copiar número">#${esc(p.id)} ${icon('copy', 12)}</button>
       ${p.customStatus ? `<p class="pc-status">${esc(p.customStatus)}</p>` : ''}
       ${rp}
       ${p.about ? `<div class="pc-sec"><span>Sobre mim</span><p>${esc(p.about)}</p></div>` : ''}
@@ -74,7 +74,7 @@ function profileActionsHtml(p) {
 }
 
 function bindProfileCard(root, uid, onDone) {
-  root.querySelectorAll('[data-copy-id]').forEach(b => b.onclick = (e) => { e.stopPropagation(); copyText(`#${b.dataset.copyId}`, 'ID copiado.'); });
+  root.querySelectorAll('[data-copy-id]').forEach(b => b.onclick = (e) => { e.stopPropagation(); copyText(`#${b.dataset.copyId}`, 'Número copiado.'); });
   root.querySelectorAll('.pc-note').forEach(inp => inp.onchange = () => rpc('user:note', { targetId: inp.dataset.noteFor, note: inp.value }));
   root.querySelectorAll('[data-pc]').forEach(b => b.onclick = (e) => {
     const a = b.dataset.pc;
@@ -125,7 +125,7 @@ function userContextMenu(uid, x, y, inVoice = false) {
     if (me.friends.includes(uid)) items.push({ label: 'Remover amizade', icon: 'user-x', danger: true, fn: async () => { if (await confirmDialog('Remover amizade', `Remover ${p.displayName} dos seus amigos?`, { ok: 'Remover', danger: true })) rpc('friends:remove', { id: uid }); } });
     else if (!me.outgoing.includes(uid) && !me.blocked.includes(uid)) items.push({ label: 'Adicionar amigo', icon: 'user-plus', fn: () => rpc('friends:request', { id: uid }) });
   }
-  items.push({ label: 'Copiar ID', icon: 'copy', fn: () => copyText(`#${uid}`, 'ID copiado.') });
+  items.push({ label: 'Copiar número', icon: 'copy', fn: () => copyText(`#${uid}`, 'Número copiado.') });
   if (srv && !isMe) {
     const mods = [];
     if (canI('MANAGE_ROLES', srv)) mods.push({ label: 'Gerenciar cargos', icon: 'shield', fn: () => openServerSettings(srv.id, 'members', uid) });
@@ -162,13 +162,19 @@ function friendRow(uid, kind) {
     <div class="fr-actions">${actions}</div></div>`;
 }
 
+// Um botão só para o link: no celular abre a folha de compartilhar, no PC copia.
+function botaoDoMeuLink(tipo) {
+  const manda = podeCompartilhar() && matchMedia('(pointer: coarse)').matches;
+  return `<button class="btn ${tipo}" data-act="${manda ? 'share' : 'copy'}-friend-link">${icon('link', 16)} ${manda ? 'Mandar meu link' : 'Copiar meu link'}</button>`;
+}
+
 // Quem ainda não tem amigos vê o que dá para fazer agora, em vez de uma lista vazia.
 function inicioVazio() {
   return `<section class="comeco">
       <div class="comeco-desenho">${DESENHOS.gato}</div>
       <div><h2>Traga alguém para conversar</h2>
         <p>Mande o seu link. Quem abrir te adiciona com um clique, mesmo que ainda precise criar a conta.</p>
-        <div class="row gap wrap"><button class="btn primary" data-act="copy-friend-link">${icon('link', 16)} Copiar meu link</button>${podeCompartilhar() ? `<button class="btn" data-act="share-friend-link">${icon('send', 16)} Compartilhar</button>` : ''}<button class="btn" data-act="add-friend">${icon('user-plus', 16)} Tenho o número de alguém</button></div></div>
+        <div class="row gap wrap">${botaoDoMeuLink('primary')}<button class="btn" data-act="add-friend">${icon('user-plus', 16)} Tenho o número de alguém</button></div></div>
     </section>
     <section class="comeco-servidor"><header><h2>Monte um lugar para a turma</h2><button class="link" data-act="join-server">${icon('link', 15)} Tenho um convite</button></header>
       <div class="modelos">${Object.entries(MODELOS_DE_SERVIDOR).filter(([k]) => k !== 'vazio').map(([k, [nome, ic, desc]]) => `<button class="modelo m-${k}" data-act="new-server" data-modelo="${k}">${icon(ic, 22)}<b>${nome}</b><small>${desc}</small></button>`).join('')}</div>
@@ -195,7 +201,7 @@ function renderHome() {
   const tab = S.homeTab;
   let list = [], title = '', empty = null;
   if (tab === 'online') { list = me.friends.filter(f => prof(f).status !== 'offline').map(f => friendRow(f, 'friend')); title = `Online agora: ${list.length}`; empty = ['users', 'Ninguém online agora', 'Quando seus amigos entrarem, eles aparecem aqui. Mandar mensagem dá do mesmo jeito.']; }
-  if (tab === 'all') { list = [...me.friends].sort((a, b) => prof(a).displayName.localeCompare(prof(b).displayName)).map(f => friendRow(f, 'friend')); title = `Seus amigos: ${list.length}`; empty = ['user-plus', 'Nenhum amigo ainda', 'Peça o ID de alguém e clique em Adicionar amigo.']; }
+  if (tab === 'all') { list = [...me.friends].sort((a, b) => prof(a).displayName.localeCompare(prof(b).displayName)).map(f => friendRow(f, 'friend')); title = `Seus amigos: ${list.length}`; empty = ['user-plus', 'Nenhum amigo ainda', 'Peça o número de alguém ou mande o seu link.']; }
   if (tab === 'pending') { list = [...me.incoming.map(f => friendRow(f, 'incoming')), ...me.outgoing.map(f => friendRow(f, 'outgoing'))]; title = `Pedidos: ${list.length}`; empty = ['clock', 'Nenhum pedido pendente', 'Pedidos enviados e recebidos aparecem aqui.']; }
   if (tab === 'blocked') { list = me.blocked.map(f => friendRow(f, 'blocked')); title = `Bloqueados: ${list.length}`; empty = ['ban', 'Ninguém bloqueado', 'Pessoas bloqueadas não podem falar com você.']; }
 
@@ -203,16 +209,17 @@ function renderHome() {
   const active = me.friends.filter(f => prof(f).richPresence && prof(f).status !== 'offline');
   const inVoice = [];
   for (const [cid, users] of Object.entries(S.voiceStates)) for (const u of users) if (me.friends.includes(u.uid)) inVoice.push({ uid: u.uid, cid });
+  const iphone = document.documentElement.classList.contains('iphone'); // lá os combinados e os primeiros passos já estão em Conversas
   const today = new Date().toISOString().slice(0, 10);
   const claimed = me.daily?.last === today;
 
   pintar(view, `<div class="home-grid">
     <div class="home-main">
-      ${proximosHtml()}
+      ${iphone ? '' : esperandoHtml()}
       <div class="id-banner">
         <div><div class="id-number sm">#${esc(me.id)}</div></div>
         <p class="muted small">Esse número é só seu. Passa pra galera te adicionar.</p>
-        <div class="row gap wrap"><button class="btn sm" data-copy-id="${esc(me.id)}">${icon('copy', 15)} Copiar</button>${sozinho ? '' : `<button class="btn sm" data-act="copy-friend-link">${icon('link', 15)} Copiar link</button>${podeCompartilhar() ? `<button class="btn sm" data-act="share-friend-link">${icon('send', 15)} Compartilhar</button>` : ''}`}</div>
+        <div class="row gap wrap"><button class="btn sm" data-copy-id="${esc(me.id)}">${icon('copy', 15)} Copiar</button>${sozinho ? '' : botaoDoMeuLink('sm')}</div>
       </div>
       ${sozinho ? inicioVazio() : `<div class="list-title">${esc(title)}</div>
       <div class="friend-list">${list.join('') || emptyState(empty[0], empty[1], empty[2], tab === 'online' ? '<button class="btn" data-home-tab="all">Ver todos os amigos</button>' : tab !== 'blocked' ? `<button class="btn primary" data-act="add-friend">${icon('user-plus', 16)} Adicionar amigo</button>` : '')}</div>`}
@@ -223,7 +230,7 @@ function renderHome() {
         <div class="streak">${[1, 2, 3, 4, 5, 6, 7].map(d => `<i class="${(me.daily?.streak || 0) >= d && (claimed || d < (me.daily?.streak || 0) + 1) ? 'on' : ''}"></i>`).join('')}</div>
         <button class="btn ${claimed ? '' : 'primary'} wide" id="daily-btn" ${claimed ? 'disabled' : ''}>${claimed ? 'Volte amanhã' : 'Pegar cristais'}</button>
       </div>
-      ${primeirosPassos()}
+      ${iphone ? '' : primeirosPassos()}
       ${sozinho ? '' : `<h3 class="aside-title">Ativo agora</h3>`}
       ${sozinho ? '' : active.length || inVoice.length ? [...inVoice.map(v => `<div class="activity-card" data-user="${esc(v.uid)}">${avatarHtml(v.uid, 32, { status: true })}<div><b>${esc(prof(v.uid).displayName)}</b><small>${icon('volume-2', 12)} em ${esc(findChannel(v.cid)?.ch.name || 'call')}</small></div></div>`),
         ...active.map(f => `<div class="activity-card" data-user="${esc(f)}">${avatarHtml(f, 32, { status: true })}<div><b>${esc(prof(f).displayName)}</b><small>${icon('swords', 12)} ${esc(prof(f).richPresence.game)}</small></div></div>`)].join('')
@@ -232,7 +239,7 @@ function renderHome() {
   </div>`);
   hydrateIcons(view);
   tornarTeclavel(view);
-  view.querySelectorAll('[data-copy-id]').forEach(b => b.onclick = () => copyText(`#${b.dataset.copyId}`, 'ID copiado.'));
+  view.querySelectorAll('[data-copy-id]').forEach(b => b.onclick = () => copyText(`#${b.dataset.copyId}`, 'Número copiado.'));
   const db = view.querySelector('#daily-btn');
   if (db) db.onclick = claimDaily;
   view.querySelectorAll('.friend-row').forEach(row => {
@@ -241,7 +248,7 @@ function renderHome() {
       e.stopPropagation();
       const a = b.dataset.f;
       if (a === 'dm') openDM(id);
-      if (a === 'accept') rpc('friends:accept', { id });
+      if (a === 'accept') aceitarPedido(id);
       if (a === 'decline') rpc('friends:decline', { id });
       if (a === 'cancel') rpc('friends:cancel', { id });
       if (a === 'unblock') rpc('user:block', { id });
@@ -249,6 +256,12 @@ function renderHome() {
     });
     if (S.me.friends.includes(id)) row.ondblclick = () => openDM(id);
   });
+}
+
+// aceito o último pedido, a lista passa para os amigos, onde já dá para mandar um oi
+async function aceitarPedido(id) {
+  const ultimo = S.me.incoming.length <= 1;
+  if ((await rpc('friends:accept', { id })).ok && ultimo && S.homeTab === 'pending') { S.homeTab = 'all'; renderTopbar(); renderHome(); }
 }
 
 async function claimDaily() {
@@ -261,8 +274,8 @@ function addFriendDialog(id = '') {
   let found = null, timer = null;
   openModal({
     title: 'Adicionar amigo', size: 'sm',
-    body: `<p class="muted">Digite o ID da pessoa. Ela recebe o pedido na hora.</p>
-      <div class="id-input big"><span>#</span><input id="af-id" inputmode="numeric" maxlength="9" placeholder="ID" autocomplete="off" aria-label="ID" value="${esc(id)}" /></div>
+    body: `<p class="muted">Digite o número da pessoa. Ela recebe o pedido na hora.</p>
+      <div class="id-input big"><span>#</span><input id="af-id" inputmode="numeric" maxlength="9" placeholder="12" autocomplete="off" aria-label="Número da pessoa" value="${esc(id)}" /></div>
       <div id="af-preview" class="af-preview"></div>`,
     onMount: (m) => {
       const inp = m.el.querySelector('#af-id');
@@ -312,11 +325,11 @@ function createGroupDialog(preselect = []) {
 }
 
 function groupMenu(el) {
-  const g = S.groups.find(x => x.id === S.activeChannelId);
-  if (!g) return;
-  const r = el.getBoundingClientRect();
-  openMenu(r.left - 180, r.bottom + 6, [
-    itemDeSilencio(g.id, r.left - 180, r.bottom + 6),
+  const g = S.groups.find(x => x.id === S.activeChannelId), r = el.getBoundingClientRect();
+  if (g) openMenu(r.left - 180, r.bottom + 6, opcoesDoGrupo(g));
+}
+function opcoesDoGrupo(g) {
+  return [
     { label: 'Renomear grupo', icon: 'pencil', fn: async () => { const n = await promptDialog('Renomear grupo', { label: 'Nome', value: g.name, maxlength: 40 }); if (n) rpc('group:rename', { groupId: g.id, name: n }); } },
     { label: 'Adicionar amigo', icon: 'user-plus', fn: () => {
       const options = S.me.friends.filter(f => !g.members.includes(f));
@@ -326,7 +339,7 @@ function groupMenu(el) {
     } },
     '-',
     { label: 'Sair do grupo', icon: 'log-out', danger: true, fn: async () => { if (await confirmDialog('Sair do grupo', `Sair de "${g.name}"?`, { ok: 'Sair', danger: true })) rpc('group:leave', { groupId: g.id }); } }
-  ]);
+  ];
 }
 
 // ---------------- lista de membros ----------------

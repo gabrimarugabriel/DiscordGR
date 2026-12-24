@@ -36,6 +36,7 @@ function bootApp(data) {
   S.iceServers = data.voice?.iceServers || null;
   refreshIceServers();
   buscarProximos();
+  buscarPergunta();
   S.ready = true;
   $('#auth').classList.add('hidden');
   document.documentElement.classList.remove('abrindo');
@@ -81,7 +82,7 @@ function maybeWelcome() {
     actions: [{ label: 'Só dar uma olhada' }]
   });
   setTimeout(() => m.el.querySelector('[data-ir]').focus(), 60);
-  m.el.querySelector('[data-copiar]').onclick = () => copyText(`#${S.me.id}`, 'ID copiado.');
+  m.el.querySelector('[data-copiar]').onclick = () => copyText(`#${S.me.id}`, 'Número copiado.');
   const ir = { amigo: () => addFriendDialog(), servidor: () => createServerDialog(), convite: () => joinServerDialog() };
   m.el.querySelectorAll('[data-ir]').forEach(b => b.onclick = () => { m.close(); ir[b.dataset.ir](); });
 }
@@ -274,8 +275,8 @@ function renderSidebar() {
   const pode = S.me.friends.length > 0;
   pintar($('#side-body'), `
     <div class="side-item nav ${S.view === 'home' && !S.activeChannelId ? 'active' : ''}" data-act="home">${icon('users', 19)}<span>Amigos</span>${incoming ? `<span class="pill-badge">${incoming}</span>` : ''}</div>
-    ${document.documentElement.classList.contains('iphone') ? proximosHtml() : ''}
-    <div class="side-section"><span>Papos</span>${pode ? `<button class="ghost-icon xs" data-act="new-group" title="Criar grupo">${icon('plus', 15)}</button>` : ''}</div>
+    ${document.documentElement.classList.contains('iphone') ? esperandoHtml() : ''}
+    <div class="side-section"><span>Conversas</span>${pode ? `<button class="ghost-icon xs" data-act="new-group" title="Criar grupo">${icon('plus', 15)}</button>` : ''}</div>
     ${dmRows || groupRows ? groupRows + dmRows : `<p class="side-empty">${pode ? 'Suas conversas aparecem aqui. Escolha um amigo na lista e mande um oi.' : 'Suas conversas aparecem aqui assim que você adicionar alguém.'}</p>`}`);
   tornarTeclavel($('#side-body'));
 }
@@ -396,8 +397,8 @@ function statusMenu(e) {
   const set = (status) => rpc('profile:update', { status });
   const items = ['online', 'idle', 'dnd', 'invisible'].map(s => ({ label: STATUS_LABEL[s], icon: 'circle', fn: () => set(s) }));
   const el = openMenu(r.left, r.top - 260, [
-    { html: `<div class="menu-id"><span>Seu ID</span><strong>#${esc(S.me.id)}</strong></div>` },
-    { label: 'Copiar meu ID', icon: 'copy', fn: () => copyText(`#${S.me.id}`, 'ID copiado.') },
+    { html: `<div class="menu-id"><span>Seu número</span><strong>#${esc(S.me.id)}</strong></div>` },
+    { label: 'Copiar meu número', icon: 'copy', fn: () => copyText(`#${S.me.id}`, 'Número copiado.') },
     '-', ...items, '-',
     { label: 'Definir status personalizado', icon: 'smile', fn: async () => { const t = await promptDialog('Status personalizado', { label: 'O que você está fazendo?', value: S.me.customStatus, maxlength: 60 }); if (t !== null) rpc('profile:update', { customStatus: t }); } },
     { label: 'Editar perfil', icon: 'pencil', fn: () => openSettings('profile') }
@@ -498,6 +499,7 @@ function bindSocketEvents(sock) {
     const prev = S.me;
     S.me = me;
     agendarSilencio();
+    if (prev && prev.friends.length !== me.friends.length) buscarPergunta();
     if (!me.isPlatformAdmin && S.view === 'admin') { S.view = 'home'; renderAll(); }
     if (prev && prev.points !== me.points) $$('.wallet-amount').forEach(el => { el.textContent = fmtNum(me.points); });
     queueRender();
@@ -542,6 +544,7 @@ function bindSocketEvents(sock) {
   sock.on('message:deleted', onMessageDeleted);
   ouvirCombinados(sock);
   sock.on('jogo:vez', onJogoVez);
+  sock.on('pergunta:mudou', () => { clearTimeout(pergunta.espera); pergunta.espera = setTimeout(buscarPergunta, 600); }); // vários amigos ao mesmo tempo, um pedido só
   sock.on('typing', onTyping);
   sock.on('channel:read', onChannelRead);
   sock.on('friends:incoming', async ({ fromId }) => {
@@ -614,6 +617,7 @@ const ACTIONS = {
   'jogar': () => desafiarDialog(),
   'combinar': () => combinarDialog(),
   'ver-combinado': (el) => verCombinado(el),
+  pergunta: () => abrirPergunta(),
   'mais-composer': (el) => maisDoCompositor(el),
   'support-server': () => openServer('srv-geral'),
   'read-rules': () => lerRegras(),

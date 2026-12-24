@@ -35,7 +35,7 @@
       <form id="form-login" class="auth-form" autocomplete="on">
         <h1>Entra aí</h1>
         <p class="muted">Use o número da sua conta e a sua senha.</p>
-        <label class="field"><span>ID da conta</span>
+        <label class="field"><span>Número da conta</span>
           <div class="id-input"><span>#</span><input id="login-id" inputmode="numeric" autocomplete="username" placeholder="12" required /></div>
         </label>
         <label class="field"><span>Senha</span>
@@ -54,7 +54,7 @@
       <!-- Criar conta -->
       <form id="form-register" class="auth-form hidden">
         <h1>Conta nova</h1>
-        <p class="muted">Você recebe um número de ID na hora. É com ele que seus amigos te encontram.</p>
+        <p class="muted">Você recebe um número só seu na hora. É com ele que seus amigos te encontram.</p>
         <label class="field"><span>Como quer ser chamado</span><input id="reg-name" maxlength="32" placeholder="Seu nome" required /></label>
         <label class="field" id="reg-pw-field"><span>Senha</span>
           <div class="pw-wrap"><input id="reg-password" type="password" autocomplete="new-password" minlength="8" /><button type="button" class="ghost-icon" data-toggle-pw="reg-password" data-icon="eye" aria-label="Mostrar senha"></button></div>
@@ -72,7 +72,7 @@
       <form id="form-recover" class="auth-form hidden">
         <h1>Recuperar acesso</h1>
         <p class="muted">Use um dos códigos de recuperação que você salvou ao criar a conta. Cada código vale uma vez.</p>
-        <label class="field"><span>ID da conta</span><div class="id-input"><span>#</span><input id="rec-id" inputmode="numeric" required /></div></label>
+        <label class="field"><span>Número da conta</span><div class="id-input"><span>#</span><input id="rec-id" inputmode="numeric" required /></div></label>
         <label class="field"><span>Código de recuperação</span><input id="rec-code" placeholder="ABCD-EFGH" autocomplete="off" required /></label>
         <div class="field"><span>Nova senha</span>
           <div class="segmented" id="rec-mode">
@@ -150,10 +150,7 @@
             <form id="composer" class="composer">
               <label class="tool" title="Anexar arquivo (até 10 MB)"><span data-icon="paperclip" data-size="19"></span><input id="file-input" type="file" multiple aria-label="Anexar arquivo" /></label>
               <textarea id="composer-input" rows="1" placeholder="Mensagem" autocomplete="off"></textarea>
-              <button type="button" class="tool" id="btn-poll" title="Enquete" data-icon="chart-column" data-size="19"></button>
-              <button type="button" class="tool" id="btn-combinar" data-act="combinar" title="Combinar dia e hora" data-icon="calendar" data-size="19"></button>
-              <button type="button" class="tool" id="btn-jogar" data-act="jogar" title="Jogar Ligue Quatro" data-icon="gamepad-2" data-size="19"></button>
-              <button type="button" class="tool" id="btn-mais" data-act="mais-composer" title="Mais opções" data-icon="plus" data-size="20"></button>
+              <button type="button" class="tool" id="btn-mais" data-act="mais-composer" title="Enquete, combinado ou jogo" data-icon="plus" data-size="20"></button>
               <button type="button" class="tool" id="btn-record" title="Mensagem de voz" data-icon="audio-lines" data-size="19"></button>
               <button type="button" class="tool" id="btn-emoji" title="Emojis e figurinhas" data-icon="smile" data-size="19"></button>
               <button type="submit" class="tool send" title="Enviar" data-icon="send" data-size="18"></button>
@@ -189,6 +186,7 @@
   <script src="js/chat.js?v=4000"></script>
   <script src="js/combinados.js?v=4000"></script>
   <script src="js/jogos.js?v=4000"></script>
+  <script src="js/pergunta.js?v=4000"></script>
   <script src="js/social.js?v=4000"></script>
   <script src="js/avisos.js?v=4000"></script>
   <script src="js/voice.js?v=4000"></script>

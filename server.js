@@ -493,6 +493,7 @@ function trocarBanco(novo, resumo, { vazio }) {
   for (const l of ligacoes.values()) clearTimeout(l.timer);
   ligacoes.clear();
   combinados.refazer();
+  jogos.refazer();
   lastFullScan = 0;
   writeNow();
 
@@ -1455,6 +1456,7 @@ const servicosDoCartao = {
 };
 const combinados = criarCombinados(servicosDoCartao);
 const jogos = criarJogos(servicosDoCartao);
+const pergunta = require('./server/pergunta')({ db, now, cleanName, salvar: scheduleSave, emitir: emitToUser });
 setInterval(() => { try { combinados.avisar(); } catch (e) { console.error('[combinados]', e); } }, 15000);
 
 // ====================== ECONOMIA ======================
@@ -1879,7 +1881,7 @@ io.on('connection', (socket) => {
     if (!u || !store.verifyPassword(str(data.password, 200), u.password?.hash)) {
       registerFail(loginKey);
       registerFail('*', 40);
-      return fail('ID ou senha incorretos.');
+      return fail('Número ou senha incorretos.');
     }
     // 2FA: a senha sozinha não basta quando a conta tem verificação em duas etapas
     if (u.totp?.enabled) {
@@ -1928,7 +1930,7 @@ io.on('connection', (socket) => {
     const code = str(data.code, 20).toUpperCase().replace(/[^A-Z0-9]/g, '');
     const entry = u && (u.recoveryCodes || []).find(c => !c.used && c.hash === store.sha256(code));
     { const banned = entry && banCheck(u.id); if (banned) return banned; }
-    if (!entry) { registerFail('rec:' + idText); return fail('ID ou código de recuperação inválido.'); }
+    if (!entry) { registerFail('rec:' + idText); return fail('Número ou código de recuperação inválido.'); }
     const pw = setPassword(u, data.mode === 'temp' ? 'temp' : 'fixed', data.newPassword);
     if (pw.error) return fail(pw.error);
     entry.used = true;
@@ -2144,8 +2146,8 @@ io.on('connection', (socket) => {
   // ---------------- AMIGOS (por ID) ----------------
   on('friends:lookup', (data, me) => {
     const id = parseId(data.id);
-    if (!id || !db.users[id]) return fail('Nenhuma conta com esse ID.');
-    if (id === me.id) return fail('Esse é o seu próprio ID.');
+    if (!id || !db.users[id]) return fail('Nenhuma conta com esse número.');
+    if (id === me.id) return fail('Esse é o seu próprio número.');
     return ok({ profile: publicProfile(db.users[id]) });
   }, { limit: 30 });
 
@@ -2165,7 +2167,7 @@ io.on('connection', (socket) => {
   on('friends:request', (data, me) => {
     const id = parseId(data.id);
     const target = id && db.users[id];
-    if (!target) return fail('Nenhuma conta com esse ID.');
+    if (!target) return fail('Nenhuma conta com esse número.');
     if (id === me.id) return fail('Você não pode adicionar a si mesmo.');
     if (me.friends.includes(id)) return fail('Vocês já são amigos.');
     if (me.blocked.includes(id)) return fail('Desbloqueie esta pessoa antes de enviar um pedido.');
@@ -2442,6 +2444,7 @@ io.on('connection', (socket) => {
     if (!db.messages[ctx.id]) db.messages[ctx.id] = [];
     db.messages[ctx.id].push(msg);
     combinados.registrar(ctx.id, msg);
+    jogos.registrar(ctx.id, msg);
     cartao?.depois?.();
     rememberSend(me.id, nonce, msg.id);
     trimChannel(ctx.id);
@@ -2609,7 +2612,11 @@ io.on('connection', (socket) => {
     const { ctx, msg } = msgContext(data, me);
     return jogos.sair(ctx, msg, me);
   });
-  on('combinado:proximos', (data, me) => combinados.proximos(me), { limit: 10 });
+  on('combinado:proximos', (data, me) => ({ ...combinados.proximos(me), jogos: jogos.meus(me) }), { limit: 10 });
+
+  on('pergunta:ver', (data, me) => pergunta.ver(me));
+  on('pergunta:responder', (data, me) => pergunta.responder(me, data.texto), { limit: 5 });
+  on('pergunta:apagar', (data, me) => pergunta.apagar(me), { limit: 5 });
 
   on('report:submit', (data, me) => {
     if (!cooldown(`report:${me.id}`, 15000)) return fail('Aguarde um pouco antes de enviar outra denúncia.');
@@ -3343,7 +3350,7 @@ io.on('connection', (socket) => {
   function adminTarget(data, me, { allowSelf = true } = {}) {
     const id = parseId(data.id);
     const u = id && db.users[id];
-    if (!u) return { error: 'Nenhuma conta com esse ID.' };
+    if (!u) return { error: 'Nenhuma conta com esse número.' };
     if (!allowSelf && id === me.id) return { error: 'Você não pode fazer isso com a sua própria conta.' };
     if (id !== me.id && isPlatformAdmin(id) && (id === '1' || me.id !== '1')) return { error: 'Só o criador (#1) pode fazer isso com outro ADM, e ninguém mexe no #1.' };
     return { u };
@@ -3395,7 +3402,7 @@ io.on('connection', (socket) => {
     if (!isFixedAdmin(me.id)) return fail(`Só os ADMs fixos (${FIXED_ADMINS.map(x => '#' + x).join(', ')}) podem promover alguém.`);
     const id = parseId(data.id);
     const u = id && db.users[id];
-    if (!u) return fail('Nenhuma conta com esse ID.');
+    if (!u) return fail('Nenhuma conta com esse número.');
     if (isPlatformAdmin(id)) return fail(`${u.displayName} #${id} já é ADM.`);
     if (activeBan({ uid: id })) return fail('Essa conta está banida. Remova o ban antes de promover.');
     db.meta.extraAdmins.push(id);
@@ -3409,7 +3416,7 @@ io.on('connection', (socket) => {
     if (me.id !== '1') return fail('Só o criador (#1) pode tirar o cargo de ADM.');
     const id = parseId(data.id);
     const u = id && db.users[id];
-    if (!u) return fail('Nenhuma conta com esse ID.');
+    if (!u) return fail('Nenhuma conta com esse número.');
     if (isFixedAdmin(id)) return fail(`Os ADMs fixos (${FIXED_ADMINS.map(x => '#' + x).join(', ')}) não perdem o cargo pelo painel.`);
     if (!db.meta.extraAdmins.includes(id)) return fail('Essa conta não é ADM.');
     db.meta.extraAdmins = db.meta.extraAdmins.filter(x => x !== id);
@@ -3447,7 +3454,7 @@ io.on('connection', (socket) => {
   adminOn('admin:inspect', (data) => {
     const id = parseId(data.id);
     const u = id && db.users[id];
-    if (!u) return fail('Nenhuma conta com esse ID.');
+    if (!u) return fail('Nenhuma conta com esse número.');
     let messages = 0;
     for (const list of Object.values(db.messages)) for (const m of list) if (m.authorId === u.id) messages++;
     const uploads = Object.values(db.uploads).filter(x => x.ownerId === u.id);
@@ -3611,7 +3618,7 @@ io.on('connection', (socket) => {
     }
     const ip = data.ip ? normIp(str(data.ip, 60).trim()) : null;
     const dev = data.device ? str(data.device, 80).trim() : null;
-    if (!target && !ip && !dev) return fail('Informe um ID, um IP ou um serial.');
+    if (!target && !ip && !dev) return fail('Informe um número, um IP ou um serial.');
     if (ip && protectedIdentity('ip', ip)) return fail('Esse IP é usado por um ADM ou é local; não dá para banir.');
     if (dev && protectedIdentity('device', dev)) return fail('Esse serial pertence a um ADM; não dá para banir.');
     const ban = createPlatformBan({ uid: target?.id || null, ip, device: dev, scope: target ? scope : { account: false, ip: !!ip, device: !!dev }, minutes, reason, byId: me.id });
