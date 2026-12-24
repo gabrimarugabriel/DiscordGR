@@ -1953,7 +1953,7 @@ body:has(.restaurar) .update-bar { display: none; }
 .visita .sup-tipos { margin: 0; }
 .visita .ped-corpo { padding: 0; }
 .visita-ver { align-self: center; }
-.auth-links + .auth-links { flex-wrap: wrap; gap: 6px 22px; margin-top: 12px; }
+.auth-links { flex-wrap: wrap; gap: 6px 26px; }
 .ban-card .btn { width: 100%; }
 body:has(.ban-screen) #layer:has(.visita) { z-index: 510; }
 body:has(.ban-screen) .toasts { z-index: 520; }

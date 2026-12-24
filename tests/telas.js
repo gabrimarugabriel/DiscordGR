@@ -211,7 +211,7 @@ async function percorrer(p, adm) {
     await p.ver('#inv-link'); // o servidor nasce já oferecendo o convite
     await conferir(p, 'convite');
     const codigo = await p.rodar(() => document.querySelector('#inv-link').value);
-    if (!/\/\?convite=\w+$/.test(codigo)) throw new Error('link de convite estranho: ' + codigo);
+    if (!/\/convite\/\w+$/.test(codigo)) throw new Error('link de convite estranho: ' + codigo);
     await fecharJanela();
     await p.ver('.srv-title', srv);
     for (const c of ['geral', 'montar-time', 'clipes', 'Sala principal']) await p.ver('.side-item.ch', c);
