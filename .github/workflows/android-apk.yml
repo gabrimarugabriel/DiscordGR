@@ -33,6 +33,8 @@ jobs:
 
       - name: Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools' # o padrão pede "tools", que o Google retirou
 
       - name: Instalar dependências do app mobile
         working-directory: mobile
