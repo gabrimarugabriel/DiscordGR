@@ -1547,14 +1547,22 @@ setInterval(() => {
 }, 60000);
 
 // ====================== VOZ ======================
+const telaDoIphone = require('./server/tela').criar({ io, voiceRooms, iceServersFor, emitToUser: (...a) => emitToUser(...a), broadcastVoice: (c) => broadcastVoice(c), ...(process.env.NITEGR_QUEDA_S ? { prazoVolta: Number(process.env.NITEGR_QUEDA_S) * 1000 } : {}) });
+// O plano da pessoa cobre a qualidade pedida?
+function qualidadeCabe(me, q) {
+  const lim = tierInfo(me).stream || {};
+  const h = Number(q.height), fps = Number(q.fps), br = Number(q.bitrate);
+  return !((Number.isFinite(h) && h > (lim.maxHeight || 1080)) || (Number.isFinite(fps) && fps > (lim.maxFps || 30)) || (Number.isFinite(br) && br > (lim.maxBitrate || 6000000)));
+}
 function voiceStateList(channelId) {
   const room = voiceRooms.get(channelId);
-  return room ? Array.from(room.entries()).map(([socketId, s]) => ({ socketId, uid: s.uid, muted: s.muted, deafened: s.deafened, streaming: s.streaming })) : [];
+  return room ? Array.from(room.entries()).map(([socketId, s]) => ({ socketId, uid: s.uid, muted: s.muted, deafened: s.deafened, streaming: s.streaming || telaDoIphone.aoVivo(s.uid, channelId) })) : [];
 }
 
 function broadcastVoice(channelId) {
   const ctx = resolveChannel(channelId);
   if (ctx) deliver(ctx, 'voice:state', { channelId, serverId: ctx.srv?.id || null, users: voiceStateList(channelId) });
+  telaDoIphone.salaMudou(channelId);
 }
 
 // caiu = a conexão se perdeu (ou o aparelho está voltando): numa ligação privada isso não desliga na hora
@@ -1562,6 +1570,7 @@ function leaveVoice(socket, { caiu = false } = {}) {
   for (const [channelId, room] of voiceRooms) {
     if (!room.has(socket.id)) continue;
     room.delete(socket.id);
+    if (!caiu) telaDoIphone.parar(socket.data.uid, channelId, 'saiu');
     socket.leave(`voice:${channelId}`);
     socket.to(`voice:${channelId}`).emit('voice:peer-left', { socketId: socket.id });
     socket.emit('voice:left', { channelId });
@@ -3298,7 +3307,7 @@ io.on('connection', (socket) => {
     socket.to(`voice:${ctx.id}`).emit('voice:peer-joined', { socketId: socket.id, uid: me.id, channelId: ctx.id });
     broadcastVoice(ctx.id);
     if (lig && room.size === 2) { clearTimeout(lig.timer); lig.desde ||= now(); }
-    return ok({ channelId: ctx.id, serverId: ctx.srv?.id || null, peers, canStream: !!lig || hasPerm(ctx.srv, me.id, 'STREAM_SCREEN'), segundos: lig?.desde ? Math.round((now() - lig.desde) / 1000) : 0 });
+    return ok({ channelId: ctx.id, serverId: ctx.srv?.id || null, peers, canStream: !!lig || hasPerm(ctx.srv, me.id, 'STREAM_SCREEN'), telaIphone: telaDoIphone.aoVivo(me.id, ctx.id), segundos: lig?.desde ? Math.round((now() - lig.desde) / 1000) : 0 });
   }, { limit: 10 });
 
   on('voice:leave', () => leaveVoice(socket));
@@ -3314,14 +3323,8 @@ io.on('connection', (socket) => {
       if (data.streaming && (!ctx || (ctx.kind === 'server' && !hasPerm(ctx.srv, me.id, 'STREAM_SCREEN')))) return fail('Sem permissão para transmitir a tela aqui.');
       // Clientes novos informam a qualidade; clientes antigos não enviam nada e seguem funcionando.
       if (data.streaming && data.quality) {
-        const lim = tierInfo(me).stream || {};
-        const h = Number(data.quality.height), fps = Number(data.quality.fps), br = Number(data.quality.bitrate);
-        if ((Number.isFinite(h) && h > (lim.maxHeight || 1080)) ||
-            (Number.isFinite(fps) && fps > (lim.maxFps || 30)) ||
-            (Number.isFinite(br) && br > (lim.maxBitrate || 6000000))) {
-          return fail('Essa qualidade de transmissão exige um plano GR superior.');
-        }
-        st.quality = { height: h, fps, bitrate: br };
+        if (!qualidadeCabe(me, data.quality)) return fail('Essa qualidade de transmissão exige um plano GR superior.');
+        st.quality = { height: Number(data.quality.height), fps: Number(data.quality.fps), bitrate: Number(data.quality.bitrate) };
       }
       st.streaming = !!data.streaming;
       st.streamId = st.streaming ? str(data.streamId, 100) : null;
@@ -3329,6 +3332,34 @@ io.on('connection', (socket) => {
     }
     broadcastVoice(vr.channelId);
   }, { limit: 30 });
+
+  // ---------- tela do iPhone (server/tela.js) ----------
+  const pedidoDeTela = (data) => {
+    const n = (v, min, max) => Math.min(max, Math.max(min, Math.round(Number(v)) || min));
+    const q = data.qualidade || {};
+    return { qualidade: { height: n(q.height, 360, 2160), fps: n(q.fps, 15, 60), bitrate: n(q.bitrate, 500000, 60000000) }, modo: data.modo === 'sharp' ? 'sharp' : 'smooth' };
+  };
+  on('tela:preparar', (data, me) => {
+    const vr = voiceRoomOf(socket.id), ctx = vr && resolveChannel(vr.channelId);
+    if (!ctx) return fail('Entre em uma sala de voz para transmitir.');
+    if (ctx.kind === 'server' && !hasPerm(ctx.srv, me.id, 'STREAM_SCREEN')) return fail('Sem permissão para transmitir a tela aqui.');
+    const pedido = pedidoDeTela(data);
+    if (!qualidadeCabe(me, pedido.qualidade)) return fail('Essa qualidade de transmissão exige um plano GR superior.');
+    const t = telaDoIphone.preparar({ uid: me.id, canal: vr.channelId, ...pedido, som: data.som !== false });
+    return ok({ id: t.id, passe: t.passe });
+  }, { limit: 10 });
+  on('tela:ajustar', (data, me) => {
+    const mudanca = {};
+    if (data.qualidade) {
+      Object.assign(mudanca, pedidoDeTela(data));
+      if (!qualidadeCabe(me, mudanca.qualidade)) return fail('Essa qualidade de transmissão exige um plano GR superior.');
+    }
+    if (data.som !== undefined) mudanca.som = !!data.som;
+    if (!telaDoIphone.ajustar(me.id, mudanca)) return fail('A transmissão já acabou.');
+  }, { limit: 20 });
+  on('tela:marca', (data, me) => { telaDoIphone.marca(me.id, data.ligada); }, { limit: 20 });
+  on('tela:parar', (data, me) => { telaDoIphone.parar(me.id, null, 'pedido'); }, { limit: 20 });
+  on('tela:sinal', (data, me) => { telaDoIphone.responder(socket.id, me.id, data); }, { limit: 400 });
 
   on('voice:soundboard', (data, me) => {
     const vr = voiceRoomOf(socket.id);
@@ -3393,12 +3424,7 @@ io.on('connection', (socket) => {
     const vr = voiceRoomOf(socket.id);
     const to = str(data.to, 40);
     if (!vr || !vr.room.has(to) || to === socket.id) return;
-    const payload = { from: socket.id };
-    if (data.description && ['offer', 'answer'].includes(data.description.type)) payload.description = { type: str(data.description.type, 10), sdp: str(data.description.sdp, 200000) };
-    if (data.candidate && typeof data.candidate === 'object') {
-      const c = data.candidate;
-      payload.candidate = { candidate: str(c.candidate, 1000), sdpMid: c.sdpMid == null ? null : str(c.sdpMid, 40), sdpMLineIndex: Number.isInteger(c.sdpMLineIndex) ? c.sdpMLineIndex : null, usernameFragment: c.usernameFragment == null ? undefined : str(c.usernameFragment, 300) };
-    }
+    const payload = { from: socket.id, ...telaDoIphone.limparSinal(data) };
     io.to(to).emit('webrtc:signal', payload);
   }, { limit: 400 });
 

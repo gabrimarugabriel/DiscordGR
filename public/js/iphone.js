@@ -415,6 +415,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     const botao = (acao, ic, nome, cls = '') => `<button type="button" class="${cls}" data-call="${acao}"><i>${icon(ic, 25)}</i><span>${nome}</span></button>`;
     call.querySelector('footer').innerHTML = botao('mudo', mudo ? 'mic-off' : 'mic', mudo ? 'Ativar mic' : 'Silenciar', mudo ? 'desligado' : '')
       + botao('surdo', surdo ? 'headphone-off' : 'headphones', surdo ? 'Ouvir' : 'Não ouvir', surdo ? 'desligado' : '')
+      + botao('tela', transmitindo() ? 'monitor-off' : 'monitor-up', 'Tela', transmitindo() ? 'ao-vivo' : '')
       + botao('sons', 'sticker', 'Sons') + botao('sair', 'phone-off', 'Sair', 'sair');
     ligarAvisos(grade);
     tempoCall();
@@ -428,6 +429,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     if (acao === 'mudo') toggleMute();
     if (acao === 'surdo') toggleDeafen();
     if (acao === 'sair') leaveVoice();
+    if (acao === 'tela') alternarTela(b.getBoundingClientRect());
     if (acao === 'sons') soundboardPopover(b.getBoundingClientRect());
     if (acao === 'mais') openMenu(0, 0, [
       { label: voice.noiseSuppression ? 'Desligar supressão de ruído' : 'Ligar supressão de ruído', icon: 'wand-sparkles', fn: () => $('#vp-ns')?.click() },

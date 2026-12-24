@@ -21,7 +21,8 @@ on:
 jobs:
   build-ipa:
     name: Build IPA sem assinatura
-    runs-on: macos-latest
+    # os Macs com chip Apple do GitHub às vezes ficam horas sem vaga; os Intel têm fila própria
+    runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - name: Baixar o código
@@ -63,6 +64,12 @@ jobs:
             | tee build-xcode.log
           mkdir -p build/Payload
           cp -R build/NiteGR.xcarchive/Products/Applications/App.app build/Payload/
+          # sem estas duas partes o app abre, mas não transmite a tela
+          test -f build/Payload/App.app/PlugIns/Tela.appex/Tela
+          test -f build/Payload/App.app/Frameworks/WebRTC.framework/WebRTC
+          rm -rf build/Payload/App.app/PlugIns/Tela.appex/Frameworks
+          otool -L build/Payload/App.app/PlugIns/Tela.appex/Tela | grep WebRTC
+          /usr/libexec/PlistBuddy -c Print build/Payload/App.app/PlugIns/Tela.appex/Info.plist
           cd build
           rm -f NiteGR-unsigned.ipa
           zip -qry NiteGR-unsigned.ipa Payload

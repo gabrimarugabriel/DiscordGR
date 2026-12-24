@@ -7,6 +7,7 @@ O NiteGR usa a [licença MIT](../LICENSE). Estas partes são de outras pessoas e
 | Ícones, em `public/js/icons.js` | [Lucide](https://lucide.dev) | ISC, abaixo |
 | Gerador de QR Code, em `server/pix.js` | [Project Nayuki](https://www.nayuki.io/page/qr-code-generator-library) | MIT, abaixo |
 | Letras Gabarito e Hanken Grotesk, em `public/fonts/` | seus autores | [SIL OFL 1.1](../public/fonts/OFL.txt) |
+| WebRTC, dentro do app do iPhone | [The WebRTC project authors](https://webrtc.org/support/license), compilado por [stasel/WebRTC](https://github.com/stasel/WebRTC) | BSD de 3 cláusulas |
 | Gradle Wrapper, em `mobile/android/` | seus autores | [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 
 As bibliotecas instaladas pelo `npm` e pelo Rust trazem as próprias licenças.

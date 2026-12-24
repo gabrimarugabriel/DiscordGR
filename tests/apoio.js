@@ -72,7 +72,7 @@ function preparar(nome) {
       process.exit(0);
     })();
   }
-  return { dir, checks, ligar, desligar, conectar, pedir, conta, vezes, rodar };
+  return { dir, url, checks, ligar, desligar, conectar, pedir, conta, vezes, rodar };
 }
 
 module.exports = { preparar, sleep, ate };

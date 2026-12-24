@@ -162,7 +162,7 @@ function desenharChamada() {
   document.body.appendChild(el);
   const acoes = {
     recusar: desligarChamada, desligar: desligarChamada, atender: atenderChamada, minimizar: minimizarChamada,
-    mudo: toggleMute, ouvir: toggleDeafen, tela: () => (voice.screenStream ? stopScreenShare() : (minimizarChamada(), screenShareDialog()))
+    mudo: toggleMute, ouvir: toggleDeafen, tela: () => { const r = el.querySelector('[data-ch="tela"]').getBoundingClientRect(); if (!transmitindo()) minimizarChamada(); alternarTela(r); }
   };
   el.querySelectorAll('[data-ch]').forEach(b => b.onclick = () => acoes[b.dataset.ch]());
   const range = el.querySelector('.ch-volume input');
@@ -197,5 +197,5 @@ function atualizarChamada() {
   };
   marcar('mudo', semVoz(), semVoz() ? 'mic-off' : 'mic', semVoz() ? 'Ativar microfone' : 'Silenciar microfone');
   marcar('ouvir', voice.deafened, voice.deafened ? 'headphone-off' : 'headphones', voice.deafened ? 'Voltar a ouvir' : 'Desativar áudio');
-  marcar('tela', !!voice.screenStream, voice.screenStream ? 'monitor-off' : 'monitor-up', voice.screenStream ? 'Parar transmissão' : 'Transmitir tela');
+  marcar('tela', transmitindo(), transmitindo() ? 'monitor-off' : 'monitor-up', transmitindo() ? 'Parar transmissão' : 'Transmitir tela');
 }
