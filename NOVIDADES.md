@@ -4,7 +4,8 @@ O que mudou em cada versão, da mais nova para a mais antiga.
 
 | Versão | Data | Em uma frase |
 |---|---|---|
-| [**1.0 beta**](#10-beta) | 24/12/2026 | Primeira versão pública do NiteGR |
+| [**1.1 beta**](#11-beta) | 24/12/2026 | Visual novo, Android, câmera e atualização pelo app |
+| [1.0 beta](#10-beta) | 24/12/2026 | Primeira versão pública do NiteGR |
 | [NiteGR 4](#nitegr-4) | 24/12/2026 | Nome e visual novos, app de celular |
 | [Zênite GR beta](#zênite-gr-beta) | 23/11/2026 | Mais segurança, planos e Pix |
 | [DiscordGR](#discordgr) | 17/11/2026 | O começo de tudo |
@@ -13,17 +14,37 @@ A numeração recomeçou em 1.0 na primeira versão aberta para todo mundo. Por 
 
 ---
 
-# Em teste
+# 1.1 beta
 
-Ainda não faz parte de uma versão lançada.
+**24 de dezembro de 2026** · [Baixar](https://github.com/gabrimarugabriel/DiscordGR/releases/tag/v1.1-beta)
 
+### Novo
+
+- **NiteGR para Android:** aplicativo próprio em `.apk`, com as telas de celular. O botão de voltar fecha o que estiver aberto, uma coisa por vez.
+- **Atualizar pelo aplicativo:** quando sai uma versão nova, aparece um aviso com o botão **Atualizar aplicativo**. No PC ele baixa, confere o arquivo e abre de novo sozinho. No Android ele baixa o arquivo para você tocar. No iPhone a Apple não permite, então ele entrega o arquivo para instalar pelo Sideloadly.
+- **O que mudou:** um quadro conta as novidades depois de cada atualização. Também fica em **Configurações › Sobre**.
+- **Cofre:** quem cuida do servidor pode guardar contas, mensagens e fotos fora dele. Com o cofre ligado, atualizar ou reiniciar não apaga nada ([como ligar](docs/ATUALIZAR-SEM-PERDER.md)).
 - **Câmera nas chamadas:** mostre o rosto nas salas de voz e nas ligações, pelo celular ou pela webcam do PC. No celular dá para virar entre a câmera da frente e a de trás.
-- **Sons novos e os seus:** os sons da chamada foram trocados por 14 novos (grilos, suspense, torcida, batidão…). Agora dá para colocar o seu próprio som ou música em MP3, WAV, OGG ou M4A: até 20 sons de 15 MB, salvos na conta. Quem já tinha comprado um som antigo ficou com o novo que entrou no lugar.
-- **Assistente (IA) no suporte:** escreva sua dúvida em **dúvidas** ou **ajuda-com-erros** e ele responde na hora. Funciona de graça com as respostas do próprio NiteGR. Com uma chave da Anthropic, o Claude escreve as respostas ([como ligar](docs/DETALHES.md#assistente-ia)).
-- **Visual mais limpo:** uma cor de destaque só, fundos calmos e menos coisa disputando atenção. Os efeitos continuam, e há novos: a luz que se espalha no clique, a mensagem que chega deslizando e os cartões que entram em sequência.
-- **Transmitir a tela do iPhone:** entre em uma chamada e toque em **Tela**. Mostra qualquer aplicativo, com o som dele, em até 60 quadros por segundo na resolução do próprio iPhone. Esse é o máximo que a Apple permite.
-- Precisa do `NiteGR-iPhone.ipa` novo, da pasta [`download`](download), e do servidor atualizado.
-- Se as vozes da chamada entrarem no som da transmissão, o NiteGR desliga esse som e avisa, para ninguém ouvir a própria voz.
+- **Transmitir a tela do iPhone:** entre em uma chamada e toque em **Tela**. Mostra qualquer aplicativo, com o som dele, em até 60 quadros por segundo, o máximo que a Apple permite.
+- **Os seus sons:** coloque som ou música em MP3, WAV, OGG ou M4A na mesa de sons. São até 20 sons de 15 MB, salvos na conta.
+- **Assistente (IA):** uma conversa só sua com ele, em **Conversas › Assistente**, onde toda mensagem tem resposta. Ele bate papo, faz contas, converte medidas, diz datas, sorteia, pesquisa na Wikipédia e tira dúvidas do NiteGR. Também responde em **dúvidas** e **ajuda-com-erros**. A IA própria é grátis e fica sempre ligada. Quem cuida do servidor pode ligar uma mais forte: o Ollama do próprio computador ou o Claude ([como ligar](docs/DETALHES.md#assistente-ia)).
+
+### Visual
+
+- Tudo redesenhado, no computador e no celular: painéis soltos sobre um fundo de noite, luz na cor do tema e uma cor para cada servidor.
+- Barras e botões de vidro: a conversa passa desfocada por baixo deles.
+- As suas mensagens aparecem na cor do tema, fáceis de achar na conversa.
+- No celular, a barra de baixo flutua e a sala de voz mostra as câmeras lado a lado.
+- O tema padrão agora se chama **Noite**. Os outros sete continuam.
+
+### Melhorou
+
+- Os sons da chamada foram trocados por 14 novos. Quem já tinha comprado um som antigo ficou com o novo que entrou no lugar.
+- Se as vozes da chamada entrarem no som da transmissão do iPhone, o NiteGR desliga esse som e avisa.
+
+### Corrigido
+
+- No iPhone, colocar a câmera ou uma transmissão em tela cheia fechava o aplicativo. Agora a tela cheia é do próprio NiteGR. Não precisa instalar de novo.
 
 ---
 

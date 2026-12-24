@@ -327,6 +327,34 @@ function openLoose(file) {
   return { conn, driver: driver.name, openDb: driver.open };
 }
 
+// Põe num arquivo de banco as mudanças que o cofre guardou depois da foto. Devolve quantas contas ficaram.
+function aplicarDiario(file, linhas) {
+  const driver = loadDriver();
+  if (!driver) throw new Error('SQLite indisponível');
+  if (!verifyDbFile(driver.open, file)) throw new Error('arquivo danificado');
+  const conn = driver.open(file);
+  try {
+    const feito = {};
+    for (const t of buildTables({ isAdmin: () => false, isBanned: () => false })) {
+      const cols = ['chave', 'pos', ...Object.keys(t.cols), 'dados'];
+      feito[t.name] = {
+        n: cols.length,
+        poe: conn.prepare(`INSERT INTO ${t.name} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')}) ON CONFLICT(chave) DO UPDATE SET ${cols.slice(1).map(c => `${c} = excluded.${c}`).join(', ')}`),
+        tira: conn.prepare(`DELETE FROM ${t.name} WHERE chave = ?`)
+      };
+    }
+    conn.exec('BEGIN IMMEDIATE');
+    for (const [tabela, chave, valores] of linhas) {
+      const f = feito[tabela];
+      if (!f || (valores && valores.length !== f.n - 1)) throw new Error('mudança desconhecida em ' + tabela);
+      if (valores) f.poe.run(chave, ...valores); else f.tira.run(chave);
+    }
+    conn.exec('COMMIT');
+    if (Object.values(conn.prepare('PRAGMA quick_check').get())[0] !== 'ok') throw new Error('arquivo danificado');
+    return conn.prepare('SELECT COUNT(*) AS n FROM usuarios').get().n;
+  } finally { conn.close(); }
+}
+
 // Cria o objeto de persistência. ctx = { isAdmin(uid), isBanned(uid) }
 function createPersistence(ctx, looseFile = null) {
   const opened = looseFile ? openLoose(looseFile) : openDatabase();
@@ -404,6 +432,7 @@ function createPersistence(ctx, looseFile = null) {
 
   // ---------- gravação ----------
   let lastError = null;
+  let diario = null; // linhas desta gravação, para o cofre (server/cofre.js)
   const tMsg = tables.find(t => t.name === 'mensagens');
   // marcações vindas do servidor: mensagem editada, reação, fixada... (canal -> Set de ids)
   let msgMarks = new Map();
@@ -431,12 +460,13 @@ function createPersistence(ctx, looseFile = null) {
     const sig = rowSig(pos, colVals, dados);
     if (sigs.get(sigKey) === sig) return null;
     return () => {
+      diario?.push([table, key, [pos, ...colVals, dados]]);
       stmts[table].upsert.run(key, pos, ...colVals, dados);
       sigs.set(sigKey, sig);
       if (table === 'usuarios') userCols.set(key, pick(cols, EDITABLE_USER_COLS));
     };
   }
-  const deleteOp = (table, sigs, sigKey, key) => () => { stmts[table].del.run(key); sigs.delete(sigKey); };
+  const deleteOp = (table, sigs, sigKey, key) => () => { diario?.push([table, key]); stmts[table].del.run(key); sigs.delete(sigKey); };
 
   // Só grava as mensagens novas/alteradas. O histórico parado não custa CPU.
   function collectMessageOps(db, fullScan) {
@@ -517,6 +547,7 @@ function createPersistence(ctx, looseFile = null) {
     }
     if (ops.length) {
       try {
+        diario = ctx.aoGravar ? [] : null;
         conn.exec('BEGIN IMMEDIATE');
         for (const op of ops) op();
         conn.exec('COMMIT');
@@ -530,6 +561,8 @@ function createPersistence(ctx, looseFile = null) {
     lastError = null;
     forceFullScan = false;
     msgMarks = new Map();
+    if (ops.length && diario) ctx.aoGravar(diario);
+    diario = null;
     return ops.length;
   }
 
@@ -579,6 +612,9 @@ function createPersistence(ctx, looseFile = null) {
     return name;
   }
 
+  // cópia inteira e compacta num arquivo avulso (usada pelo cofre)
+  function copiarPara(file) { conn.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`); }
+
   // checagem de integridade do banco em uso (chamada periodicamente)
   function integrity() {
     try {
@@ -618,7 +654,7 @@ function createPersistence(ctx, looseFile = null) {
   return {
     driver, path: looseFile || DB_PATH, swapFile, dataDir: DATA_DIR, backupDir: BACKUP_DIR,
     keepBackups: KEEP_BACKUPS, backupMirror: BACKUP_MIRROR,
-    isEmpty, load, save, pollExternal, backup, listBackups, counts, close, integrity, checkpoint, markMessage,
+    isEmpty, load, save, copiarPara, pollExternal, backup, listBackups, counts, close, integrity, checkpoint, markMessage,
     get lastError() { return lastError; }
   };
 }
@@ -733,4 +769,4 @@ function writeLoose(db, ctx) {
   return file;
 }
 
-module.exports = { VERSAO_ESQUEMA, buildTables, writeLoose, verifyDbFile, DATA_DIR, DB_PATH, BACKUP_DIR, ROOT, createPersistence, createJsonFallback, applyUserColumns, loadDriver, fmtDate, parseDate, grActive };
+module.exports = { aplicarDiario, VERSAO_ESQUEMA, buildTables, writeLoose, verifyDbFile, DATA_DIR, DB_PATH, BACKUP_DIR, ROOT, createPersistence, createJsonFallback, applyUserColumns, loadDriver, fmtDate, parseDate, grActive };

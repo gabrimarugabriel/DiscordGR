@@ -329,6 +329,7 @@ function groupMenu(el) {
   if (g) openMenu(r.left - 180, r.bottom + 6, opcoesDoGrupo(g));
 }
 function opcoesDoGrupo(g) {
+  if (g.ia) return opcoesDoAssistente(g);
   return [
     { label: 'Renomear grupo', icon: 'pencil', fn: async () => { const n = await promptDialog('Renomear grupo', { label: 'Nome', value: g.name, maxlength: 40 }); if (n) rpc('group:rename', { groupId: g.id, name: n }); } },
     { label: 'Adicionar amigo', icon: 'user-plus', fn: () => {

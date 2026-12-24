@@ -66,7 +66,7 @@ function applyMicEnabled() {
 function micErrorText(e) {
   const n = e?.name;
   if (!navigator.mediaDevices) return 'O microfone só funciona em endereço seguro (https) ou no aplicativo.';
-  if ((n === 'NotAllowedError' || n === 'SecurityError') && document.documentElement.classList.contains('iphone')) return 'O acesso ao microfone está bloqueado. Libere em Ajustes › NiteGR › Microfone.';
+  if ((n === 'NotAllowedError' || n === 'SecurityError') && ehIphone()) return 'O acesso ao microfone está bloqueado. Libere em Ajustes › NiteGR › Microfone.';
   if (n === 'NotAllowedError' || n === 'SecurityError') return 'O acesso ao microfone está bloqueado. Libere em Configurações do Windows › Privacidade › Microfone, ou no cadeado do navegador.';
   if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'Nenhum microfone encontrado.';
   if (n === 'NotReadableError' || n === 'AbortError') return 'Outro programa está usando o microfone, ou ele foi desconectado.';
@@ -1119,11 +1119,7 @@ function renderVideoTile(id, uid, stream, isLocal = false) {
       </div>`;
     $('#stage-grid').appendChild(tile);
     const v = tile.querySelector('video');
-    const toggleFull = () => {
-      if (document.fullscreenElement === tile) document.exitFullscreen?.();
-      else if (tile.requestFullscreen) tile.requestFullscreen().catch(() => toast('Não foi possível abrir em tela cheia.', 'error'));
-      else { try { v.webkitEnterFullscreen(); } catch { toast('Não foi possível abrir em tela cheia.', 'error'); } } // iPhone só abre o próprio vídeo
-    };
+    const toggleFull = () => alternarTelaCheia(tile);
     tile.querySelector('[data-tile="full"]').onclick = toggleFull;
     v.ondblclick = toggleFull;
     const pip = tile.querySelector('[data-tile="pip"]');
@@ -1181,6 +1177,56 @@ function markTileAudio(socketId) {
   if (tile) tile.classList.add('has-audio');
 }
 
+// ---------------- tela cheia ----------------
+// No celular a tela cheia é do próprio NiteGR. A do iPhone derruba o app quando o vídeo é ao vivo
+// (câmera ou transmissão), e o app de Android não tem uma. É um segundo <video> por cima de tudo,
+// com a mesma imagem: o da chamada continua onde está e nada precisa recomeçar.
+const telaCheiaPropria = () => !!window.Capacitor || !document.documentElement.requestFullscreen || matchMedia('(pointer: coarse)').matches;
+function alternarTelaCheia(tile) {
+  if (telaCheiaPropria()) return abrirTelaCheia(tile);
+  if (document.fullscreenElement === tile) document.exitFullscreen?.();
+  else tile.requestFullscreen().catch(() => toast('Não foi possível abrir em tela cheia.', 'error'));
+}
+function abrirTelaCheia(tile) {
+  fecharTelaCheia();
+  const origem = tile.querySelector('video');
+  if (!origem?.srcObject) return;
+  const el = document.createElement('div');
+  el.id = 'tela-cheia';
+  el.className = 'tela-cheia';
+  el.dataset.de = tile.id;
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-label', 'Tela cheia');
+  el.classList.toggle('espelho', tile.classList.contains('espelho'));
+  el.innerHTML = `<video autoplay playsinline muted></video><button type="button" class="tc-btn" title="Sair da tela cheia" aria-label="Sair da tela cheia">${icon('minimize', 22)}</button>`;
+  document.body.appendChild(el);
+  const v = el.querySelector('video');
+  v.muted = true; // o som já sai pela chamada
+  v.srcObject = origem.srcObject;
+  v.play().catch(() => {});
+  el.querySelector('button').onclick = (e) => { e.stopPropagation(); fecharTelaCheia(); };
+  // um toque esconde ou mostra o botão
+  el.onclick = () => el.classList.toggle('limpa');
+}
+function fecharTelaCheia() {
+  const el = $('#tela-cheia');
+  if (!el) return;
+  el.querySelector('video').srcObject = null;
+  el.remove();
+}
+// a imagem trocou (câmera virada, transmissão refeita) ou acabou: a tela cheia acompanha
+function acompanharTelaCheia() {
+  const el = $('#tela-cheia');
+  if (!el) return;
+  const tile = document.getElementById(el.dataset.de), fluxo = tile?.querySelector('video')?.srcObject;
+  if (!fluxo) return fecharTelaCheia();
+  el.classList.toggle('espelho', tile.classList.contains('espelho'));
+  const v = el.querySelector('video');
+  if (v.srcObject !== fluxo) v.srcObject = fluxo;
+  v.play().catch(() => {});
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#tela-cheia')) { e.stopPropagation(); fecharTelaCheia(); } }, true);
+
 document.addEventListener('fullscreenchange', () => {
   $$('.tile [data-tile="full"]').forEach(b => {
     const isFull = document.fullscreenElement === b.closest('.tile');
@@ -1199,6 +1245,7 @@ function renderStage() {
   const grid = $('#stage-grid');
   if (!voice.channelId) grid.innerHTML = '';
   const has = grid.children.length > 0;
+  acompanharTelaCheia();
   const show = has && !!S.activeChannelId && S.view !== 'shop' && S.view !== 'gr';
   $('#stage').classList.toggle('hidden', !show);
   const antes = grid.dataset.count;

@@ -22,9 +22,9 @@ services:
       # Defina NITEGR_CHAVE_DONO no painel do Render (8 a 128 caracteres, com letras e números): os IDs de ADM
       # ficam guardados para quem criar a conta usando essa chave como senha. Troque a senha depois.
       # ---------------------------------------------------------------
-      # No plano grátis o disco é apagado a cada deploy/restart. Antes de publicar,
-      # siga docs/ATUALIZAR-SEM-PERDER.md (baixar o backup e restaurar depois).
-      # Para manter contas, mensagens e anexos sem isso,
+      # No plano grátis o disco é apagado a cada deploy/restart. Para nada se perder, ligue o cofre: crie no painel
+      # do Render (nunca neste arquivo) NITEGR_COFRE_ENDERECO, NITEGR_COFRE_NOME, NITEGR_COFRE_ID e NITEGR_COFRE_CHAVE.
+      # O passo a passo está em docs/ATUALIZAR-SEM-PERDER.md. Outro caminho:
       # use um plano pago com disco persistente e descomente abaixo:
       #
       # disk:

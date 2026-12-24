@@ -1,9 +1,10 @@
-// Assistente do suporte: acha a resposta certa, só entra quando faz sentido, e a versão completa cai na simples se falhar.
+// Assistente: responde tudo na conversa particular, só entra nos canais quando faz sentido, e cada IA cobre a falta da outra.
 const http = require('http');
 const criarIA = require('../server/ia');
 const { preparar, ate, sleep } = require('./apoio');
 const { checks, ligar, desligar, conta, pedir, vezes, rodar } = preparar('ia');
 const { acharTema } = criarIA;
+const criarPapo = require('../server/papo');
 
 // ---------- perguntas de gente, sem servidor ----------
 const fala = (q) => { const t = acharTema(q); return !t ? '' : typeof t.texto === 'function' ? t.texto({ planos: () => 'PLANOS', limites: () => 'LIMITES' }) : t.texto; };
@@ -18,6 +19,25 @@ const erradas = CERTAS.filter(([q, r]) => !fala(q).includes(r));
 if (erradas.length) console.error('  ia: resposta errada para', erradas.map(e => e[0]));
 checks.achaAResposta = !erradas.length;
 checks.naoInventa = ['qual a capital da frança', 'como faço um bolo', 'a economia vai bem?', 'alguém quer jogar?'].every(q => !acharTema(q));
+
+// ---------- a IA própria, sem servidor e sem internet ----------
+const papo = criarPapo({ buscar: (q) => (q === 'buraco negro' ? 'Um objeto do espaço.' : null), sorte: () => 0, agora: () => new Date('2026-12-24T17:00:00Z') });
+const dizer = (t, antes = []) => papo([...antes, { role: 'user', content: t }]);
+async function conferirPapo() {
+  const certas = [['quanto é 12x7', '84'], ['15% de 80', '12'], ['raiz quadrada de 144', '12'], ['(2+3)*4^2', '80'], ['10/0', 'dividir por zero'], ['5 km em metros', '5.000'], ['que horas são', '14:00'],
+    ['que dia é hoje', '24 de dezembro'], ['quanto falta para o natal', '1 dia'], ['capital da França', 'Paris'], ['o que é buraco negro?', 'objeto do espaço'], ['oi', 'Oi'], ['quero morrer', '188']];
+  const ruins = [];
+  for (const [q, r] of certas) { const v = await dizer(q); if (!String(v).includes(r)) ruins.push([q, v]); }
+  if (ruins.length) console.error('  ia: papo errado', ruins);
+  checks.papoCerto = !ruins.length;
+  let mudas = 0;
+  for (const q of ['a', '?', '...', '🍕', 'banana', 'eu fui na feira ontem', 'por que o céu é azul?', '1', '(((', '9'.repeat(400), 'x'.repeat(3000), '[a](b)', '10-12-2026']) if (!String(await dizer(q) || '').trim()) mudas++;
+  checks.sempreResponde = mudas === 0;
+  const pedidas = [], vigia = criarPapo({ buscar: (q) => { pedidas.push(q); return null; } });
+  for (const q of ['minha mãe brigou comigo hoje', 'eu gosto da Júlia', 'meu telefone é 38 99999 0000', 'não quero ir']) await vigia([{ role: 'user', content: q }]);
+  checks.desabafoNaoSai = pedidas.length === 0;
+  checks.lembraDoNome = (await dizer('qual é meu nome?', [{ role: 'user', content: 'me chamo Lia' }, { role: 'assistant', content: 'Prazer!' }])).includes('Lia');
+}
 
 // ---------- Claude de mentira ----------
 const pedidos = [];
@@ -37,7 +57,9 @@ const falso = http.createServer((req, res) => {
 });
 
 rodar(async () => {
-  await ligar();
+  await conferirPapo();
+  const SEM_REDE = { NITEGR_IA_PESQUISA: '0' };
+  await ligar(SEM_REDE);
   const dono = await conta('Dona'), ana = await conta('Ana'), beto = await conta('Beto');
   const srv = ana.entrada.servers.find(s => s.id === 'srv-geral');
   const canal = (srv.channels.find(c => c.id === 'ch-duvidas') || srv.channels.find(c => c.id === 'ch-geral')).id;
@@ -51,22 +73,52 @@ rodar(async () => {
   checks.respondeNoCanal = q1.ok && await ate(() => daIA(ana).length === 1) && daIA(ana)[0].content.includes('criar um servidor');
   checks.apontaAPergunta = daIA(ana)[0]?.replyTo?.id === q1.id && daIA(ana)[0].botName === 'Assistente' && daIA(ana)[0].isBot === true;
   checks.mostraDigitando = vezes(beto.s, 'typing').some(t => t.uid === '0' && t.on);
-  await mandar(beto, 'bom dia pessoal');
+  await mandar(beto, 'cheguei agora pessoal');
   await mandar(beto, 'alguém quer jogar?');
   await mandar(beto, 'como faz isso?', { replyTo: q1.id });
-  if (outro) { await pedir(beto.s, 'channel:open', { channelId: outro }); await pedir(beto.s, 'message:send', { channelId: outro, content: 'como crio um servidor?' }); }
+  if (outro) { await pedir(beto.s, 'channel:open', { channelId: outro }); await pedir(beto.s, 'message:send', { channelId: outro, content: 'como crio um servidor?' }); await pedir(beto.s, 'message:send', { channelId: outro, content: 'falei com o assistente social' }); }
   await sleep(1800);
   checks.naoSeMete = daIA(ana).length === 1;
   await mandar(beto, '@Assistente qual a capital da frança');
-  checks.dizQueNaoSabe = await ate(() => daIA(ana).length === 2) && daIA(ana)[1].content.includes('não sei responder');
+  checks.respondeQuandoChamam = await ate(() => daIA(ana).length === 2) && daIA(ana)[1].content.includes('Paris');
   checks.nomeReservado = !(await pedir((await conta('Caio')).s, 'profile:update', { displayName: 'Assistente' })).ok;
-  checks.saudeDizSimples = (await (await fetch(new URL('/api/health', ana.s.io.uri))).json()).ia === 'simples';
+
+  // conversa particular: responde a tudo, inclusive mensagens em seguida
+  const sala = (await pedir(ana.s, 'ia:abrir')).groupId;
+  checks.salaUnica = !!sala && (await pedir(ana.s, 'ia:abrir')).groupId === sala;
+  await pedir(ana.s, 'channel:open', { channelId: sala });
+  const naSala = () => vezes(ana.s, 'message:new').filter(d => d.channelId === sala && d.message.isIA).map(d => d.message);
+  const falar = (content) => pedir(ana.s, 'message:send', { channelId: sala, content });
+  let todas = true;
+  for (const [i, q] of ['oi', 'banana', 'me chamo Ana', 'xyz', '2+2'].entries()) { await falar(q); todas = todas && await ate(() => naSala().length === i + 1); }
+  checks.particularRespondeTudo = todas && naSala()[4].content.includes('4') && !naSala()[0].replyTo;
+  await falar('tudo bem?'); await falar('quanto é 3*3?');
+  checks.naoPerdeAUltima = await ate(() => naSala().some(m => m.content.includes('9')));
+  checks.salaFechada = !(await pedir(ana.s, 'group:add', { groupId: sala, id: beto.id })).ok && !(await pedir(beto.s, 'channel:open', { channelId: sala })).ok && !(await pedir(ana.s, 'group:rename', { groupId: sala, name: 'X' })).ok;
+
+  // o Ollama do computador da equipe
+  checks.ponteSoDaEquipe = !(await pedir(beto.s, 'ia:ponte', { ligada: true })).ok;
+  let recebido = null, devolver = 'Oi do computador @everyone';
+  dono.s.on('ia:pergunta', (d, volta) => { recebido = d.mensagens; volta({ texto: devolver }); });
+  checks.ponteLiga = (await pedir(dono.s, 'ia:ponte', { ligada: true })).modo === 'local';
+  let n = naSala().length;
+  await falar('me ajuda a escolher um presente');
+  checks.ponteResponde = await ate(() => naSala().length === n + 1) && naSala().at(-1).content.startsWith('Oi do computador') && !naSala().at(-1).content.includes('@everyone');
+  checks.ponteSemNomes = recebido?.[0].role === 'system' && recebido.at(-1).content === 'me ajuda a escolher um presente' && recebido.every(m => Object.keys(m).sort().join() === 'content,role') && !recebido[0].content.includes('Ana');
+  n = naSala().length;
+  await falar('quanto é 5*5?');
+  checks.contaNaoVaiParaOModelo = await ate(() => naSala().length === n + 1) && naSala().at(-1).content === '**25**';
+  devolver = ''; n = naSala().length;
+  await falar('oi, tudo bem?');
+  checks.ponteCaiuResponde = await ate(() => naSala().length === n + 1) && /certo|tranquilo/.test(naSala().at(-1).content);
+  await pedir(dono.s, 'ia:ponte', { ligada: false });
+  checks.saudeDizSimples = (await (await fetch(new URL('/api/health', ana.s.io.uri))).json()).ia === 'propria';
 
   // a mesma casa, agora com a chave
   await new Promise(r => falso.listen(0, '127.0.0.1', r));
   await sleep(1500);
   await desligar();
-  await ligar({ NITEGR_IA_CHAVE: 'chave-de-teste', NITEGR_IA_POR_DIA: '4', ANTHROPIC_BASE_URL: `http://127.0.0.1:${falso.address().port}` });
+  await ligar({ ...SEM_REDE, NITEGR_IA_CHAVE: 'chave-de-teste', NITEGR_IA_POR_DIA: '4', ANTHROPIC_BASE_URL: `http://127.0.0.1:${falso.address().port}` });
   const eva = await conta('Eva'), leo = await conta('Leo');
   await entrar(eva, leo);
   await mandar(leo, 'segredo do Leo, não é para a IA');
@@ -93,7 +145,7 @@ rodar(async () => {
   // chave errada: a simples responde e a completa descansa
   agir = () => ({ status: 401 });
   await desligar();
-  await ligar({ NITEGR_IA_CHAVE: 'errada', NITEGR_IA_POR_DIA: '50', ANTHROPIC_BASE_URL: `http://127.0.0.1:${falso.address().port}` });
+  await ligar({ ...SEM_REDE, NITEGR_IA_CHAVE: 'errada', NITEGR_IA_POR_DIA: '50', ANTHROPIC_BASE_URL: `http://127.0.0.1:${falso.address().port}` });
   const gil = await conta('Gil');
   await entrar(gil);
   await mandar(gil, 'como crio um servidor?');

@@ -16,4 +16,7 @@ const ROOT = env('RAIZ') ? path.resolve(env('RAIZ'))
 
 const VERSION = require('../package.json').version.replace(/^(\d+\.\d+)\.0-/, '$1 '); // 1.0.0-beta aparece como 1.0 beta
 
-module.exports = { env, ROOT, VERSION };
+// versão de cada aplicativo publicado (muda junto com desktop/Cargo.toml, build.gradle e o projeto do iPhone)
+const APPS = require('../package.json').nitegr.apps;
+
+module.exports = { env, ROOT, VERSION, APPS };

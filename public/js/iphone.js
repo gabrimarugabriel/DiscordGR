@@ -1,5 +1,5 @@
-// Jeito de usar próprio do iPhone. Nada aqui roda em PC ou Android:
-// boot-guard.js só marca <html class="iphone"> quando o aparelho é um iPhone.
+// Telas próprias de celular, feitas primeiro para o iPhone (daí o nome) e usadas também no Android.
+// Nada aqui roda em PC: boot-guard.js só marca <html class="iphone"> em celular.
 if (document.documentElement.classList.contains('iphone')) (() => {
   const html = document.documentElement, app = $('#app'), principal = $('.main');
   // árabe, persa e urdu leem da direita: voltar e responder trocam de lado junto com a tela
@@ -114,7 +114,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     const assunto = info.ch?.topic;
     openMenu(0, 0, [
       assunto && { html: `<p class="folha-assunto">${esc(assunto)}</p>` },
-      info.kind === 'dm' ? { label: 'Ver perfil', icon: 'circle-user-round', fn: () => togglePanel('profile') } : { label: 'Membros', icon: 'users', fn: () => togglePanel('members') },
+      info.kind === 'dm' ? { label: 'Ver perfil', icon: 'circle-user-round', fn: () => togglePanel('profile') } : !info.group?.ia && { label: 'Membros', icon: 'users', fn: () => togglePanel('members') },
       { label: 'Mensagens fixadas', icon: 'pin', fn: () => togglePanel('pins') },
       itemDeSilencio(S.activeChannelId),
       info.kind === 'server' && info.srv.id !== 'srv-geral' && { label: 'Convidar pessoas', icon: 'user-plus', fn: () => inviteDialog(info.srv) },
@@ -373,6 +373,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
   });
   app.appendChild(barras[0]);
   $('#topbar').after(barras[1]);
+  new ResizeObserver(medirBarras).observe(barras[1]);
   // "Apertar para falar" depende de uma tecla que o iPhone não tem: ligado, o microfone nunca abriria
   voice.ptt = false;
 
@@ -407,8 +408,10 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     call.querySelector('.call-info').innerHTML = `<span>${esc(f?.srv.name || '')}</span> <span class="call-tempo"></span>`;
     const falando = new Set($$('.call-pessoa.speaking', call).map(e => e.dataset.voiceUser));
     const grade = call.querySelector('.call-gente');
-    grade.dataset.n = Math.min(gente.length, 9);
-    grade.innerHTML = gente.map(u => `<div class="call-pessoa ${falando.has(u.uid) ? 'speaking' : ''}" data-user="${esc(u.uid)}" data-voice-user="${esc(u.uid)}">
+    // quem está com a câmera aberta já aparece no vídeo, em cima
+    const semCamera = gente.filter(u => !cameraDe(u.uid));
+    grade.dataset.n = Math.min(semCamera.length, 9);
+    grade.innerHTML = semCamera.map(u => `<div class="call-pessoa ${falando.has(u.uid) ? 'speaking' : ''}" data-user="${esc(u.uid)}" data-voice-user="${esc(u.uid)}">
         ${avatarHtml(u.uid, 76)}<span class="call-nome">${u.deafened ? icon('headphone-off', 15) : u.muted ? icon('mic-off', 15) : ''}<span>${esc(prof(u.uid).displayName)}</span></span>${u.streaming ? '<span class="live">AO VIVO</span>' : ''}</div>`).join('')
       + avisosDaVoz(sit)
       + (gente.length < 2 && !salaPrivada() ? '<p class="call-sozinho">Só você por aqui. Quem entrar na sala aparece nesta tela.</p>' : '');
@@ -416,7 +419,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     call.querySelector('footer').innerHTML = botao('mudo', mudo ? 'mic-off' : 'mic', mudo ? 'Ativar mic' : 'Silenciar', mudo ? 'desligado' : '')
       + botao('surdo', surdo ? 'headphone-off' : 'headphones', surdo ? 'Ouvir' : 'Não ouvir', surdo ? 'desligado' : '')
       + botao('camera', camera.minha ? 'video-off' : 'video', 'Câmera', camera.minha ? 'ao-vivo' : '')
-      + botao('tela', transmitindo() ? 'monitor-off' : 'monitor-up', 'Tela', transmitindo() ? 'ao-vivo' : '')
+      + (podeTransmitir() ? botao('tela', transmitindo() ? 'monitor-off' : 'monitor-up', 'Tela', transmitindo() ? 'ao-vivo' : '') : '')
       + botao('sair', 'phone-off', 'Sair', 'sair');
     ligarAvisos(grade);
     tempoCall();
@@ -439,12 +442,9 @@ if (document.documentElement.classList.contains('iphone')) (() => {
       { label: 'Configurações de voz', icon: 'settings', fn: () => openSettings('voice') }
     ]);
   });
-  // o iPhone não põe uma parte da página em tela cheia, só o próprio vídeo
-  $('#stage').addEventListener('click', (e) => {
-    if (e.target.closest('[data-tile="full"]')) e.target.closest('.tile').querySelector('video').webkitEnterFullscreen?.();
-  }, true);
-
   const painelDeVoz = renderVoicePanel, palco = renderStage, entrar = joinVoice;
+  const camerasDaLigacao = camerasNaLigacao;
+  camerasNaLigacao = function () { camerasDaLigacao(); desenharCall(); }; // abriu ou fechou uma câmera
   renderVoicePanel = function (...a) { const r = painelDeVoz(...a); desenharCall(); return r; };
   renderStage = function (...a) { const r = palco(...a); $('#stage').classList.toggle('hidden', !$('#stage-grid').children.length); return r; };
   joinVoice = async function (id, opcoes = {}) {
@@ -662,6 +662,24 @@ if (document.documentElement.classList.contains('iphone')) (() => {
   new MutationObserver(pintarRelogio).observe($('#layer'), { childList: true });
   new MutationObserver(pintarRelogio).observe($('#auth'), { attributes: true, attributeFilter: ['class'] });
   pintarRelogio();
+
+  // ---------- botão (ou gesto) de voltar do Android: fecha o que está por cima, uma coisa por vez ----------
+  if (/Android/.test(navigator.userAgent)) {
+    const guardar = () => { if (!history.state?.nite) history.pushState({ nite: 1 }, ''); };
+    const fecharUma = () => {
+      if ($('#tela-cheia')) return fecharTelaCheia(), true;
+      if ($('#menu, .menu, .popover')) return closeMenu(), closePop(), true;
+      if (modalStack.length) return modalStack.at(-1).close(), true;
+      if ($('#chamada')) return minimizarChamada(), true;
+      if (html.classList.contains('call-aberta')) return fecharCall(), true;
+      if (S.panel) return fecharPainel(), true;
+      if (html.dataset.tela === 'conversa') return voltar(), true;
+      if (html.dataset.tela === 'pagina') return abas.querySelector('[data-aba="conversas"]').click(), true;
+      return false;
+    };
+    window.addEventListener('popstate', () => { if (fecharUma()) guardar(); }); // nada aberto: o próximo sai do app
+    document.addEventListener('touchend', guardar, { passive: true });
+  }
 
   // ---------- voltar ao app: reconecta e religa o som que uma ligação de telefone interrompeu ----------
   const acordar = () => {

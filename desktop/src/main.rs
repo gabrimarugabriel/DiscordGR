@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
     fs,
+    io::Read,
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -170,6 +171,77 @@ fn is_up(server: &str) -> bool {
     health(server, 8).is_some_and(|v| v["ok"] == true)
 }
 
+// ---------- atualização ----------
+fn version_number(v: &str) -> Vec<u32> {
+    let mut n: Vec<u32> = v.split('.').map(|p| p.parse().unwrap_or(0)).collect();
+    n.resize(3, 0);
+    n
+}
+
+fn old_exe(exe: &Path) -> PathBuf {
+    exe.with_file_name("NiteGR.antigo.exe")
+}
+
+/// Baixa o NiteGR.exe novo e troca este arquivo. Só do endereço oficial gravado no programa: outro
+/// servidor que a pessoa tenha escolhido nunca consegue mandar um programa para este computador.
+fn update_self(progress: impl Fn(u64)) -> Result<(), String> {
+    let site = origin(ONLINE_URL).ok_or("endereço inválido")?;
+    if !site.starts_with("https://") && !is_local(&site) {
+        return Err("endereço sem https".into());
+    }
+    let tls = native_tls::TlsConnector::new().map_err(|e| e.to_string())?;
+    let agent = ureq::AgentBuilder::new()
+        .tls_connector(Arc::new(tls))
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(60))
+        .redirects(0)
+        .build();
+    let text = agent.get(&format!("{site}/api/version")).call().map_err(|e| e.to_string())?.into_string().map_err(|e| e.to_string())?;
+    let info: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let new = &info["apps"]["pc"];
+    let version = new["versao"].as_str().unwrap_or("");
+    if version_number(version) <= version_number(VERSION) {
+        return Err("este já é o mais novo".into());
+    }
+    let hash = new["hash"].as_str().filter(|h| h.len() == 64).ok_or("sem código de conferência")?.to_ascii_lowercase();
+    let res = agent.get(&format!("{site}/download")).call().map_err(|e| e.to_string())?;
+    let total = res.header("content-length").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    let mut data = Vec::new();
+    let mut reader = res.into_reader().take(200 * 1024 * 1024);
+    let mut chunk = vec![0u8; 65536];
+    let mut shown = 0;
+    loop {
+        let n = reader.read(&mut chunk).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        data.extend_from_slice(&chunk[..n]);
+        let percent = if total > 0 { data.len() as u64 * 100 / total } else { 0 };
+        if percent > shown {
+            shown = percent;
+            progress(percent);
+        }
+    }
+    let got: String = Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect();
+    if got != hash || !data.starts_with(b"MZ") {
+        return Err("o arquivo não conferiu".into());
+    }
+    // o Windows não deixa apagar um programa aberto, mas deixa mudar o nome dele
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let (fresh, old) = (exe.with_file_name("NiteGR.novo.exe"), old_exe(&exe));
+    fs::write(&fresh, &data).map_err(|e| e.to_string())?;
+    let _ = fs::remove_file(&old);
+    if let Err(e) = fs::rename(&exe, &old) {
+        let _ = fs::remove_file(&fresh);
+        return Err(e.to_string());
+    }
+    if let Err(e) = fs::rename(&fresh, &exe) {
+        let _ = fs::rename(&old, &exe);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
 fn local_server_file() -> Option<PathBuf> {
     let file = std::env::current_exe().ok()?.parent()?.join("servidor").join("nitegr.js");
     file.exists().then_some(file)
@@ -228,6 +300,43 @@ fn start_local(file: &Path, log: &Path) -> Local {
     Local { url, child: Some(child), error: Some("O servidor local está demorando para responder.".into()) }
 }
 
+/// Conversa com o Ollama deste computador. Sem conversa, devolve os modelos instalados e, se ele estiver
+/// fechado, abre. O endereço é fixo: a página não escolhe para onde vai o pedido.
+fn ollama(chat: &Value) -> Result<Value, String> {
+    const BASE: &str = "http://127.0.0.1:11434";
+    let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(3)).timeout_read(Duration::from_secs(58)).redirects(0).build();
+    let read = |r: Result<ureq::Response, ureq::Error>| -> Result<Value, String> {
+        let text = r.map_err(|e| e.to_string())?.into_string().map_err(|e| e.to_string())?;
+        serde_json::from_str(&text).map_err(|e| e.to_string())
+    };
+    if chat.is_object() {
+        return read(agent.post(&format!("{BASE}/api/chat")).send_string(&chat.to_string()));
+    }
+    let tags = || read(agent.get(&format!("{BASE}/api/tags")).call());
+    if let Ok(v) = tags() {
+        return Ok(v);
+    }
+    let exe = PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default()).join("Programs").join("Ollama").join("ollama.exe");
+    if !exe.is_file() {
+        return Err("sem o Ollama".into());
+    }
+    Command::new(exe)
+        .arg("serve")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(500));
+        if let Ok(v) = tags() {
+            return Ok(v);
+        }
+    }
+    Err("o Ollama não abriu".into())
+}
+
 fn encode(s: &str) -> String {
     s.bytes()
         .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
@@ -259,11 +368,15 @@ fn bridge_script(server: &str, config: &Config) -> String {
         r#"(() => {{
   if (window.top !== window || ![{server}, {connect}].includes(location.origin)) return;
   const send = (cmd, data) => window.ipc.postMessage(JSON.stringify({{ cmd, data }}));
-  let waiting = [];
+  let waiting = [], ollamaId = 0;
+  const ollamaWait = {{}};
+  window.__niteOllama = (id, v) => {{ const f = ollamaWait[id]; delete ollamaWait[id]; if (f) f(v); }};
   window.__niteRetry = (ok) => {{ const w = waiting; waiting = []; w.forEach(f => f(ok)); }};
   window.niteShell = Object.freeze({{
     ...{info},
     saveSession: (d) => send('session', d || {{}}),
+    update: () => send('update'),
+    ollama: (chat) => new Promise(r => {{ const id = ++ollamaId; ollamaWait[id] = r; send('ollama', {{ id, chat }}); }}),
     setServerUrl: (u) => send('server', String(u || '')),
     retryConnect: () => new Promise(r => {{ waiting.push(r); send('retry'); }})
   }});
@@ -294,6 +407,43 @@ fn handle_ipc(body: &str, server: &str, config: &Arc<Mutex<Config>>, proxy: &Eve
             c.set("serverUrl", if text.is_empty() { String::new() } else { origin(&text).unwrap_or_default() });
             c.save();
             let _ = proxy.send_event(Msg::Restart);
+        }
+        Some("update") => {
+            static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
+            let proxy = proxy.clone();
+            std::thread::spawn(move || {
+                let tell = |v: Value| {
+                    let _ = proxy.send_event(Msg::Eval(format!("window.niteAtualizando && window.niteAtualizando({v})")));
+                };
+                match update_self(|percent| tell(json!({ "feito": percent }))) {
+                    Ok(()) => {
+                        tell(json!({ "pronto": true }));
+                        std::thread::sleep(Duration::from_millis(700));
+                        let _ = proxy.send_event(Msg::Restart);
+                    }
+                    Err(e) => {
+                        tell(json!({ "erro": e }));
+                        BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+            });
+        }
+        // o Ollama deste computador: a página pede a lista de modelos (chat vazio) ou uma resposta
+        Some("ollama") => {
+            if origin(ONLINE_URL).as_deref() != Some(server) && !is_local(server) {
+                return;
+            }
+            let (id, chat, proxy) = (msg["data"]["id"].as_u64().unwrap_or(0), msg["data"]["chat"].clone(), proxy.clone());
+            std::thread::spawn(move || {
+                let v = match ollama(&chat) {
+                    Ok(dados) => json!({ "ok": true, "dados": dados }),
+                    Err(e) => json!({ "ok": false, "erro": e }),
+                };
+                let _ = proxy.send_event(Msg::Eval(format!("window.__niteOllama && window.__niteOllama({id}, {v})")));
+            });
         }
         Some("retry") => {
             let (server, proxy) = (server.to_string(), proxy.clone());
@@ -342,6 +492,11 @@ fn main() {
         return;
     }
 
+    // sobra da última atualização (o arquivo antigo só pode sair depois de fechar)
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = fs::remove_file(old_exe(&exe));
+    }
+
     let mut config = Config::load(&config_dir);
     let chosen = arg("servidor").or_else(|| Some(config.text("serverUrl")).filter(|s| !s.is_empty()));
     let mut local: Option<Local> = None;
@@ -376,7 +531,7 @@ fn main() {
         .with_window_icon(icon.clone())
         .with_taskbar_icon(icon)
         .with_theme(Some(Theme::Dark))
-        .with_background_color((17, 55, 47, 255))
+        .with_background_color((9, 10, 16, 255))
         .build(&event_loop)
         .expect("janela");
 
@@ -398,7 +553,7 @@ fn main() {
     let nav_server = server.clone();
     let webview = WebViewBuilder::new_with_web_context(&mut context)
         .with_url(first)
-        .with_background_color((17, 55, 47, 255))
+        .with_background_color((9, 10, 16, 255))
         .with_initialization_script_for_main_only(script, true)
         .with_custom_protocol("nitegr".into(), |_, _| {
             Response::builder()

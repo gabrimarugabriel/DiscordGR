@@ -128,11 +128,7 @@ function mostrarCamera(id, uid, stream) {
       <button class="tc-btn" data-tile="full" title="Tela cheia (duplo clique)" aria-label="Tela cheia (duplo clique)">${icon('maximize', 18)}</button></div>`;
     $('#stage-grid').appendChild(tile);
     const v = tile.querySelector('video');
-    const cheia = () => {
-      if (document.fullscreenElement === tile) document.exitFullscreen?.();
-      else if (tile.requestFullscreen) tile.requestFullscreen().catch(() => toast('Não foi possível abrir em tela cheia.', 'error'));
-      else { try { v.webkitEnterFullscreen(); } catch { toast('Não foi possível abrir em tela cheia.', 'error'); } }
-    };
+    const cheia = () => alternarTelaCheia(tile);
     tile.querySelector('[data-tile="full"]').onclick = cheia;
     v.ondblclick = cheia;
     if (tile.querySelector('[data-virar]')) tile.querySelector('[data-virar]').onclick = virarCamera;

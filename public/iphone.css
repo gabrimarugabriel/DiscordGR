@@ -1,4 +1,4 @@
-/* Só para iPhone: tudo começa com html.iphone, então PC e Android não mudam. */
+/* Só para celular: tudo começa com html.iphone (nome de quando era só para iPhone), então o PC não muda. */
 html.iphone {
   --cima: env(safe-area-inset-top);
   --baixo: env(safe-area-inset-bottom);
@@ -327,7 +327,7 @@ html.iphone .call-nome { display: flex; align-items: center; gap: 6px; max-width
 html.iphone .call-nome > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html.iphone .call-pessoa .live { position: absolute; top: 10px; inset-inline-end: 10px; }
 html.iphone .call-sozinho { padding: 6px 20px; text-align: center; color: var(--text2); }
-html.iphone .tela-call footer { display: grid; grid-template-columns: repeat(5, 1fr); padding: 14px 8px 0; }
+html.iphone .tela-call footer { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: 14px 8px 0; }
 html.iphone .tela-call footer button { display: flex; flex-direction: column; align-items: center; gap: 7px; min-width: 0; color: var(--text2); font-size: .88rem; font-weight: 600; }
 html.iphone .tela-call footer i { display: grid; place-items: center; width: 62px; height: 62px; border-radius: 50%; background: var(--bg3); color: var(--text); }
 html.iphone .tela-call footer .ao-vivo i { background: var(--solid-danger); color: #fff; }

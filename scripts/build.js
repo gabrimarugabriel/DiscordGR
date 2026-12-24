@@ -80,6 +80,9 @@ function exe() {
   icon();
   const target = path.join(process.env.LOCALAPPDATA || os.tmpdir(), 'Temp', 'nitegr-target'); // fora do projeto: são milhares de arquivos
   const env = { CARGO_TARGET_DIR: target, ...process.env, NITEGR_URL: pkg.nitegr.serverUrl };
+  // o compilador grava o caminho das pastas dentro do programa: troca pelo genérico, sem o nome de quem compilou
+  const pasta = require('os').homedir();
+  env.CARGO_ENCODED_RUSTFLAGS = [`--remap-path-prefix=${ROOT}=nitegr`, `--remap-path-prefix=${pasta}=~`].join('\x1f');
   const r = spawnSync('cargo', ['build', '--release'], { cwd: path.join(ROOT, 'desktop'), stdio: 'inherit', env });
   if (r.status !== 0) throw new Error('Não foi possível compilar o NiteGR.exe (o Rust está instalado?)');
   fs.copyFileSync(path.join(env.CARGO_TARGET_DIR, 'release', 'NiteGR.exe'), path.join(OUT, 'NiteGR.exe'));
