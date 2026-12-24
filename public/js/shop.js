@@ -1,5 +1,5 @@
 // Loja de itens de perfil e página do GR.
-const shopState = { cat: 'all' };
+const shopState = { cat: 'all', pixOrders: [], pixOrdersKey: '', pixKeyVal: '' };
 
 function myTier() { return S.me.grInfo?.tier || 'none'; }
 function tierDiscount() { return S.shop.grTiers[myTier()]?.discount || 0; }
@@ -156,59 +156,153 @@ const GR_PERKS = [
 ];
 
 let pixCountdown = null;
+const PIX_FALLBACK_KEY = 'bmarinalva234@gmail.com';
+const PIX_STATUS = {
+  awaiting_payment: 'Aguardando pagamento',
+  under_review: 'Em conferência',
+  approved: 'Aprovado',
+  rejected: 'Recusado',
+  cancelled: 'Cancelado',
+  expired: 'Expirado'
+};
 const pixTime = (left) => {
   const s = Math.max(0, Math.ceil(left / 1000));
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 };
+const brl = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 function openCardNotice(t) {
   openModal({
     title: 'Cartão de crédito/débito', size: 'sm', cls: 'card-notice-modal',
     body: `<div class="card-notice">
       <span class="card-notice-ico">${icon('credit-card', 30)}</span>
-      <h3>Em manutenção</h3>
-      <p class="muted">O pagamento com cartão do ${esc(t.name)} ainda está sendo configurado. Por enquanto, use o <b>Pix</b>: o QR é gerado na hora e o plano é ativado assim que a equipe conferir.</p>
+      <h3>Pagamento com cartão em manutenção</h3>
+      <p class="muted">O cartão do ${esc(t.name)} ainda está sendo configurado. Para pagar com <b>dinheiro real agora</b>, use o <b>Pix</b>: o QR Code (ou o copia e cola) é gerado na hora com a chave da equipe e o plano é ativado assim que a equipe conferir o pagamento.</p>
     </div>`,
-    actions: [{ label: 'Entendi', kind: 'primary' }]
+    actions: [
+      { label: 'Fechar' },
+      { label: 'Pagar com Pix agora', kind: 'primary', fn: () => { setTimeout(() => openPixCheckout(t), 120); } }
+    ]
+  });
+}
+
+// Modal único para o QR Code do Pix (pedido recém-criado ou reaberto pela lista).
+function pixOrderModal({ orderId, payload, svg, amount, expiresAt, tierName = '', key = '', status = 'awaiting_payment' }) {
+  const awaiting = status === 'awaiting_payment';
+  const real = brl(amount);
+  const qrHtml = svg
+    ? `<div class="pix-qr">${svg}</div>`
+    : `<div class="pix-qr pix-qr-wait">${icon('clock', 38)}<span>Pagamento em conferência pela equipe.</span></div>`;
+  openModal({
+    title: `Pagar ${tierName || 'plano'} com Pix`, size: 'sm', cls: 'pix-checkout-modal',
+    body: `<div class="pix-checkout">
+      <div class="pix-head">
+        <span class="pix-head-ico">${icon('qr-code', 18)}</span>
+        <div><b>${awaiting ? 'Escaneie o QR Code' : 'Pedido enviado para conferência'}</b><small class="muted">${real}${awaiting ? ' · válido por 60 minutos' : ''}</small></div>
+        <span class="pix-timer" id="pix-timer">${pixTime(expiresAt - Date.now())}</span>
+      </div>
+      ${qrHtml}
+      <p class="muted small pix-label">Ou use o Pix copia e cola:</p>
+      <div class="pix-copy"><code id="pix-code">${esc(payload)}</code><button class="btn sm" id="pix-copy-btn" title="Copiar código">${icon('copy', 15)}</button></div>
+      <div class="pix-key">${icon('info', 14)} Chave Pix: <b>${esc(key || PIX_FALLBACK_KEY)}</b></div>
+      <p class="pix-note">${icon('clock', 14)} ${awaiting
+        ? 'Depois de pagar, clique em <b>Já paguei</b>. A equipe confere e ativa seu plano. Nenhum cristal é debitado.'
+        : 'Você já marcou como pago. A equipe está conferindo — o plano entra sozinho aqui quando for aprovado.'}</p>
+    </div>`,
+    actions: [
+      { label: 'Copiar código', fn: () => { copyText(payload, 'Código Pix copiado!'); return false; } },
+      ...(awaiting ? [
+        { label: 'Cancelar pedido', fn: async () => {
+          if (!(await confirmDialog('Cancelar pedido Pix', 'Cancelar este pedido? O QR Code deixa de valer.', { ok: 'Cancelar pedido', danger: true }))) return false;
+          const res = await rpc('pix:cancel', { orderId });
+          if (res.ok) refreshPixOrders({ force: true });
+          return res.ok;
+        } },
+        { label: 'Já paguei', kind: 'primary', fn: async () => {
+          const res = await rpc('pix:confirm', { orderId });
+          if (res.ok) refreshPixOrders({ force: true });
+          return res.ok;
+        } }
+      ] : [{ label: 'Fechar', kind: 'primary' }])
+    ],
+    onMount: (m) => {
+      m.el.querySelector('#pix-copy-btn').onclick = () => copyText(payload, 'Código Pix copiado!');
+      const el = m.el.querySelector('#pix-timer');
+      clearInterval(pixCountdown);
+      const tick = () => {
+        const left = expiresAt - Date.now();
+        el.textContent = pixTime(left);
+        el.classList.toggle('expired', left <= 0);
+        if (left <= 0) clearInterval(pixCountdown);
+      };
+      tick();
+      pixCountdown = setInterval(tick, 1000);
+    },
+    onClose: () => { clearInterval(pixCountdown); pixCountdown = null; }
   });
 }
 
 async function openPixCheckout(t) {
   const r = await rpc('pix:create', { tier: t.id }, { silent: true });
   if (!r.ok) return toast(r.error || 'Não foi possível gerar o Pix.', 'error');
-  const real = Number(r.amount).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-  openModal({
-    title: `Pagar ${t.name} com Pix`, size: 'sm', cls: 'pix-checkout-modal',
-    body: `<div class="pix-checkout">
-      <div class="pix-head">
-        <span class="pix-head-ico">${icon('qr-code', 18)}</span>
-        <div><b>Escaneie o QR Code</b><small class="muted">Válido por 60 minutos · ${real}</small></div>
-        <span class="pix-timer" id="pix-timer">60:00</span>
-      </div>
-      <div class="pix-qr">${r.svg}</div>
-      <p class="muted small pix-label">Ou use o Pix copia e cola:</p>
-      <div class="pix-copy"><code id="pix-code">${esc(r.payload)}</code><button class="btn sm" id="pix-copy-btn" title="Copiar código">${icon('copy', 15)}</button></div>
-      <div class="pix-key">${icon('info', 14)} Chave Pix: <b>${esc(r.key)}</b></div>
-      <p class="pix-note">${icon('clock', 14)} Depois de pagar, clique em <b>Já paguei</b>. A equipe confere e ativa seu plano. Nenhum cristal é debitado.</p>
-    </div>`,
-    actions: [
-      { label: 'Copiar código', fn: () => { copyText(r.payload, 'Código Pix copiado!'); return false; } },
-      { label: 'Já paguei', kind: 'primary', fn: async () => (await rpc('pix:confirm', { orderId: r.orderId })).ok }
-    ],
-    onMount: (m) => {
-      m.el.querySelector('#pix-copy-btn').onclick = () => copyText(r.payload, 'Código Pix copiado!');
-      const el = m.el.querySelector('#pix-timer');
-      clearInterval(pixCountdown);
-      pixCountdown = setInterval(() => {
-        const left = r.expiresAt - Date.now();
-        el.textContent = pixTime(left);
-        el.classList.toggle('expired', left <= 0);
-        if (left <= 0) clearInterval(pixCountdown);
-      }, 1000);
-      el.textContent = pixTime(r.expiresAt - Date.now());
-    },
-    onClose: () => { clearInterval(pixCountdown); pixCountdown = null; }
+  pixOrderModal({
+    orderId: r.orderId, payload: r.payload, svg: r.svg, amount: r.amount,
+    expiresAt: r.expiresAt, tierName: r.tierName || t.name, key: r.key
   });
+  refreshPixOrders({ force: true });
+}
+
+// Busca os pedidos Pix da conta e atualiza a lista do GR sem loop de render.
+function refreshPixOrders({ force = false } = {}) {
+  const wantsList = S.view === 'gr';
+  return rpc('pix:list-mine', {}, { silent: true }).then(r => {
+    if (!r.ok) return;
+    if (r.key) shopState.pixKeyVal = r.key;
+    const orders = r.orders || [];
+    const key = JSON.stringify(orders.map(o => [o.id, o.status, o.note, o.approvedAt]));
+    if (!force && key === shopState.pixOrdersKey) return;
+    shopState.pixOrdersKey = key;
+    shopState.pixOrders = orders;
+    if (wantsList && S.view === 'gr') renderGR();
+  });
+}
+
+function pixMineHtml() {
+  const orders = shopState.pixOrders || [];
+  if (!orders.length) return '';
+  const tiers = S.shop.grTiers;
+  return `<section class="pix-mine" id="pix-mine">
+    <div class="pix-mine-head">
+      <div>
+        <h2>${icon('qr-code', 18)} Meus pedidos Pix</h2>
+        <p class="muted small">Pagamento em dinheiro real via Pix para <b>${esc(shopState.pixKeyVal || PIX_FALLBACK_KEY)}</b>. O plano é ativado quando a equipe confirma o pagamento.</p>
+      </div>
+      <button class="btn sm" id="pix-refresh">${icon('refresh-cw', 14)} Atualizar</button>
+    </div>
+    <div class="pix-orders">${orders.map(o => {
+      const st = PIX_STATUS[o.status] || o.status;
+      const awaiting = o.status === 'awaiting_payment';
+      const tierName = o.tierName || tiers[o.tier]?.name || o.tier;
+      const created = new Date(o.createdAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      const mins = Math.max(0, Math.ceil((o.expiresAt - Date.now()) / 60000));
+      const ic = o.status === 'approved' ? 'check' : o.status === 'under_review' ? 'clock' : o.status === 'rejected' ? 'x' : awaiting ? 'qr-code' : 'receipt';
+      return `<article class="pix-order-card ${esc(o.status)}">
+        <div class="pix-oc-main">
+          <span class="pix-oc-ico">${icon(ic, 18)}</span>
+          <div class="pix-oc-text">
+            <b>${esc(tierName)}</b> <span class="muted">· ${brl(o.amount)}</span>
+            <small class="muted">Pedido #${esc(o.id)} · ${created}${o.toName ? ` · presente para ${esc(o.toName)}` : ''}${awaiting && mins > 0 ? ` · QR válido por ${mins} min` : ''}</small>
+            ${o.note ? `<small class="pix-oc-note">${esc(o.note)}</small>` : ''}
+          </div>
+          <span class="pix-status ${esc(o.status)}">${esc(st)}</span>
+        </div>
+        ${awaiting && o.expiresAt > Date.now() ? `<div class="pix-oc-actions">
+          <button class="btn sm primary" data-pix-view="${esc(o.id)}">${icon('qr-code', 14)} Ver QR / Já paguei</button>
+          <button class="btn sm" data-pix-cancel="${esc(o.id)}">Cancelar</button>
+        </div>` : ''}
+      </article>`;
+    }).join('')}</div>
+  </section>`;
 }
 
 function renderGR() {
@@ -257,6 +351,7 @@ function renderGR() {
       <table><thead><tr><th></th>${['none', ...order].filter(id => tiers[id]).map(id => `<th class="${id === 'ultra' ? 'gr-text' : ''}">${esc(tiers[id].name)}</th>`).join('')}</tr></thead>
       <tbody>${GR_PERKS.map(([l, f]) => `<tr><td>${esc(l)}</td>${['none', ...order].filter(id => tiers[id]).map(id => `<td>${f(tiers[id])}</td>`).join('')}</tr>`).join('')}</tbody></table>
     </section>
+    ${pixMineHtml()}
   </div>`;
   view.querySelectorAll('[data-gr-buy]').forEach(b => b.onclick = async () => {
     const t = tiers[b.dataset.grBuy];
@@ -279,6 +374,21 @@ function renderGR() {
   });
   view.querySelectorAll('[data-gr-pix]').forEach(b => b.onclick = () => openPixCheckout(tiers[b.dataset.grPix]));
   view.querySelectorAll('[data-gr-card]').forEach(b => b.onclick = () => openCardNotice(tiers[b.dataset.grCard]));
+  const pixRefresh = view.querySelector('#pix-refresh');
+  if (pixRefresh) pixRefresh.onclick = () => refreshPixOrders({ force: true }).then(() => toast('Pedidos atualizados.'));
+  view.querySelectorAll('[data-pix-view]').forEach(b => b.onclick = () => {
+    const o = (shopState.pixOrders || []).find(x => x.id === b.dataset.pixView);
+    if (o) pixOrderModal({
+      orderId: o.id, payload: o.payload, svg: o.svg, amount: o.amount, expiresAt: o.expiresAt,
+      tierName: o.tierName || tiers[o.tier]?.name, key: shopState.pixKeyVal, status: o.status
+    });
+  });
+  view.querySelectorAll('[data-pix-cancel]').forEach(b => b.onclick = async () => {
+    if (!(await confirmDialog('Cancelar pedido Pix', 'Cancelar este pedido? O QR Code deixa de valer.', { ok: 'Cancelar pedido', danger: true }))) return;
+    const r = await rpc('pix:cancel', { orderId: b.dataset.pixCancel });
+    if (r.ok) refreshPixOrders({ force: true });
+  });
+  refreshPixOrders();
 }
 
 // ---------------- itens personalizados (criados no painel ADM) ----------------

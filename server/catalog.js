@@ -241,12 +241,13 @@ function featuredItems(date = new Date()) {
   const day = Math.floor(date.getTime() / 86400000);
   const pool = SHOP_ITEMS.filter(i => !i.grOnly);
   const picks = [];
-  let seed = day * 9301 + 49297;
-  while (picks.length < 4 && picks.length < pool.length) {
-    seed = (seed * 9301 + 49297) % 233280;
+  let seed = day * 9301 + 49297; let attempts = 0;
+  while (picks.length < 4 && picks.length < pool.length && attempts++ < 64) {
+    seed = ((seed * 9301 + 49297) % 233280 + 233280) % 233280;
     const item = pool[Math.floor((seed / 233280) * pool.length)];
     if (!picks.includes(item.id)) picks.push(item.id);
   }
+  for (const item of pool) if (picks.length < 4 && !picks.includes(item.id)) picks.push(item.id);
   return { day, items: picks, discount: 0.2 };
 }
 

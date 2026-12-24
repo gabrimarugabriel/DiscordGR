@@ -523,14 +523,14 @@ async function admPlatform(body) {
   A.overview = res;
   const st = res.stats, am = res.automod, ms = res.automodStatus;
   const stat = (label, value, ic) => `<div class="stat">${icon(ic, 18)}<b>${value}</b><span>${esc(label)}</span></div>`;
-  const statusTxt = (x) => ({ pronto: '<span class="ok-text">pronto</span>', carregando: 'carregando…', erro: `<span class="err-text">erro</span>`, desligado: 'desligado' }[x.status] || x.status) + (x.error ? ` <small class="muted">(${esc(x.error)})</small>` : '');
+  const statusTxt = (x) => ({ pronto: '<span class="ok-text">pronto</span>', carregando: 'carregando…', erro: `<span class="err-text">erro</span>`, desligado: 'desligado', 'em espera': 'em espera (carrega só quando uma imagem é enviada)' }[x.status] || x.status) + (x.error ? ` <small class="muted">(${esc(x.error)})</small>` : '');
   const actSel = (k) => `<select id="am-${k}-act">${[['ban', 'Banir permanentemente'], ['block', 'Só bloquear a imagem'], ['off', 'Não verificar']].map(([v, l]) => `<option value="${v}" ${am[k].action === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   body.innerHTML = `<div class="adm-page">
     <div class="stats">${stat('Contas', fmtNum(st.users), 'users')}${stat('Online agora', fmtNum(st.online), 'radio')}${stat('Novas hoje', fmtNum(st.newToday), 'user-plus')}${stat('Servidores', fmtNum(st.servers), 'server')}${stat('Mensagens', fmtNum(st.messages), 'message-square')}${stat('Arquivos', fmtSize(st.uploadsBytes), 'hard-drive')}${stat('Com GR', fmtNum(st.grActive), 'gem')}${stat('Banidos agora', fmtNum(st.bansActive), 'gavel')}</div>
     <div class="adm-grid2">
       <article class="adm-card">
         <header>${icon('shield-alert', 17)}<h3>Moderação automática de imagens</h3><label class="switch-row inline"><input type="checkbox" class="switch" id="am-on" ${am.enabled ? 'checked' : ''} /></label></header>
-        <p class="muted small">Analisa toda imagem enviada (anexos, avatares, banners e ícones de servidor) antes de ela aparecer. ADMs não são analisados.</p>
+        <p class="muted small">Analisa toda imagem enviada (anexos, avatares, banners e ícones de servidor) antes de ela aparecer. ADMs não são analisados. Os modelos de IA só sobem quando a primeira imagem é enviada e descarregam sozinhos após 3 min sem uso — assim o servidor fica leve.</p>
         <div class="am-row"><div><b>Conteúdo sexual</b><small class="muted">Modelo NSFWJS · ${statusTxt(ms.sexual)}</small></div>${actSel('sexual')}<label class="am-th"><span>Sensibilidade</span><input type="range" id="am-sexual-th" min="0.5" max="0.99" step="0.01" value="${am.sexual.threshold}" /><b id="am-sexual-v">${Math.round(am.sexual.threshold * 100)}%</b></label></div>
         <div class="am-row"><div><b>Gore / violência gráfica</b><small class="muted">Modelo CLIP · ${statusTxt(ms.gore)}</small></div>${actSel('gore')}<label class="am-th"><span>Sensibilidade</span><input type="range" id="am-gore-th" min="0.5" max="0.99" step="0.01" value="${am.gore.threshold}" /><b id="am-gore-v">${Math.round(am.gore.threshold * 100)}%</b></label></div>
         <p class="muted small">A porcentagem é a certeza mínima do modelo para agir. Mais alta = menos engano, mas deixa passar mais coisa.</p>

@@ -1,0 +1,115 @@
+# Zênite GR — app Android e iOS (Capacitor)
+
+App "casca" nativo que abre o Zênite GR do servidor configurado em `capacitor.config.json`
+(`https://discordgr.onrender.com` por padrão). Também inclui uma tela local de
+"sem conexão" (`www/offline.html`) que permite digitar outro endereço de servidor
+(inclusive `http://IP-DO-PC:3000` na mesma rede Wi-Fi).
+
+## Estrutura
+
+```
+mobile/
+  capacitor.config.json   endereço do servidor, nome e ID do app
+  www/                    páginas locais (tela de erro / conexão)
+  scripts/gerar-icones.js gera ícones e splashes (precisa de sharp)
+  android/                projeto Android Studio / Gradle
+  ios/                    projeto Xcode (Swift Package Manager, sem CocoaPods)
+```
+
+## Android — APK
+
+APK pronto: `../dist-mobile/ZeniteGR-android.apk` (se existir) ou compile de novo.
+
+No Windows, precisa de:
+- Node.js 24+ (`npm install` dentro de `mobile/`)
+- JDK 21 (`JAVA_HOME`)
+- Android SDK com `platforms;android-37.0`, `build-tools;37.0.0` e `platform-tools`
+  (`ANDROID_HOME`, ou o caminho em `android/local.properties`)
+
+```powershell
+cd mobile
+npm install
+npx cap sync android
+cd android
+.\gradlew.bat assembleDebug
+```
+
+O APK sai em `mobile/android/app/build/outputs/apk/debug/app-debug.apk`.
+Passe para o celular e instale permitindo "instalar apps desconhecidos".
+Para a Play Store é preciso gerar um APK/AAB **release assinado** com sua chave.
+
+Permissões já declaradas: `INTERNET`, `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS` e `CAMERA`
+(o app pede microfone/câmera na primeira call). Para voz/vídeo funcionarem, o site
+precisa estar em **HTTPS** (como no Render); em `http://IP:3000` na rede local o WebView
+bloqueia microfone/câmera por segurança.
+
+Na nuvem: aba **Actions → Gerar APK (Android)** no GitHub gera o artefato
+`ZeniteGR-android-apk`. Requer Android 8.0+ (API 26).
+
+## iPhone — IPA
+
+**Importante:** a Apple só permite compilar apps para iPhone com o **Xcode, que roda
+somente em macOS**. Não é possível gerar um `.ipa` real em Windows/Linux. O projeto
+iOS já está pronto em `mobile/ios`; falta apenas compilar num Mac.
+
+### Opção 1 — GitHub Actions (grátis, recomendado)
+
+1. Suba o projeto para um repositório no GitHub.
+2. Aba **Actions → Gerar IPA (iOS) → Run workflow**.
+3. Baixe o artefato **`ZeniteGR-ios-unsigned-ipa`** (contém `ZeniteGR-unsigned.ipa`).
+
+O workflow `.github/workflows/ios-ipa.yml` usa um Mac na nuvem do GitHub e gera um
+`.ipa` **sem assinatura** — ele ainda não instala direto no iPhone.
+
+### Opção 2 — Codemagic (também usa Mac na nuvem)
+
+Conecte o repositório em <https://codemagic.io>; o arquivo `codemagic.yaml` na raiz
+já define o workflow **ios-unsigned** e entrega o mesmo `.ipa` sem assinatura.
+
+### Opção 3 — Num Mac
+
+```bash
+cd mobile
+npm ci
+npx cap sync ios
+cd ios/App
+xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+  -sdk iphoneos -destination 'generic/platform=iOS' \
+  -archivePath build/ZeniteGR.xcarchive archive \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+mkdir -p build/Payload
+cp -R build/ZeniteGR.xcarchive/Products/Applications/App.app build/Payload/
+cd build && zip -qry ZeniteGR-unsigned.ipa Payload
+```
+
+### Instalar no iPhone (assinatura)
+
+Um `.ipa` sem assinatura precisa ser assinado com um Apple ID:
+
+- **Grátis (7 dias, refazer depois):** instale o [Sideloadly](https://sideloadly.io/)
+  no Windows, conecte o iPhone por cabo, arraste o `.ipa` e entre com seu Apple ID.
+  No iPhone, autorize o perfil em *Ajustes → Geral → VPN e Gerenciamento de
+  Dispositivos*. O [AltStore](https://altstore.io/) faz o mesmo via Wi-Fi.
+- **Pago (1 ano, sem limite de apps):** conta Apple Developer Program (US$ 99/ano) e
+  assinatura com certificado de distribuição/ad-hoc; aí também dá para enviar à TestFlight
+  ou à App Store.
+
+### Versão do iOS
+
+O projeto usa **iOS 16.0+** (padrão do Capacitor 9), com SDK atual do Xcode. Ele roda
+no iOS 16, 17, 18, 26 e nas versões futuras — inclusive o iOS 27 quando a Apple lançar
+(previsto para 2027; ainda não existe SDK do iOS 27). O `Info.plist` já pede permissão
+de microfone, câmera, fotos, rede local e áudio em segundo plano para as calls.
+Transmitir tela continua sendo recurso do app desktop.
+
+## Alternativa sem IPA (funciona hoje)
+
+No Safari do iPhone, abra `https://discordgr.onrender.com` → **Compartilhar →
+Adicionar à Tela de Início**. O site vira um ícone de app em tela cheia (PWA), sem
+precisar de assinatura nem Mac.
+
+## Trocar o endereço do servidor
+
+Edite `server.url` em `mobile/capacitor.config.json` e rode `npx cap sync`.
+No app já instalado, se o servidor não responder, a tela local de conexão permite
+digitar outro endereço (fica salvo no aparelho).

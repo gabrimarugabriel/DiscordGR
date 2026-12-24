@@ -81,7 +81,7 @@ function postUpload(token, key) {
     let up = false;
     for (let i = 0; i < 40; i++) {
       const r = await get(`${HTTP}/api/health`);
-      if (r.status === 200) { up = true; break; }
+      if (r.status === 200 && (await get(HTTPS_URL + '/api/health')).status === 200) { up = true; break; }
       await sleep(250);
     }
     if (!up) throw new Error('servidor não subiu: ' + stderr.slice(-800));

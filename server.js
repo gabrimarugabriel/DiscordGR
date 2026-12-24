@@ -151,6 +151,9 @@ let httpsListenerEnabled = false;
 // ====================== HTTP ======================
 const app = express();
 app.disable('x-powered-by');
+// Atrás do proxy do Render/Railway/Fly, o IP real vem em X-Forwarded-For.
+// Sem isso, todo mundo compartilha o IP do proxy (rate-limit e banimentos por IP errados).
+if (EPHEMERAL_HOST) app.set('trust proxy', 1);
 // Cabeçalhos de segurança para todas as respostas (HTML, API e anexos).
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -244,7 +247,7 @@ const UPLOAD_KEY_TTL = 10 * 60000;
 app.post('/api/upload', (req, res) => {
   const u = userFromBearer(req);
   if (!u) return res.status(401).json({ error: 'Sessão inválida. Entre novamente.' });
-  const ban = activeBan({ uid: u.id, ip: normIp(req.socket.remoteAddress) });
+  const ban = activeBan({ uid: u.id, ip: normIp(req.ip || req.socket.remoteAddress) });
   if (ban) return res.status(403).json({ error: banMessage(ban), banned: true });
   // retry depois de uma resposta perdida devolve o MESMO anexo, sem criar órfão no disco
   const idem = String(req.headers['idempotency-key'] || '').slice(0, 120);
@@ -301,9 +304,10 @@ app.post('/api/upload', (req, res) => {
     if (bytes === 0) { fs.unlink(file, () => {}); return res.status(400).json({ error: 'Arquivo vazio.' }); }
     w.bytes += bytes;
     uploadWindow.set(u.id, w);
-    // moderação automática de imagens
+    // moderação automática de imagens: o arquivo é lido do disco pelo sharp (sem
+    // carregar o anexo inteiro na RAM do servidor) e os modelos só sobem se preciso
     if (moderation.isImage(mime) && bytes <= 150 * 1024 * 1024) {
-      const verdict = await checkImage(u, fs.readFileSync(file), { kind: 'anexo', name, file });
+      const verdict = await checkImage(u, file, { kind: 'anexo', name, file, mime });
       if (verdict) return res.status(403).json(verdict);
     }
     db.uploads[id] = { ownerId: u.id, mime, name, size: bytes, createdAt: Date.now() };
@@ -598,7 +602,11 @@ function activateGR(buyer, target, tier, { chargePoints = true } = {}) {
     buyer.points -= tier.price;
   }
   const start = current === 'none' ? now() : target.gr.expiresAt;
+  const prevBonusTier = target.gr.bonusTier;
   target.gr = { tier: tier.id, expiresAt: start + catalog.GR_DURATION_MS, lifetime: false };
+  // o marcador de bônus já concedido viaja com a assinatura: renovar o mesmo
+  // plano não paga o bônus de cristais de novo (subir de plano paga o do novo)
+  if (prevBonusTier) target.gr.bonusTier = prevBonusTier;
   const bonus = grantTierBonus(target, tier);
   if (bonus) emitToUser(target.id, 'app:notify', { text: `Você recebeu ${bonus.toLocaleString('pt-BR')} GR de bônus do ${tier.name}!` });
   scheduleSave();
@@ -761,16 +769,21 @@ function adminLog(actorId, action, targetId = null) {
   db.adminLog = db.adminLog.slice(0, 1000);
 }
 
-// Moderação automática: retorna null se a imagem passou, ou a resposta de erro
-async function checkImage(u, buffer, { kind = 'imagem', file = null, mime = 'image/jpeg' } = {}) {
+// Moderação automática: retorna null se a imagem passou, ou a resposta de erro.
+// source pode ser um Buffer (avatar/banner/ícone) ou o caminho de um arquivo (anexo).
+async function checkImage(u, source, { kind = 'imagem', file = null, mime = 'image/jpeg' } = {}) {
   if (isPlatformAdmin(u.id)) return null;
-  const r = await moderation.scanImage(buffer, db.meta.automod);
+  const r = await moderation.scanImage(source, db.meta.automod);
   if (r.verdict === 'ok') return null;
   const flag = {
     id: store.newId('flag'), uid: u.id, verdict: r.verdict, kind, mime, action: r.action,
     scores: { sexual: r.scores?.sexual ?? null, gore: r.scores?.gore ?? null }, createdAt: now(), banId: null
   };
-  fs.writeFileSync(path.join(QUARANTINE_DIR, flag.id), buffer);
+  const quarantine = path.join(QUARANTINE_DIR, flag.id);
+  try {
+    if (Buffer.isBuffer(source)) fs.writeFileSync(quarantine, source);
+    else if (source) fs.copyFileSync(source, quarantine);
+  } catch (err) { console.error('[moderação] não foi possível guardar a evidência:', err.message); }
   if (file) fs.unlink(file, () => {});
   db.flags.unshift(flag);
   db.flags = db.flags.slice(0, 500);
@@ -1111,7 +1124,9 @@ botNamespace.on('connection', (botSocket) => {
 
 // ====================== SOCKETS ======================
 io.on('connection', (socket) => {
-  const ip = normIp(socket.handshake.address) || 'local';
+  // No Render o handshake chega pelo proxy; o IP do cliente está no X-Forwarded-For.
+  const forwarded = EPHEMERAL_HOST ? String(socket.handshake.headers['x-forwarded-for'] || '').split(',')[0].trim() : '';
+  const ip = normIp(forwarded) || normIp(socket.handshake.address) || 'local';
   const ua = str(socket.handshake.headers['user-agent'], 200);
   // "serial" do aparelho: no app é derivado do ID da máquina; no navegador é um ID salvo localmente
   const device = /^[a-z0-9-]{8,80}$/i.test(String(socket.handshake.auth?.device || '')) ? String(socket.handshake.auth.device) : null;
@@ -2047,9 +2062,20 @@ io.on('connection', (socket) => {
   }, { limit: 5, flush: true });
 
   on('pix:list-mine', (data, me) => {
+    // pedidos aguardando pagamento vencidos saem da lista como expirados
+    let changed = false;
+    for (const o of db.meta.pixOrders) {
+      if (o.uid === me.id && o.status === 'awaiting_payment' && o.expiresAt <= now()) { o.status = 'expired'; changed = true; }
+    }
+    if (changed) scheduleSave();
     const orders = db.meta.pixOrders.filter(o => o.uid === me.id)
-      .slice(0, 20).map(o => ({ ...o, svg: pix.qrSvg(o.payload) }));
-    return ok({ orders });
+      .slice(0, 20).map(o => ({
+        ...o,
+        tierName: catalog.GR_TIERS[o.tier]?.name || o.tier,
+        toName: o.to && o.to !== o.uid ? db.users[o.to]?.displayName || null : null,
+        svg: o.status === 'awaiting_payment' && o.expiresAt > now() ? pix.qrSvg(o.payload) : undefined
+      }));
+    return ok({ orders, key: pix.PIX_KEY });
   }, { limit: 20 });
 
   on('pix:confirm', (data, me) => {
@@ -2066,6 +2092,7 @@ io.on('connection', (socket) => {
     }
     order.status = 'under_review';
     order.paidAt = now();
+    emitToUser(me.id, 'pix:update', { orderId: order.id, status: order.status });
     return ok({ text: 'Pagamento enviado para conferência. Seu plano é ativado assim que a equipe aprovar.' });
   }, { limit: 5, flush: true });
 
@@ -2073,8 +2100,12 @@ io.on('connection', (socket) => {
     const id = str(data.orderId, 60);
     const order = id && db.meta.pixOrders.find(o => o.id === id);
     if (!order || order.uid !== me.id) return fail('Pedido não encontrado.');
-    if (order.status !== 'awaiting_payment' && order.status !== 'under_review') return fail('Esse pedido já foi encerrado.');
+    // Depois que a pessoa marca "Já paguei" o pedido fica em conferência: cancelar
+    // aqui sumiria com o pagamento (o ADM não conseguiria nem aprovar nem recusar).
+    if (order.status === 'under_review') return fail('Esse pedido já foi enviado para conferência e não pode mais ser cancelado. Fale com a equipe se precisar.');
+    if (order.status !== 'awaiting_payment') return fail('Esse pedido já foi encerrado.');
     order.status = 'cancelled';
+    emitToUser(me.id, 'pix:update', { orderId: order.id, status: order.status });
     return ok({ text: 'Pedido cancelado.' });
   }, { limit: 5, flush: true });
 
@@ -2604,12 +2635,14 @@ io.on('connection', (socket) => {
     if (error) return fail(error);
     const tier = catalog.GR_TIER_ORDER.includes(data.tier) ? data.tier : null;
     if (!tier) return fail('Plano inválido.');
+    const prevBonus = u.gr.bonusTier;
     if (tier === 'none') u.gr = { tier: 'none', expiresAt: 0, lifetime: false };
     else if (data.lifetime) u.gr = { tier, expiresAt: 0, lifetime: true };
     else {
       const days = Math.max(1, Math.min(3650, Number(data.days) || 30));
       u.gr = { tier, expiresAt: now() + days * 86400000, lifetime: false };
     }
+    if (prevBonus) u.gr.bonusTier = prevBonus;
     const bonus = tier === 'none' ? 0 : grantTierBonus(u, catalog.GR_TIERS[tier]);
     const label = tier === 'none' ? 'nenhum' : `${catalog.GR_TIERS[tier].name}${u.gr.lifetime ? ' vitalício' : ` até ${new Date(u.gr.expiresAt).toLocaleDateString('pt-BR')}`}`;
     adminLog(me.id, `Definiu o GR de ${u.displayName} #${u.id}: ${label}`, u.id);
@@ -2619,12 +2652,17 @@ io.on('connection', (socket) => {
   });
 
   adminOn('admin:pix-list', () => {
+    let changed = false;
+    for (const o of db.meta.pixOrders) {
+      if (o.status === 'awaiting_payment' && o.expiresAt <= now()) { o.status = 'expired'; changed = true; }
+    }
+    if (changed) scheduleSave();
     const orders = db.meta.pixOrders.slice().sort((a, b) => b.createdAt - a.createdAt).slice(0, 100).map(o => ({
       ...o,
       userName: db.users[o.uid]?.displayName || '—',
       toName: o.to && o.to !== o.uid ? db.users[o.to]?.displayName || '—' : null,
       tierName: catalog.GR_TIERS[o.tier]?.name || o.tier,
-      expired: o.expiresAt <= now() && (o.status === 'awaiting_payment' || o.status === 'under_review')
+      expired: o.expiresAt <= now() && o.status === 'awaiting_payment'
     }));
     const pending = orders.filter(o => o.status === 'under_review').length;
     return ok({ orders, pending });
@@ -2653,6 +2691,7 @@ io.on('connection', (socket) => {
     adminLog(me.id, `Aprovou Pix de ${buyer.displayName} #${buyer.id}: ${tier.name}${order.to && order.to !== buyer.id ? ` para ${target.displayName} #${target.id}` : ''}`, buyer.id);
     if (order.to && order.to !== buyer.id) emitToUser(order.to, 'app:notify', { text: `${buyer.displayName} pagou via Pix e você recebeu ${result.text}` });
     emitToUser(buyer.id, 'app:notify', { text: `Pagamento Pix aprovado! ${result.text}` });
+    emitToUser(order.uid, 'pix:update', { orderId: order.id, status: order.status });
     return ok({ text: `Pix aprovado. ${result.text}` });
   });
 
@@ -2667,6 +2706,7 @@ io.on('connection', (socket) => {
     order.note = reason;
     adminLog(me.id, `Recusou Pix de #${order.uid}: ${reason}`, order.uid);
     emitToUser(order.uid, 'app:notify', { text: `Seu pedido Pix não foi aprovado: ${reason}` });
+    emitToUser(order.uid, 'pix:update', { orderId: order.id, status: order.status });
     return ok({ text: 'Pedido recusado e comprador avisado.' });
   });
 
@@ -2826,7 +2866,9 @@ io.on('connection', (socket) => {
       const th = Number(data[k].threshold);
       if (th >= 0.5 && th <= 0.99) am[k].threshold = th;
     }
-    if (am.enabled) moderation.warmUp();
+    // Moderação não carrega modelos no boot nem ao ligar: eles sobem na primeira
+    // imagem enviada e são descarregados sozinhos depois de alguns minutos sem uso.
+    if (!am.enabled || (am.sexual.action === 'off' && am.gore.action === 'off')) moderation.unload().catch(() => {});
     adminLog(me.id, `Ajustou a moderação automática (${am.enabled ? 'ligada' : 'desligada'})`);
     scheduleSave();
     return ok({ text: 'Moderação automática atualizada.', automod: am });
@@ -3050,7 +3092,7 @@ server.on('error', (err) => {
   else console.error('Erro no servidor:', err);
   process.exit(1);
 });
-if (db.meta.automod.enabled) setTimeout(() => moderation.warmUp(), 2000);
+// Moderação automática: os modelos sobem só na primeira imagem enviada (nada de RAM parada no boot).
 server.listen(PORT, '0.0.0.0', () => {
   const info = dbInfo();
   console.log(`Zênite GR rodando em http://localhost:${PORT}`);

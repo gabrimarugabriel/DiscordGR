@@ -68,7 +68,13 @@ const DEVICE_ID = machineSerial();
 function windowsBuild() {
   return Number(os.release().split('.')[2] || 0);
 }
-const CAPTURE_AUDIO = process.platform === 'win32' && windowsBuild() >= 19045 ? 'loopbackWithoutChrome' : null;
+// Atenção: o handler de display-media do Electron só aceita os valores
+// "loopback" ou "loopbackWithMute" (qualquer outro texto faz o getDisplayMedia
+// falhar inteiro). Quem exclui o som do próprio app é a restrição
+// `restrictOwnAudio` enviada pelo getDisplayMedia do cliente, que faz o Chromium
+// capturar pelo dispositivo "sem Chrome"; o cliente confere o dispositivo depois
+// e descarta o áudio se ele não tiver sido removido (para nunca gerar eco).
+const CAPTURE_AUDIO = process.platform === 'win32' && windowsBuild() >= 19045 ? 'loopback' : null;
 
 if (!app.requestSingleInstanceLock()) app.quit();
 

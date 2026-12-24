@@ -181,7 +181,10 @@ class ZeniteGRAudioEngine {
   detachPeer(socketId) {
     const n = this.peerNodes.get(socketId);
     if (n) {
-      try { n.source.disconnect(); n.panner.disconnect(); n.keep.srcObject = null; } catch {}
+      try {
+        n.source.disconnect(); n.gain.disconnect(); n.analyser.disconnect();
+        n.panner.disconnect(); n.keep.srcObject = null;
+      } catch {}
       this.peerNodes.delete(socketId);
     }
     this.detachStreamAudio(socketId);

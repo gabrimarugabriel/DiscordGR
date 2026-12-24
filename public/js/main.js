@@ -420,6 +420,10 @@ function bindSocketEvents(sock) {
     applyCatalogStyles();
     queueRender(() => { if (S.view === 'shop') renderShop(); if (S.activeChannelId) renderMessages(); renderSidePanel(); });
   });
+  sock.on('pix:update', () => {
+    // pedido Pix mudou de status (pago, aprovado, recusado, expirado)
+    if (typeof refreshPixOrders === 'function') refreshPixOrders();
+  });
   sock.on('messages:purged', ({ uid }) => {
     for (const c of S.channelCache.values()) c.list = c.list.filter(m => m.authorId !== uid || m.isSystem);
     if (S.activeChannelId) renderMessages();

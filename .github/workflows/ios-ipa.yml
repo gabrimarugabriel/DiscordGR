@@ -1,0 +1,86 @@
+name: Gerar IPA (iOS)
+
+# Gera um .ipa SEM assinatura do app Zênite GR num Mac na nuvem do GitHub.
+# O .ipa fica disponível em "Actions" -> execução -> "Artifacts".
+# Para instalar no iPhone, assine o .ipa com seu Apple ID (Sideloadly, AltStore etc.).
+#
+# Como usar:
+#   1. Suba o projeto para o GitHub.
+#   2. Aba "Actions" -> "Gerar IPA (iOS)" -> "Run workflow".
+#   3. Baixe o artefato "ZeniteGR-ios-unsigned-ipa".
+# Também roda sozinho quando algo em mobile/ muda (se o repositório for público,
+# os minutos de macOS são grátis; em repositório privado consome a cota mensal).
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/ios-ipa.yml'
+
+jobs:
+  build-ipa:
+    name: Build IPA sem assinatura
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Instalar dependências do app mobile
+        working-directory: mobile
+        run: npm ci --no-audit --no-fund
+
+      - name: Sincronizar projeto iOS (Capacitor)
+        working-directory: mobile
+        run: npx cap sync ios
+
+      - name: Compilar com Xcode e montar o .ipa
+        working-directory: mobile/ios/App
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            -archivePath build/ZeniteGR.xcarchive \
+            archive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_ENTITLEMENTS="" \
+            DEVELOPMENT_TEAM="" \
+            | tee build-xcode.log
+          mkdir -p build/Payload
+          cp -R build/ZeniteGR.xcarchive/Products/Applications/App.app build/Payload/
+          cd build
+          rm -f ZeniteGR-unsigned.ipa
+          zip -qry ZeniteGR-unsigned.ipa Payload
+          ls -lh ZeniteGR-unsigned.ipa
+
+      - name: Guardar o .ipa como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZeniteGR-ios-unsigned-ipa
+          path: mobile/ios/App/build/ZeniteGR-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Guardar o log do Xcode (se falhar)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcode-build-log
+          path: mobile/ios/App/build-xcode.log
+          if-no-files-found: ignore
+          retention-days: 7

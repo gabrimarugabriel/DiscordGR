@@ -1,0 +1,47 @@
+# Codemagic (alternativa ao GitHub Actions) — gera o .ipa sem assinatura num Mac na nuvem.
+# 1. Crie uma conta em https://codemagic.io e conecte o repositório do GitHub.
+# 2. O Codemagic detecta este arquivo automaticamente; escolha o workflow "ios-unsigned".
+# 3. Baixe o artefato "ZeniteGR-ios-unsigned-ipa" ao final do build.
+# Depois assine o .ipa com seu Apple ID (Sideloadly/AltStore) para instalar no iPhone.
+workflows:
+  ios-unsigned:
+    name: Zênite GR iOS (IPA sem assinatura)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      node: 24
+      xcode: latest
+    scripts:
+      - name: Instalar dependências e sincronizar o projeto iOS
+        script: |
+          set -e
+          cd mobile
+          npm ci --no-audit --no-fund
+          npx cap sync ios
+      - name: Compilar e empacotar o .ipa
+        script: |
+          set -e
+          cd mobile/ios/App
+          xcodebuild \
+            -project App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            -archivePath build/ZeniteGR.xcarchive \
+            archive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_ENTITLEMENTS="" \
+            DEVELOPMENT_TEAM=""
+          mkdir -p build/Payload
+          cp -R build/ZeniteGR.xcarchive/Products/Applications/App.app build/Payload/
+          cd build
+          rm -f ZeniteGR-unsigned.ipa
+          zip -qry ZeniteGR-unsigned.ipa Payload
+          ls -lh ZeniteGR-unsigned.ipa
+    artifacts:
+      - mobile/ios/App/build/ZeniteGR-unsigned.ipa
+      - mobile/ios/App/*.log

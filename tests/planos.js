@@ -39,4 +39,11 @@ check('pix matriz qr', (() => {
 check('pix svg gerado', pix.qrSvg(payload).startsWith('<svg') && pix.qrSvg(payload).includes('</svg>'));
 check('pix validade 60min', pix.ORDER_TTL_MS === 60 * 60 * 1000);
 
+// Os destaques são determinísticos e válidos, inclusive antes de 1970.
+const early = c.featuredItems(new Date('1960-01-01T00:00:00Z'));
+const sameDay = c.featuredItems(new Date('1960-01-01T23:59:59Z'));
+check('destaques estáveis no dia', JSON.stringify(early) === JSON.stringify(sameDay));
+check('destaques únicos e elegíveis', early.items.length === 4 && new Set(early.items).size === 4 && early.items.every(id => c.SHOP_ITEMS.some(item => item.id === id && !item.grOnly)) && early.discount === 0.2);
+const duplicateRun = require('child_process').spawnSync(process.execPath, ['-e', "const c = require('./server/catalog'); c.SHOP_ITEMS.splice(0, c.SHOP_ITEMS.length, {id:'a'}, {id:'a'}, {id:'b'}, {id:'b'}); if (c.featuredItems().items.length !== 2) process.exit(1);"], { cwd: require('path').join(__dirname, '..'), timeout: 3000 });
+check('destaques não travam com IDs duplicados', duplicateRun.status === 0 && !duplicateRun.error);
 console.log(`  planos: OK (${n} verificações)`);

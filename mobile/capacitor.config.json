@@ -1,0 +1,25 @@
+{
+  "appId": "com.discordgr.app",
+  "appName": "Zênite GR",
+  "webDir": "www",
+  "server": {
+    "url": "https://discordgr.onrender.com",
+    "cleartext": true,
+    "androidScheme": "https",
+    "errorPath": "offline.html",
+    "allowNavigation": [
+      "*.onrender.com",
+      "localhost",
+      "127.0.0.1",
+      "192.168.*.*",
+      "10.*.*.*",
+      "172.*.*.*"
+    ]
+  },
+  "android": {
+    "allowMixedContent": true
+  },
+  "ios": {
+    "contentInset": "automatic"
+  }
+}

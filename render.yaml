@@ -1,0 +1,30 @@
+# Deploy do servidor Zênite GR no Render (Web Service).
+# O cliente web é servido pelo próprio server.js (pasta public/).
+# O Electron NÃO roda no Render: aqui sobe só o servidor Node.
+services:
+  - type: web
+    name: discordgr
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev --omit=optional
+    startCommand: node server.js
+    healthCheckPath: /api/version
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      # ---------------------------------------------------------------
+      # Para manter contas, mensagens e anexos entre deploys/restarts,
+      # use um plano pago com disco persistente e descomente abaixo:
+      #
+      # disk:
+      #   name: dados
+      #   mountPath: /var/data
+      #   sizeGB: 1
+      #
+      # - key: DISCORDGR_DADOS
+      #   value: /var/data
+      # - key: DISCORDGR_ANEXOS
+      #   value: /var/data/uploads
+      # ---------------------------------------------------------------

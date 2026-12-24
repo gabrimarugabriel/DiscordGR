@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#05070f" />
+  <title>Zênite GR</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      display: grid; place-items: center; padding: 28px;
+      font-family: 'Segoe UI', system-ui, sans-serif; text-align: center;
+      color: #f2f5ff; background:
+        radial-gradient(620px 420px at 85% 0%, rgba(255, 92, 200, .22), transparent 62%),
+        radial-gradient(560px 420px at 0% 100%, rgba(56, 232, 255, .18), transparent 62%),
+        #05070f;
+    }
+    .box { max-width: 340px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+    .logo {
+      width: 82px; height: 82px; border-radius: 26px; display: grid; place-items: center;
+      font-weight: 800; font-size: 1.5rem; letter-spacing: -.04em; color: #061022;
+      background: linear-gradient(118deg, #38e8ff, #6d7cff 30%, #c55cff 58%, #ff5cc8 80%, #ffb86b);
+      box-shadow: 0 18px 44px -12px rgba(197, 92, 255, .65);
+    }
+    h1 { font-size: 1.5rem; margin: 4px 0 0; letter-spacing: -.03em; }
+    p { margin: 0; color: #a6b1d2; line-height: 1.55; font-size: .92rem; }
+    .spin {
+      width: 22px; height: 22px; border-radius: 50%; margin-top: 6px;
+      border: 2.5px solid rgba(255, 255, 255, .18); border-top-color: #38e8ff;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    a { color: #67c8ff; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <div class="logo">GR</div>
+    <h1>Zênite GR</h1>
+    <p>Conectando ao servidor…</p>
+    <div class="spin" aria-hidden="true"></div>
+    <p style="font-size:.8rem;opacity:.75">Se esta tela não sair, verifique sua internet ou o endereço do servidor em <code>capacitor.config.json</code>.</p>
+    <p style="font-size:.8rem;opacity:.6"><a href="https://discordgr.onrender.com">discordgr.onrender.com</a></p>
+  </div>
+</body>
+</html>

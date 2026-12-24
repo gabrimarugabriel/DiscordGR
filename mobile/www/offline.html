@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#05070f" />
+  <title>Zênite GR — sem conexão</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { min-height: 100%; margin: 0; }
+    body {
+      display: flex; align-items: center; justify-content: center;
+      padding: 28px 20px calc(28px + env(safe-area-inset-bottom));
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      color: #f2f5ff;
+      background:
+        radial-gradient(620px 420px at 85% 0%, rgba(255, 92, 200, .22), transparent 62%),
+        radial-gradient(560px 420px at 0% 100%, rgba(56, 232, 255, .18), transparent 62%),
+        #05070f;
+    }
+    .box { width: 100%; max-width: 360px; display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; }
+    .logo {
+      width: 82px; height: 82px; border-radius: 26px; display: grid; place-items: center;
+      font-weight: 800; font-size: 1.5rem; letter-spacing: -.04em; color: #061022;
+      background: linear-gradient(118deg, #38e8ff, #6d7cff 30%, #c55cff 58%, #ff5cc8 80%, #ffb86b);
+      box-shadow: 0 18px 44px -12px rgba(197, 92, 255, .65);
+    }
+    h1 { font-size: 1.4rem; margin: 6px 0 0; letter-spacing: -.03em; }
+    p { margin: 0; color: #a6b1d2; line-height: 1.55; font-size: .92rem; }
+    form { width: 100%; display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+    label { text-align: left; font-size: .78rem; color: #8f9bc0; font-weight: 600; letter-spacing: .02em; }
+    input {
+      width: 100%; height: 46px; padding: 0 14px; border-radius: 13px;
+      border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .05);
+      color: #f2f5ff; font-size: 16px; outline: none;
+    }
+    input:focus { border-color: rgba(56, 232, 255, .65); box-shadow: 0 0 0 3px rgba(56, 232, 255, .14); }
+    button {
+      width: 100%; height: 48px; border: 0; border-radius: 14px; cursor: pointer;
+      font-weight: 700; font-size: .95rem; color: #061022;
+      background: linear-gradient(118deg, #38e8ff, #6d7cff 45%, #ff5cc8);
+      box-shadow: 0 14px 34px -12px rgba(109, 124, 255, .7);
+    }
+    button:active { transform: translateY(1px); }
+    .hint { font-size: .78rem; opacity: .7; }
+    .error { color: #ff8fa3; font-size: .82rem; min-height: 1.1em; }
+    code { background: rgba(255, 255, 255, .08); padding: 1px 5px; border-radius: 5px; font-size: .85em; }
+  </style>
+</head>
+<body>
+  <main class="box">
+    <div class="logo" aria-hidden="true">GR</div>
+    <h1>Sem conexão com o servidor</h1>
+    <p>Não foi possível abrir o Zênite GR agora. Confira sua internet ou digite o endereço do servidor para tentar de novo.</p>
+    <form id="form" novalidate>
+      <label for="url">Endereço do servidor</label>
+      <input id="url" name="url" type="url" inputmode="url" autocomplete="url" autocapitalize="off" spellcheck="false" placeholder="https://discordgr.onrender.com" />
+      <div class="error" id="error" role="alert"></div>
+      <button type="submit">Conectar</button>
+    </form>
+    <p class="hint">No celular, use <code>https://</code> para servidores na internet ou <code>http://IP:3000</code> na mesma rede Wi-Fi.</p>
+  </main>
+  <script>
+    (function () {
+      var DEFAULT = 'https://discordgr.onrender.com';
+      var KEY = 'dgr_ultimo_servidor';
+      var input = document.getElementById('url');
+      var error = document.getElementById('error');
+      var saved = '';
+      try { saved = localStorage.getItem(KEY) || ''; } catch (e) {}
+      input.value = saved || DEFAULT;
+
+      function normalize(value) {
+        var v = String(value || '').trim();
+        if (!v) return '';
+        if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) v = 'https://' + v;
+        var u = new URL(v);
+        if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('protocolo');
+        return u.href;
+      }
+
+      document.getElementById('form').addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        error.textContent = '';
+        var url;
+        try { url = normalize(input.value); } catch (e) { url = ''; }
+        if (!url) { error.textContent = 'Digite um endereço válido, como https://discordgr.onrender.com'; return; }
+        try { localStorage.setItem(KEY, url); } catch (e) {}
+        window.location.href = url;
+      });
+    })();
+  </script>
+</body>
+</html>

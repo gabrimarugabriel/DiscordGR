@@ -111,6 +111,8 @@ function voiceHardReset() {
   voice.streamMeta.clear();
   stopLocalMic();
   renderVoicePanel();
+  renderSidebar();
+  renderRail();
   renderStage();
 }
 
@@ -159,7 +161,7 @@ function getPeer(socketId, uid) {
     const isScreen = stream.getVideoTracks().length > 0 || voice.streamMeta.get(socketId) === stream.id;
     if (track.kind === 'video') {
       renderVideoTile(socketId, peer.uid, stream);
-      track.onended = () => removeVideoTile(socketId);
+      track.onended = () => { removeVideoTile(socketId); audioEngine.detachStreamAudio(socketId); voice.streamMeta.delete(socketId); };
     } else if (isScreen) {
       // áudio da transmissão vai para um canal separado (volume próprio, não mistura com a voz)
       audioEngine.attachStreamAudio(socketId, stream);
@@ -230,6 +232,7 @@ function leaveVoiceLocalOnly() {
   stopScreenShare({ notify: false });
   for (const id of Array.from(voice.peers.keys())) closePeer(id);
   voice.channelId = null;
+  voice.lastChannelId = null;
   voice.serverId = null;
   stopLocalMic();
   renderVoicePanel();
@@ -254,6 +257,7 @@ function toggleDeafen() {
   voice.deafened = !voice.deafened;
   if (voice.deafened) { voice.mutedBeforeDeafen = voice.muted; voice.muted = true; }
   else voice.muted = voice.mutedBeforeDeafen;
+  safeSet('dgr_muted', voice.muted ? '1' : '0');
   audioEngine.setDeafened(voice.deafened);
   applyMicEnabled();
   audioEngine.playTone('mute');
@@ -277,18 +281,30 @@ async function setNoiseSuppression(on) {
 async function switchMic(deviceId) {
   safeSet('dgr_mic', deviceId || '');
   if (!voice.localStream) return;
+  let ns = null;
   try {
-    const ns = await navigator.mediaDevices.getUserMedia(micConstraints());
+    const old = voice.localStream;
+    const oldTracks = old.getAudioTracks();
+    ns = await navigator.mediaDevices.getUserMedia(micConstraints());
     const nt = ns.getAudioTracks()[0];
+    if (!nt) throw new Error('Nenhuma faixa de microfone.');
     for (const p of voice.peers.values()) {
-      const s = p.pc.getSenders().find(x => x.track && voice.localStream.getAudioTracks().includes(x.track));
-      if (s) await s.replaceTrack(nt);
+      let replaced = false;
+      for (const s of p.pc.getSenders()) {
+        if (s.track && oldTracks.includes(s.track)) { await s.replaceTrack(nt); replaced = true; }
+      }
+      // se por algum motivo o sender antigo sumiu, adiciona a nova faixa (renegocia sozinho)
+      if (!replaced) { try { p.pc.addTrack(nt, ns); } catch {} }
     }
-    voice.localStream.getTracks().forEach(t => t.stop());
+    old.getTracks().forEach(t => t.stop());
     voice.localStream = ns;
     applyMicEnabled();
     audioEngine.attachLocal(ns, S.me.id);
-  } catch { toast('Não foi possível trocar o microfone.', 'error'); }
+    renderVoicePanel();
+  } catch {
+    if (ns) ns.getTracks().forEach(t => t.stop());
+    toast('Não foi possível trocar o microfone.', 'error');
+  }
 }
 
 function initVoiceKeys() {
@@ -532,11 +548,17 @@ async function startScreenShare({ sourceId, quality, audio }) {
     if (e?.name !== 'NotAllowedError') toast('Não foi possível capturar a tela.', 'error');
     return;
   }
-  // segurança contra eco: só manda o som do PC se as vozes da call foram de fato removidas
+  // segurança contra eco: só manda o som do PC se as vozes da call foram de fato removidas.
+  // O Chromium marca a captura "sem o próprio app" pelo dispositivo loopbackWithoutChrome
+  // (ativado pela restrição restrictOwnAudio); em Electron o handler só aceita "loopback",
+  // então conferimos aqui o dispositivo/faixa resultante antes de compartilhar o áudio.
   const at = stream.getAudioTracks()[0];
   if (at) {
     const settings = at.getSettings ? at.getSettings() : {};
-    const clean = settings.deviceId === 'loopbackWithoutChrome' || settings.restrictOwnAudio === true || /without\s*chrome/i.test(at.label || '');
+    const devId = String(settings.deviceId || '');
+    const label = String(at.label || '');
+    const clean = /loopback\s*without\s*chrome/i.test(devId) || /without[\s_-]*chrome/i.test(devId)
+      || /without[\s_-]*chrome/i.test(label) || settings.restrictOwnAudio === true;
     if (!clean) {
       stream.removeTrack(at);
       at.stop();
