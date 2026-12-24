@@ -93,7 +93,10 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     const secao = corpo.querySelector('.side-section');
     if (secao) secao.after(...corpo.querySelectorAll('.side-item.dm.unread'));
     const vazio = corpo.querySelector('.side-empty');
-    if (vazio) vazio.outerHTML = emptyState('users', 'Nenhuma conversa ainda', 'Adicione um amigo pelo número dele ou entre num servidor.', `<button class="btn primary" data-act="add-friend">${icon('user-plus', 16)} Adicionar amigo</button>`);
+    if (vazio) vazio.outerHTML = emptyState('users', 'Nenhuma conversa ainda', 'Mande o seu link para alguém ou adicione um amigo pelo número.', `<button class="btn primary" data-act="${podeCompartilhar() ? 'share-friend-link' : 'copy-friend-link'}">${icon('link', 16)} Mandar meu link</button><button class="btn" data-act="add-friend">${icon('user-plus', 16)} Adicionar amigo</button>`);
+    // esta é a primeira tela no iPhone: os primeiros passos só na aba Amigos passariam em branco
+    corpo.querySelector('.passos')?.remove();
+    secao?.insertAdjacentHTML('beforebegin', primeirosPassos());
     return r;
   };
   // No topo da conversa só cabem dois botões sem espremer o nome: o resto vai para uma folha.

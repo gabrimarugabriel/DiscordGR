@@ -58,6 +58,7 @@ html.iphone .side-item .pill-badge { min-width: 24px; height: 24px; border-radiu
 html.iphone .side-item.ch .pill-badge { margin-right: 8px; }
 html.iphone .side-item.unread:not(.active):not(:has(.pill-badge))::after { width: 11px; height: 11px; margin-right: 10px; }
 html.iphone .side-body .empty { padding-top: 24px; }
+html.iphone .side-body .passos { margin: 0 0 14px; padding: 12px 12px 14px 16px; background: var(--bg2); }
 html.iphone .voice-users { gap: 0; padding-left: 40px; }
 html.iphone .voice-user { min-height: 44px; font-size: 1rem; }
 html.iphone .voice-user .avatar { --s: 28px !important; }

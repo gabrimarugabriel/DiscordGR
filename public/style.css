@@ -860,6 +860,13 @@ button.vp-aviso:hover { background: var(--bg5); }
 .convite-card small span + .status-dot { margin-inline-start: 8px; }
 .link-row { display: flex; gap: 8px; margin: 14px 0 10px; }
 .link-row input { flex: 1; min-width: 0; text-overflow: ellipsis; }
+.link-row + .btn.wide { margin-bottom: 10px; }
+.aviso-endereco { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--bg3); font-size: .92rem; }
+.aviso-endereco .ico { flex-shrink: 0; color: var(--warn); }
+.tenho-convite { display: inline-flex; align-items: center; gap: 6px; margin: 4px 0 12px; }
+.codes .row { margin-top: 12px; }
+/* aparelho só de toque não tem teclado para atalho */
+@media (hover: none) and (pointer: coarse) { .search-fake kbd, .qs-dica { display: none; } }
 .convite-codigo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 18px; }
 
 /* modelos de servidor: um azulejo de cada cor */

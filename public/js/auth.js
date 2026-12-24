@@ -116,13 +116,15 @@ function showCredentials({ id, tempPassword, passwordExpiresAt, recoveryCodes, t
     </div>
     ${tempPassword ? `<div class="secret-row"><div><span class="muted small">Senha temporária · vence ${esc(fmtRelative(passwordExpiresAt))}</span><code class="secret">${esc(tempPassword)}</code></div><button class="btn sm" type="button" id="cred-copy-pw">${icon('copy', 15)}</button></div>` : ''}
     ${recoveryCodes?.length ? `<div class="codes"><span class="muted small">Códigos de recuperação — usados no "Esqueci a senha"</span><div class="code-grid">${recoveryCodes.map(c => `<code>${esc(c)}</code>`).join('')}</div></div>` : ''}
-    <div class="row gap">
+    <div class="row gap wrap">
+      <button class="btn" type="button" id="cred-copy-all">${icon('copy', 16)} Copiar tudo</button>
       <button class="btn" type="button" id="cred-download">${icon('download', 16)} Baixar .txt</button>
     </div>
     <label class="check"><input type="checkbox" id="cred-ok" /> Guardei meu ID${tempPassword ? ', a senha' : ''}${recoveryCodes?.length ? ' e os códigos' : ''}</label>
     <button class="btn primary wide" type="button" id="cred-continue" disabled>Continuar</button>`;
   $('#cred-copy-id').onclick = () => copyText(`#${id}`, 'ID copiado.');
   if (tempPassword) $('#cred-copy-pw').onclick = () => copyText(tempPassword, 'Senha copiada.');
+  $('#cred-copy-all').onclick = () => copyText(fileText, 'Tudo copiado. Cole nas suas notas e guarde.');
   $('#cred-download').onclick = () => download(`nitegr-conta-${id}.txt`, fileText);
   $('#cred-ok').onchange = (e) => { $('#cred-continue').disabled = !e.target.checked; };
   $('#cred-continue').onclick = onContinue;
