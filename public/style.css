@@ -316,7 +316,7 @@ button.id-chip:hover { color: var(--text); background: var(--bg4); }
 .brand { display: flex; align-items: center; gap: 12px; margin-bottom: clamp(24px, 8vh, 72px); font-family: var(--display); font-weight: 800; font-size: 1.7rem; }
 .brand-mark { width: 44px; height: 44px; }
 .brand #auth-idioma { width: auto; max-width: 150px; min-height: 40px; margin-left: auto; padding: 6px 10px; font: 600 1rem var(--font); }
-html:is([lang=ar], [lang=fa], [lang=ur]) body { unicode-bidi: plaintext; }
+html:is([lang=ar], [lang=fa], [lang=ur]) body :is(h1, h2, h3, p, span, b, small, label, button, li, div) { unicode-bidi: plaintext; }
 .auth-form { display: flex; flex-direction: column; }
 .auth-form h1 { margin-bottom: 8px; font-size: 2.9rem; font-weight: 800; letter-spacing: -.02em; }
 .auth-form > p.muted { margin-bottom: 24px; }
