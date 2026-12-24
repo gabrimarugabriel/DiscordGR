@@ -14,6 +14,8 @@
   <!-- antes do CSS: aplica tema, fonte e fundo salvos sem piscar -->
   <script src="js/boot-guard.js?v=4000"></script>
   <link rel="stylesheet" href="style.css?v=4000" />
+  <link rel="stylesheet" href="cartoes.css?v=4000" />
+  <link rel="stylesheet" href="iphone.css?v=4000" />
 </head>
 <body>
   <a class="skip-link" href="#app">Pular para o aplicativo</a>
@@ -25,13 +27,15 @@
 <!-- /fachada -->
     </div>
     <div class="auth-panel">
-      <div class="brand"><img class="brand-mark" src="/icon.svg?v=4000" width="40" height="40" alt="" /><span>NiteGR</span></div>
+      <div class="brand"><img class="brand-mark" src="/icon.svg?v=4000" width="40" height="40" alt="" /><span>NiteGR</span><select id="auth-idioma" data-nt aria-label="Idioma"></select></div>
+      <div id="auth-link" class="auth-link hidden" role="status"></div>
+      <div class="abrindo-aviso" role="status"><span data-icon="loader-circle" data-size="26"></span><p>Abrindo suas conversas…</p></div>
 
       <!-- Entrar -->
       <form id="form-login" class="auth-form" autocomplete="on">
         <h1>Entra aí</h1>
         <p class="muted">Use o número da sua conta e a sua senha.</p>
-        <label class="field"><span>ID da conta</span>
+        <label class="field"><span>Número da conta</span>
           <div class="id-input"><span>#</span><input id="login-id" inputmode="numeric" autocomplete="username" placeholder="12" required /></div>
         </label>
         <label class="field"><span>Senha</span>
@@ -41,30 +45,25 @@
           <input id="login-totp" inputmode="text" autocomplete="one-time-code" maxlength="20" placeholder="000000 ou código de recuperação" />
         </label>
         <label class="check"><input id="login-remember" type="checkbox" checked /> Manter conectado neste aparelho</label>
+        <p class="auth-erro" role="alert"></p>
         <button class="btn primary wide" type="submit">Entrar</button>
-        <div class="auth-links">
-          <button type="button" class="link" data-auth-go="register">Criar conta</button>
-          <button type="button" class="link" data-auth-go="recover">Esqueci a senha</button>
-        </div>
+        <div class="auth-links"><button type="button" class="link" data-auth-go="recover">Esqueci a senha</button><button type="button" class="link" data-ajuda>Não consigo entrar</button><button type="button" class="link hidden" id="ver-ajuda">Ver resposta da equipe</button></div>
+        <div class="auth-novo"><span>Primeira vez aqui?</span><button type="button" class="btn wide" data-auth-go="register">Criar conta</button></div>
       </form>
 
       <!-- Criar conta -->
       <form id="form-register" class="auth-form hidden">
         <h1>Conta nova</h1>
-        <p class="muted">Você recebe um número de ID na hora. É com ele que seus amigos te encontram.</p>
+        <p class="muted">Você recebe um número só seu na hora. É com ele que seus amigos te encontram.</p>
         <label class="field"><span>Como quer ser chamado</span><input id="reg-name" maxlength="32" placeholder="Seu nome" required /></label>
-        <div class="field"><span>Tipo de senha</span>
-          <div class="segmented" id="reg-mode">
-            <button type="button" class="seg active" data-mode="fixed"><strong>Fixa</strong><small>Você escolhe e ela não expira</small></button>
-            <button type="button" class="seg" data-mode="temp"><strong>Temporária</strong><small>Gerada para você, troca a cada 7 dias</small></button>
-          </div>
-        </div>
         <label class="field" id="reg-pw-field"><span>Senha</span>
           <div class="pw-wrap"><input id="reg-password" type="password" autocomplete="new-password" minlength="8" /><button type="button" class="ghost-icon" data-toggle-pw="reg-password" data-icon="eye" aria-label="Mostrar senha"></button></div>
           <div class="meter"><i id="reg-meter"></i></div>
           <small class="muted" id="reg-hint">Mínimo de 8 caracteres, com letras e números.</small>
         </label>
-        <p class="note hidden" id="reg-temp-note">A senha será criada pelo sistema e mostrada uma única vez. Quando ela vencer, você escolhe uma nova ao entrar.</p>
+        <p class="note hidden" id="reg-temp-note">O app cria uma senha forte e mostra uma única vez. Ela vale 7 dias; quando vencer, você escolhe outra ao entrar.</p>
+        <button type="button" class="link small" id="reg-troca">Prefiro uma senha criada pelo app</button>
+        <p class="auth-erro" role="alert"></p>
         <button class="btn primary wide" type="submit">Criar conta</button>
         <div class="auth-links"><button type="button" class="link" data-auth-go="login">Já tenho conta</button></div>
       </form>
@@ -73,7 +72,7 @@
       <form id="form-recover" class="auth-form hidden">
         <h1>Recuperar acesso</h1>
         <p class="muted">Use um dos códigos de recuperação que você salvou ao criar a conta. Cada código vale uma vez.</p>
-        <label class="field"><span>ID da conta</span><div class="id-input"><span>#</span><input id="rec-id" inputmode="numeric" required /></div></label>
+        <label class="field"><span>Número da conta</span><div class="id-input"><span>#</span><input id="rec-id" inputmode="numeric" required /></div></label>
         <label class="field"><span>Código de recuperação</span><input id="rec-code" placeholder="ABCD-EFGH" autocomplete="off" required /></label>
         <div class="field"><span>Nova senha</span>
           <div class="segmented" id="rec-mode">
@@ -83,6 +82,7 @@
         </div>
         <label class="field" id="rec-pw-field"><span>Senha nova</span><input id="rec-password" type="password" autocomplete="new-password" /></label>
         <button class="btn primary wide" type="submit">Trocar senha e entrar</button>
+        <div class="auth-links"><button type="button" class="link" data-ajuda>Não tenho os códigos</button></div>
         <div class="auth-links"><button type="button" class="link" data-auth-go="login">Voltar</button></div>
       </form>
 
@@ -115,8 +115,10 @@
       <div class="rail-sep"></div>
       <div id="rail-servers" class="rail-list"></div>
       <button class="rail-btn soft" id="rail-add" title="Criar servidor" data-icon="plus" data-size="22"></button>
-      <button class="rail-btn soft" id="rail-join" title="Entrar com convite" data-icon="compass" data-size="22"></button>
+      <button class="rail-btn soft" id="rail-join" title="Entrar com convite" data-icon="link" data-size="20"></button>
       <div class="rail-grow"></div>
+      <button class="rail-btn soft" id="rail-busca" title="Buscar conversa, servidor ou ação (Ctrl K)" data-icon="search" data-size="20" data-act="quick-switch"></button>
+      <button class="rail-btn soft" id="rail-help" title="Falar com a equipe" data-icon="hand" data-size="20" data-act="support"><span class="rail-lbl">Ajuda</span></button>
       <button class="rail-btn soft" id="rail-shop" title="Loja" data-icon="shopping-bag" data-size="20"><span class="rail-lbl">Loja</span></button>
       <button class="rail-btn gr" id="rail-gr" title="Planos GR" data-icon="gem" data-size="20"><span class="rail-lbl">Planos</span></button>
       <button class="rail-btn adm hidden" id="rail-admin" title="Painel ADM" data-icon="diamond" data-size="20"><span class="rail-lbl">ADM</span></button>
@@ -136,7 +138,8 @@
           <div id="stage" class="stage hidden"><div id="stage-grid" class="stage-grid"></div></div>
           <div class="chat-wrap">
             <div id="messages" class="messages" tabindex="-1" role="log" aria-live="polite" aria-relevant="additions"></div>
-            <button id="jump-latest" class="jump hidden"><span data-icon="arrow-down" data-size="14"></span>Mensagens novas</button>
+            <div id="jump-unread" class="jump-unread hidden"></div>
+            <button id="jump-latest" class="jump hidden"></button>
           </div>
           <div class="composer-area">
             <div id="typing" class="typing"></div>
@@ -145,11 +148,11 @@
             <div id="outbox-bar" class="outbox-bar hidden" role="status" aria-live="polite"></div>
             <div id="autocomplete" class="autocomplete hidden"></div>
             <form id="composer" class="composer">
-              <label class="tool" title="Anexar arquivo (até 10 MB)"><span data-icon="paperclip" data-size="19"></span><input id="file-input" type="file" multiple hidden /></label>
+              <label class="tool" title="Anexar arquivo (até 10 MB)"><span data-icon="paperclip" data-size="19"></span><input id="file-input" type="file" multiple aria-label="Anexar arquivo" /></label>
               <textarea id="composer-input" rows="1" placeholder="Mensagem" autocomplete="off"></textarea>
-              <button type="button" class="tool" id="btn-poll" title="Enquete" data-icon="chart-column" data-size="19"></button>
+              <button type="button" class="tool" id="btn-mais" data-act="mais-composer" title="Enquete, combinado ou jogo" data-icon="plus" data-size="20"></button>
               <button type="button" class="tool" id="btn-record" title="Mensagem de voz" data-icon="audio-lines" data-size="19"></button>
-              <button type="button" class="tool" id="btn-emoji" title="Emojis" data-icon="smile" data-size="19"></button>
+              <button type="button" class="tool" id="btn-emoji" title="Emojis e figurinhas" data-icon="smile" data-size="19"></button>
               <button type="submit" class="tool send" title="Enviar" data-icon="send" data-size="18"></button>
             </form>
             <div id="composer-lock" class="composer-lock hidden"></div>
@@ -172,18 +175,32 @@
   <!-- A query muda quando o cliente precisa invalidar o cache do app desktop.
        Sem ela, a janela pode continuar executando um JS antigo mesmo depois do deploy. -->
   <script src="../node_modules/socket.io-client/dist/socket.io.min.js?v=4000"></script>
+  <script src="js/i18n.js?v=4000"></script>
   <script src="js/icons.js?v=4000"></script>
+  <script src="js/emojis.js?v=4000"></script>
+  <script src="js/figurinhas.js?v=4000"></script>
   <script src="js/markdown.js?v=4000"></script>
   <script src="js/core.js?v=4000"></script>
   <script src="js/audio-engine.js?v=4000"></script>
   <script src="js/auth.js?v=4000"></script>
   <script src="js/chat.js?v=4000"></script>
+  <script src="js/combinados.js?v=4000"></script>
+  <script src="js/jogos.js?v=4000"></script>
+  <script src="js/pergunta.js?v=4000"></script>
   <script src="js/social.js?v=4000"></script>
+  <script src="js/avisos.js?v=4000"></script>
   <script src="js/voice.js?v=4000"></script>
+  <script src="js/chamada.js?v=4000"></script>
   <script src="js/shop.js?v=4000"></script>
   <script src="js/settings.js?v=4000"></script>
   <script src="js/admin.js?v=4000"></script>
   <script src="js/platform-admin.js?v=4000"></script>
+  <script src="js/restaurar.js?v=4000"></script>
+  <script src="js/hoje.js?v=4000"></script>
+  <script src="js/visitante.js?v=4000"></script>
+  <script src="js/suporte.js?v=4000"></script>
+  <script src="js/mural.js?v=4000"></script>
   <script src="js/main.js?v=4000"></script>
+  <script src="js/iphone.js?v=4000"></script>
 </body>
 </html>

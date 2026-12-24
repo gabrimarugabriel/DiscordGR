@@ -1,4 +1,4 @@
-# NiteGR 4.0
+# NiteGR 1.0 beta
 
 Conversas, chamadas, transmissão de tela, comunidades, loja e planos com Pix.
 
@@ -17,6 +17,20 @@ A primeira conta criada (#1) é a dona da plataforma: vê o Painel ADM e o cart�
 `%APPDATA%\NiteGR-Servidor` (banco `nitegr.db` e pasta `backups`). Fica fora do projeto: apagar ou trocar
 os arquivos do app não apaga contas. Se existir a pasta antiga `DiscordGR-Servidor`, os dados são **copiados**
 na primeira vez e a antiga fica intacta. As variáveis antigas `DISCORDGR_*` continuam aceitas; as novas são `NITEGR_*`.
+
+### Backup e restauração
+
+Em Painel ADM > Plataforma, **Baixar backup** guarda contas, mensagens, fotos e anexos num arquivo só, e
+**Restaurar backup** põe tudo de volta (só a conta #1, com a senha). Num servidor sem nenhuma conta, o mesmo botão
+aparece na tela de entrada. No plano grátis do Render, siga [docs/ATUALIZAR-SEM-PERDER.md](docs/ATUALIZAR-SEM-PERDER.md)
+**antes** de cada atualização.
+
+| Variável | Para que serve | Padrão |
+|---|---|---|
+| `NITEGR_BACKUP_COMPLETO_MB` | tamanho máximo do backup com anexos, ao baixar e ao restaurar | 1024 |
+| `NITEGR_RESTAURAR_MB` | tamanho máximo do banco dentro do backup | 256 |
+| `NITEGR_LIMPEZA_DIAS` | sem ajuste, só sai do disco, depois de 7 dias, o anexo que alguém apagou de propósito; com um número, sai todo anexo sem uso depois desses dias; `0` nunca apaga | vazio |
+| `NITEGR_DISCO` | `volatil` ou `fixo`: liga ou desliga o aviso de disco que some | detectado sozinho |
 
 ## Pix
 

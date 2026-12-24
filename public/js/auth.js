@@ -5,17 +5,35 @@ function showAuthForm(name) {
   ['login', 'register', 'recover', 'expired'].forEach(n => $(`#form-${n}`).classList.toggle('hidden', n !== name));
   if (name !== 'login') $('#login-totp-field')?.classList.add('hidden');
   $('#auth-credentials').classList.add('hidden');
+  $$('.auth-erro').forEach(e => { e.textContent = ''; });
   const f = $(`#form-${name} input`);
   if (f) setTimeout(() => f.focus(), 20);
 }
 
+// O erro aparece junto do botão que a pessoa acabou de apertar, não no canto da tela.
+function erroNoForm(form, texto) { $('.auth-erro', form).textContent = texto || 'Não foi possível entrar.'; }
+
 function showAuth() {
+  document.documentElement.classList.remove('abrindo');
   $('#auth').classList.remove('hidden');
   $('#app').classList.add('hidden');
   showAuthForm('login');
+  oferecerRestauracao();
+  mostrarAjudaNaEntrada();
   const idInput = $('#login-id');
   if (idInput && !idInput.value) idInput.value = lastUsedId();
   if (idInput?.value) setTimeout(() => $('#login-password')?.focus(), 30);
+  mostrarLinkNaEntrada();
+}
+
+// Quem chega por um convite vê de onde ele veio; sem conta neste aparelho, já cai em Criar conta.
+async function mostrarLinkNaEntrada() {
+  const link = linkRecebido(), box = $('#auth-link');
+  if (!link || !box) return;
+  if (!lastUsedId()) showAuthForm('register');
+  const r = link.convite ? await rpc('invite:info', { code: link.convite }, { silent: true }) : null;
+  box.innerHTML = r?.ok ? `<p class="small">Você foi convidado para</p>${conviteHtml(r)}` : link.amigo ? `<p>A conta <b data-nt>#${esc(link.amigo)}</b> quer conversar com você. Entre ou crie sua conta para adicionar.</p>` : `<p>${esc(r?.error === 'timeout' ? 'Você tem um convite. Entre ou crie sua conta para usar.' : r?.error)}</p>`;
+  box.classList.remove('hidden');
 }
 
 function saveToken(token, remember = true) {
@@ -85,27 +103,29 @@ function showCredentials({ id, tempPassword, passwordExpiresAt, recoveryCodes, t
   const fileText = [
     'NiteGR — guarde este arquivo em um lugar seguro',
     `Servidor: ${S.serverUrl}`,
-    `ID da conta: #${id}`,
-    tempPassword ? `Senha temporária: ${tempPassword} (vence em ${new Date(passwordExpiresAt).toLocaleDateString('pt-BR')})` : '',
+    `Número da conta: #${id}`,
+    tempPassword ? `Senha temporária: ${tempPassword} (vence em ${new Date(passwordExpiresAt).toLocaleDateString(LOCAL)})` : '',
     recoveryCodes?.length ? '\nCódigos de recuperação (cada um funciona uma vez):\n' + recoveryCodes.join('\n') : ''
   ].filter(Boolean).join('\n');
   box.innerHTML = `
     <h1>${esc(title || 'Sua conta está pronta')}</h1>
     <p class="muted">${esc(intro || 'Guarde estas informações. Elas não serão mostradas de novo.')}</p>
     <div class="id-card">
-      <span class="id-label">Seu ID</span>
+      <span class="id-label">Seu número</span>
       <span class="id-number">#${esc(id)}</span>
       <button class="btn sm" type="button" id="cred-copy-id">${icon('copy', 15)} Copiar</button>
     </div>
     ${tempPassword ? `<div class="secret-row"><div><span class="muted small">Senha temporária · vence ${esc(fmtRelative(passwordExpiresAt))}</span><code class="secret">${esc(tempPassword)}</code></div><button class="btn sm" type="button" id="cred-copy-pw">${icon('copy', 15)}</button></div>` : ''}
     ${recoveryCodes?.length ? `<div class="codes"><span class="muted small">Códigos de recuperação — usados no "Esqueci a senha"</span><div class="code-grid">${recoveryCodes.map(c => `<code>${esc(c)}</code>`).join('')}</div></div>` : ''}
-    <div class="row gap">
+    <div class="row gap wrap">
+      <button class="btn" type="button" id="cred-copy-all">${icon('copy', 16)} Copiar tudo</button>
       <button class="btn" type="button" id="cred-download">${icon('download', 16)} Baixar .txt</button>
     </div>
-    <label class="check"><input type="checkbox" id="cred-ok" /> Guardei meu ID${tempPassword ? ', a senha' : ''}${recoveryCodes?.length ? ' e os códigos' : ''}</label>
+    <label class="check"><input type="checkbox" id="cred-ok" /> Já guardei tudo em um lugar seguro</label>
     <button class="btn primary wide" type="button" id="cred-continue" disabled>Continuar</button>`;
-  $('#cred-copy-id').onclick = () => copyText(`#${id}`, 'ID copiado.');
+  $('#cred-copy-id').onclick = () => copyText(`#${id}`, 'Número copiado.');
   if (tempPassword) $('#cred-copy-pw').onclick = () => copyText(tempPassword, 'Senha copiada.');
+  $('#cred-copy-all').onclick = () => copyText(fileText, 'Tudo copiado. Cole nas suas notas e guarde.');
   $('#cred-download').onclick = () => download(`nitegr-conta-${id}.txt`, fileText);
   $('#cred-ok').onchange = (e) => { $('#cred-continue').disabled = !e.target.checked; };
   $('#cred-continue').onclick = onContinue;
@@ -118,9 +138,13 @@ function showBanScreen(ban) {
   el.id = 'ban-screen';
   el.className = 'ban-screen';
   el.innerHTML = `<div class="ban-card">${icon('gavel', 34)}<h1>Acesso bloqueado</h1><p>${esc(ban.message || 'Você foi banido do NiteGR.')}</p>
-    <p class="muted small">${ban.auto ? 'Este banimento foi aplicado pela moderação automática. Se foi um engano, fale com a equipe do NiteGR (IDs 1, 2 ou 3) para revisar.' : 'Se acha que foi um engano, fale com a equipe do NiteGR.'}</p>
+    <p class="muted small">${ban.auto ? 'Este banimento foi aplicado pela moderação automática. Se foi um engano, peça uma revisão.' : 'Se acha que foi um engano, peça uma revisão.'}</p>
+    <button class="btn primary" id="ban-revisao">Pedir revisão</button>
+    ${codigosDeAjuda().length ? '<button class="btn" id="ban-resposta">Ver resposta da equipe</button>' : ''}
     <button class="btn" id="ban-leave">Voltar para a tela de entrada</button></div>`;
   document.body.appendChild(el);
+  $('#ban-revisao').onclick = () => pedirAjuda({ kind: 'banimento' });
+  if ($('#ban-resposta')) $('#ban-resposta').onclick = () => verAjuda();
   $('#ban-leave').onclick = () => { clearToken(); location.reload(); };
 }
 
@@ -138,7 +162,7 @@ async function resumeSession() {
   resumeInFlight = true;
   let res;
   try {
-    res = await rpc('auth:resume', { token: S.token }, { silent: true });
+    res = await rpc('auth:resume', { token: S.token, perfis: 'aos-poucos' }, { silent: true });
   } catch (e) {
     res = { ok: false, error: String(e && e.message || e) };
   } finally {
@@ -182,16 +206,22 @@ function initAuth() {
   if (SERVED_BY_SERVER && !appShell?.setServerUrl) $('.server-url').classList.add('hidden');
   if (appShell?.setServerUrl) $('#server-url').addEventListener('change', (e) => changeServer(e.target.value));
   $$('[data-auth-go]').forEach(b => b.onclick = () => showAuthForm(b.dataset.authGo));
+  $$('[data-ajuda]').forEach(b => b.onclick = () => pedirAjuda());
+  $('#ver-ajuda').onclick = () => verAjuda();
   $$('[data-toggle-pw]').forEach(b => b.onclick = () => {
     const inp = $('#' + b.dataset.togglePw);
     inp.type = inp.type === 'password' ? 'text' : 'password';
     b.innerHTML = icon(inp.type === 'password' ? 'eye' : 'eye-off', 18);
   });
 
-  bindSegmented('reg-mode', 'regMode', (m) => {
-    $('#reg-pw-field').classList.toggle('hidden', m === 'temp');
-    $('#reg-temp-note').classList.toggle('hidden', m !== 'temp');
-  });
+  // quase todo mundo escolhe a própria senha; a gerada pelo app fica a um clique
+  $('#reg-troca').onclick = () => {
+    const temp = authState.regMode !== 'temp';
+    authState.regMode = temp ? 'temp' : 'fixed';
+    $('#reg-pw-field').classList.toggle('hidden', temp);
+    $('#reg-temp-note').classList.toggle('hidden', !temp);
+    $('#reg-troca').textContent = temp ? 'Quero escolher a minha senha' : 'Prefiro uma senha criada pelo app';
+  };
   bindSegmented('rec-mode', 'recMode', (m) => $('#rec-pw-field').classList.toggle('hidden', m === 'temp'));
   bindSegmented('exp-mode', 'expMode', (m) => $('#exp-pw-field').classList.toggle('hidden', m === 'temp'));
 
@@ -207,6 +237,7 @@ function initAuth() {
   $('#form-login').onsubmit = async (e) => {
     e.preventDefault();
     const form = e.target;
+    $('.auth-erro', form).textContent = '';
     setBusy(form, true);
     if (!(await ensureConnected())) return setBusy(form, false);
     authState.remember = $('#login-remember').checked;
@@ -218,11 +249,11 @@ function initAuth() {
     if (res.needsTotp) {
       field2fa.classList.remove('hidden');
       $('#login-totp').value = '';
-      toast(res.error, 'error');
+      erroNoForm(form, res.error);
       $('#login-totp').focus();
       return;
     }
-    if (!res.ok) return toast(res.error || 'Não foi possível entrar.', 'error');
+    if (!res.ok) return erroNoForm(form, res.error === 'timeout' ? 'O servidor não respondeu. Tente de novo em alguns segundos.' : res.error);
     if (res.passwordExpired) { authState.ticket = res.ticket; return showAuthForm('expired'); }
     saveToken(res.token, authState.remember);
     $('#login-password').value = '';
@@ -233,11 +264,12 @@ function initAuth() {
   $('#form-register').onsubmit = async (e) => {
     e.preventDefault();
     const form = e.target;
+    $('.auth-erro', form).textContent = '';
     setBusy(form, true);
     if (!(await ensureConnected())) return setBusy(form, false);
-    const res = await rpc('auth:register', { displayName: $('#reg-name').value, passwordMode: authState.regMode, password: $('#reg-password').value });
+    const res = await rpc('auth:register', { displayName: $('#reg-name').value, passwordMode: authState.regMode, password: $('#reg-password').value }, { silent: true });
     setBusy(form, false);
-    if (!res.ok) return;
+    if (!res.ok) return erroNoForm(form, res.error === 'timeout' ? 'O servidor não respondeu. Tente de novo em alguns segundos.' : res.error);
     $('#reg-password').value = '';
     showCredentials({
       ...res,

@@ -3,8 +3,14 @@
 function bootApp(data) {
   const firstBoot = !S.ready;
   S.me = data.me;
+  agendarSilencio();
   rememberLastId(data.me.id);
-  S.profiles = data.profiles;
+  // reconexão: quem tinha sido buscado à parte continua na tela enquanto a versão nova não chega
+  const buscados = Object.keys(S.profiles).filter(id => !data.profiles[id]);
+  const ficam = buscados.length <= 200 ? buscados : [];
+  S.profiles = { ...Object.fromEntries(ficam.map(id => [id, S.profiles[id]])), ...data.profiles };
+  perfis.semConta.clear();
+  if (ficam.length) { ficam.forEach(id => perfis.fila.add(id)); perfis.timer ||= setTimeout(buscarPerfis, 300); }
   S.servers = data.servers;
   S.groups = data.groups;
   S.shop = data.shop;
@@ -21,12 +27,19 @@ function bootApp(data) {
   checkShellVersion(data.minShell);
   S.announcement = data.announcement;
   renderAnnouncement();
+  lembrarBackup(data.lembreteBackup);
+  S.pendencias = data.pendencias || null;
   (data.notices || []).forEach(showNotice);
   S.voiceStates = data.voiceStates || {};
+  S.muralNovo = !!data.muralNovo;
+  if (data.naoLidas) S.unread = new Map(data.naoLidas.map(({ channelId, ...u }) => [channelId, u]));
   S.iceServers = data.voice?.iceServers || null;
   refreshIceServers();
+  buscarProximos();
+  buscarPergunta();
   S.ready = true;
   $('#auth').classList.add('hidden');
+  document.documentElement.classList.remove('abrindo');
   $('#app').classList.remove('hidden');
   hideConnBanner();
   applyAppearance();
@@ -34,7 +47,7 @@ function bootApp(data) {
     const last = safeJson('dgr_last_view', null);
     if (last?.serverId && S.servers.find(s => s.id === last.serverId)) openServer(last.serverId);
     else goHome();
-    maybeWelcome();
+    if (!usarLinkRecebido()) maybeWelcome();
   } else {
     // reconexão: mantém onde a pessoa estava e recarrega o canal aberto
     S.channelCache.clear();
@@ -49,21 +62,83 @@ function bootApp(data) {
   }
 }
 
+// Primeira vez no app: mostra o número e pergunta uma coisa só, o que a pessoa quer fazer agora.
 function maybeWelcome() {
   if (safeGet(`dgr_welcomed_${S.me.id}`)) return;
   safeSet(`dgr_welcomed_${S.me.id}`, '1');
-  openModal({
+  // quem chegou por um link já tem com quem falar: perguntar "por onde começar" só atrapalha
+  if (S.me.friends.length || S.me.outgoing.length || S.servers.some(s => s.id !== 'srv-geral')) return;
+  const m = openModal({
     title: `Boas-vindas, ${S.me.displayName}`,
     body: `<div class="welcome">
-      <div class="id-card compact"><span class="id-label">Seu ID</span><span class="id-number">#${esc(S.me.id)}</span></div>
-      <ul class="welcome-list">
-        <li>${icon('user-plus', 18)}<span>Para adicionar alguém, peça o ID da pessoa e use <strong>Adicionar amigo</strong>.</span></li>
-        <li>${icon('gem', 18)}<span>Você ganha cristais ficando online, conversando e pegando a recompensa diária.</span></li>
-        <li>${icon('shopping-bag', 18)}<span>Use os cristais na Loja ou para ativar o GR.</span></li>
-      </ul></div>`,
-    actions: [{ label: 'Copiar meu ID', fn: () => { copyText(`#${S.me.id}`, 'ID copiado.'); return false; } }, { label: 'Começar', kind: 'primary' }]
+      <div class="id-card compact"><span class="id-label">Seu número</span><span class="id-number">#${esc(S.me.id)}</span><button class="btn sm" data-copiar>${icon('copy', 15)} Copiar</button></div>
+      <p class="muted">Aqui ninguém precisa de e-mail nem de @. É por esse número que seus amigos te encontram.</p>
+      <h3>O que você quer fazer primeiro?</h3>
+      <div class="escolhas">
+        <button class="escolha" data-ir="amigo">${icon('user-plus', 22)}<span><b>Adicionar um amigo</b><small>Com o número dele</small></span></button>
+        <button class="escolha" data-ir="servidor">${icon('house', 22)}<span><b>Criar um servidor</b><small>Um lugar para a sua turma</small></span></button>
+        <button class="escolha" data-ir="convite">${icon('link', 22)}<span><b>Usar um convite</b><small>Alguém já me mandou um link</small></span></button>
+      </div></div>`,
+    actions: [{ label: 'Só dar uma olhada' }]
   });
-  if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+  setTimeout(() => m.el.querySelector('[data-ir]').focus(), 60);
+  m.el.querySelector('[data-copiar]').onclick = () => copyText(`#${S.me.id}`, 'Número copiado.');
+  const ir = { amigo: () => addFriendDialog(), servidor: () => createServerDialog(), convite: () => joinServerDialog() };
+  m.el.querySelectorAll('[data-ir]').forEach(b => b.onclick = () => { m.close(); ir[b.dataset.ir](); });
+}
+
+// Depois da primeira mensagem ou do primeiro amigo, explica para que servem os avisos. A pergunta
+// do navegador só vem se a pessoa quiser: recusada uma vez, ele não deixa perguntar de novo.
+function pedirAvisos() {
+  // no celular o navegador só avisa por service worker, que o app não tem: não prometer o que não chega
+  if (matchMedia('(pointer: coarse)').matches || !('Notification' in window) || Notification.permission !== 'default' || !notifyOn() || safeGet('dgr_avisos_pedidos') || $('#avisos-bar')) return;
+  const bar = document.createElement('div');
+  bar.id = 'avisos-bar';
+  bar.className = 'announce-bar';
+  bar.innerHTML = `${icon('bell', 16)}<span>Quer um aviso na tela quando te responderem?</span><button class="btn sm primary" id="avisos-sim">Quero</button><button class="ghost-icon xs" id="avisos-nao" title="Agora não">${icon('x', 14)}</button>`;
+  $('.main').prepend(bar);
+  const fim = () => { safeSet('dgr_avisos_pedidos', '1'); bar.remove(); };
+  $('#avisos-nao').onclick = fim;
+  $('#avisos-sim').onclick = () => { fim(); Promise.resolve(Notification.requestPermission()).catch(() => {}); };
+}
+
+// ---------------- links de convite (/?convite=código) e de amizade (/?amigo=número) ----------------
+function lerLink(url) {
+  try {
+    const u = new URL(url, location.href);
+    if (u.origin !== new URL(S.serverUrl).origin && u.origin !== location.origin) return null;
+    const [, tipo, valor] = u.pathname.match(/^\/(convite|amigo)\/([\w-]+)\/?$/) || [];
+    if (tipo) u.searchParams.set(tipo, valor);
+    const convite = (u.searchParams.get('convite') || '').replace(/[^\w-]/g, '').slice(0, 40);
+    const amigo = (u.searchParams.get('amigo') || '').replace(/\D/g, '').slice(0, 9);
+    return convite ? { convite } : amigo ? { amigo } : null;
+  } catch { return null; }
+}
+// Fica guardado até a pessoa entrar ou criar a conta; o endereço volta a ficar limpo.
+function guardarLinkRecebido() {
+  const link = lerLink(location.href);
+  if (!link) return;
+  try { sessionStorage.setItem('dgr_link', JSON.stringify(link)); } catch {}
+  history.replaceState(null, '', location.pathname);
+}
+function linkRecebido() { try { return JSON.parse(sessionStorage.getItem('dgr_link') || 'null'); } catch { return null; } }
+function usarLinkRecebido() {
+  const link = linkRecebido();
+  if (!link) return false;
+  try { sessionStorage.removeItem('dgr_link'); } catch {}
+  abrirLink(link);
+  return true;
+}
+async function abrirLink({ convite, amigo }) {
+  if (convite) {
+    // quem já é membro vai direto para o servidor
+    const r = await rpc('invite:info', { code: convite }, { silent: true });
+    if (!r.ok || !r.joined) return joinServerDialog(convite);
+    toast('Você já está neste servidor.');
+    return openServer(r.serverId);
+  }
+  if (amigo === S.me.id) return toast('Esse link é seu. Mande para um amigo.');
+  addFriendDialog(amigo);
 }
 
 // ---------------- navegação ----------------
@@ -137,12 +212,12 @@ function emptyState(ic, title, text, action = '') {
 // ---------------- barra de servidores ----------------
 function serverUnread(serverId) {
   let count = 0, mention = 0;
-  for (const u of S.unread.values()) if (u.serverId === serverId) { count += u.count; mention += u.mention; }
+  for (const [cid, { serverId: srv }] of S.unread) if (srv === serverId) { const u = novidades(cid); count += u.count; mention += u.mention; }
   return { count, mention };
 }
 function homeBadge() {
   let n = (S.me?.incoming || []).length;
-  for (const [cid, u] of S.unread) if (!u.serverId) n += u.count;
+  for (const [cid, u] of S.unread) if (!u.serverId) n += novidades(cid).count;
   return n;
 }
 
@@ -152,19 +227,23 @@ function renderRail() {
   $('#rail-gr').classList.toggle('active', S.view === 'gr');
   $('#rail-admin').classList.toggle('hidden', !S.me.isPlatformAdmin);
   $('#rail-admin').classList.toggle('active', S.view === 'admin');
+  pintarTitulo();
+  $('#rail-admin').querySelector('.pill-badge')?.remove();
+  $('#rail-admin').insertAdjacentHTML('beforeend', seloAdm());
   const hb = homeBadge();
   $('#rail-home').querySelector('.pill-badge')?.remove();
   if (hb) $('#rail-home').insertAdjacentHTML('beforeend', `<span class="pill-badge">${hb > 99 ? '99+' : hb}</span>`);
-  $('#rail-servers').innerHTML = S.servers.map(s => {
+  pintar($('#rail-servers'), S.servers.map(s => {
     const u = serverUnread(s.id);
     const inVoice = voice.channelId && s.channels.some(c => c.id === voice.channelId);
-    return `<button class="rail-srv ${S.activeServerId === s.id ? 'active' : ''} ${u.count ? 'unread' : ''}" data-server="${esc(s.id)}" title="${esc(s.name)}">
+    return `<button class="rail-srv ${S.activeServerId === s.id ? 'active' : ''} ${u.count ? 'unread' : ''} ${silencioDe(s.id) ? 'silenciado' : ''}" data-server="${esc(s.id)}" title="${esc(s.name)}" ${S.activeServerId === s.id ? 'aria-current="true"' : ''}>
       ${s.icon ? `<img src="${esc(asset(s.icon))}" alt="" loading="lazy" decoding="async" />` : `<span class="rail-ini">${esc(initials(s.name))}</span>`}
       <span class="rail-name">${esc(s.name)}</span>
+      ${silencioDe(s.id) ? icon('bell-off', 13, 'mudo') : ''}
       ${u.mention ? `<span class="pill-badge">${u.mention}</span>` : ''}
       ${inVoice ? `<span class="rail-voice">${icon('volume-2', 11)}</span>` : ''}
     </button>`;
-  }).join('');
+  }).join(''));
 }
 
 // ---------------- barra lateral ----------------
@@ -172,30 +251,55 @@ function renderSidebar() {
   if (S.view === 'server' && activeServer()) return renderServerSidebar();
   const head = $('#side-head');
   head.className = 'side-head';
-  head.innerHTML = `<button class="search-fake" data-act="quick-switch">${icon('search', 15)}<span>Encontrar conversa</span><kbd>Ctrl K</kbd></button>`;
-  const dmRows = (S.me.dms || []).filter(id => S.profiles[id]).map(id => {
+  pintar(head, `<button class="search-fake" data-act="quick-switch" title="Buscar conversa, servidor ou ação">${icon('search', 15)}<span>Encontrar conversa</span><kbd>Ctrl K</kbd></button>`);
+  const dmRows = (S.me.dms || []).filter(conhece).map(id => {
     const cid = dmChannelId(id);
-    const u = S.unread.get(cid);
-    return `<div class="side-item dm ${S.activeChannelId === cid ? 'active' : ''} ${u?.count ? 'unread' : ''} ${nameplateClass(id)}" data-open-dm="${esc(id)}">
+    const u = novidades(cid), mudo = silencioDe(cid);
+    return `<div class="side-item dm ${S.activeChannelId === cid ? 'active' : ''} ${u.count ? 'unread' : ''} ${mudo ? 'silenciado' : ''} ${nameplateClass(id)}" data-open-dm="${esc(id)}">
       ${avatarHtml(id, 32, { status: true })}
       <div class="side-item-text"><span class="side-name">${esc(prof(id).displayName)}</span>${prof(id).customStatus ? `<span class="side-sub">${esc(prof(id).customStatus)}</span>` : ''}</div>
-      ${u?.count ? `<span class="pill-badge">${u.count}</span>` : `<button class="ghost-icon xs hover-only" data-close-dm="${esc(id)}" title="Fechar conversa">${icon('x', 14)}</button>`}
+      ${mudo ? icon('bell-off', 14, 'mudo') : ''}
+      ${u.count ? `<span class="pill-badge">${u.count}</span>` : `<button class="ghost-icon xs hover-only" data-close-dm="${esc(id)}" title="Fechar conversa">${icon('x', 14)}</button>`}
     </div>`;
   }).join('');
   const groupRows = S.groups.map(g => {
-    const u = S.unread.get(g.id);
-    return `<div class="side-item dm ${S.activeChannelId === g.id ? 'active' : ''} ${u?.count ? 'unread' : ''}" data-open-group="${esc(g.id)}">
+    const u = novidades(g.id), mudo = silencioDe(g.id);
+    return `<div class="side-item dm ${S.activeChannelId === g.id ? 'active' : ''} ${u.count ? 'unread' : ''} ${mudo ? 'silenciado' : ''}" data-open-group="${esc(g.id)}">
       <div class="avatar group" style="--s:32px;--tint:${tintFor(g.id)}">${icon('users', 16)}</div>
       <div class="side-item-text"><span class="side-name">${esc(g.name)}</span><span class="side-sub">${g.members.length} pessoas</span></div>
-      ${u?.count ? `<span class="pill-badge">${u.count}</span>` : ''}
+      ${mudo ? icon('bell-off', 14, 'mudo') : ''}
+      ${u.count ? `<span class="pill-badge">${u.count}</span>` : ''}
     </div>`;
   }).join('');
   const incoming = (S.me.incoming || []).length;
-  $('#side-body').innerHTML = `
+  const pode = S.me.friends.length > 0;
+  pintar($('#side-body'), `
     <div class="side-item nav ${S.view === 'home' && !S.activeChannelId ? 'active' : ''}" data-act="home">${icon('users', 19)}<span>Amigos</span>${incoming ? `<span class="pill-badge">${incoming}</span>` : ''}</div>
-    <div class="side-section"><span>Papos</span><button class="ghost-icon xs" data-act="new-group" title="Criar grupo">${icon('plus', 15)}</button></div>
-    ${dmRows || groupRows ? groupRows + dmRows : '<p class="side-empty">Suas conversas aparecem aqui. Abra o perfil de um amigo e mande uma mensagem.</p>'}`;
+    ${document.documentElement.classList.contains('iphone') ? esperandoHtml() : ''}
+    <div class="side-section"><span>Conversas</span>${pode ? `<button class="ghost-icon xs" data-act="new-group" title="Criar grupo">${icon('plus', 15)}</button>` : ''}</div>
+    ${dmRows || groupRows ? groupRows + dmRows : `<p class="side-empty">${pode ? 'Suas conversas aparecem aqui. Escolha um amigo na lista e mande um oi.' : 'Suas conversas aparecem aqui assim que você adicionar alguém.'}</p>`}`);
+  tornarTeclavel($('#side-body'));
 }
+
+// Linhas clicáveis entram na ordem do Tab, abrem com Enter ou Espaço, e as setas andam entre elas.
+const LINHAS = '.side-item, .voice-user, .member, .activity-card';
+function tornarTeclavel(raiz) {
+  raiz.querySelectorAll(LINHAS).forEach(el => {
+    el.tabIndex = 0;
+    el.setAttribute('role', 'button');
+    if (el.classList.contains('active')) el.setAttribute('aria-current', 'true');
+  });
+}
+document.addEventListener('keydown', (e) => {
+  const el = e.target;
+  if (!el.matches?.(LINHAS)) return;
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); return el.click(); }
+  const passo = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (!passo) return;
+  const linhas = $$(LINHAS, el.closest('.side-body, .panel-scroll, .home-aside') || undefined);
+  e.preventDefault();
+  linhas[linhas.indexOf(el) + passo]?.focus();
+});
 
 function channelIcon(ch) {
   if (ch.type === 'voice') return 'volume-2';
@@ -207,19 +311,20 @@ function renderServerSidebar() {
   const srv = activeServer();
   const head = $('#side-head');
   head.className = 'side-head server';
-  head.innerHTML = `<button class="srv-title" data-act="server-menu"><span>${esc(srv.name)}</span>${icon('chevron-down', 16)}</button>`;
+  pintar(head, `<button class="srv-title" data-act="server-menu"><span>${esc(srv.name)}</span>${icon('chevron-down', 16)}</button>`);
   const manage = canI('MANAGE_CHANNELS', srv);
   const text = srv.channels.filter(c => c.type !== 'voice');
   const voiceCh = srv.channels.filter(c => c.type === 'voice');
   const row = (ch) => {
-    const u = S.unread.get(ch.id);
+    const u = novidades(ch.id), mudo = silencioDe(ch.id);
     const isVoice = ch.type === 'voice';
     const active = isVoice ? voice.channelId === ch.id : S.activeChannelId === ch.id;
     const users = isVoice ? (S.voiceStates[ch.id] || []) : [];
-    return `<div class="side-item ch ${active ? 'active' : ''} ${u?.count ? 'unread' : ''}" data-channel-open="${esc(ch.id)}">
+    return `<div class="side-item ch ${active ? 'active' : ''} ${u.count ? 'unread' : ''} ${mudo ? 'silenciado' : ''}" data-channel-open="${esc(ch.id)}">
         ${icon(channelIcon(ch), 17)}<span class="side-name">${esc(ch.name)}</span>
         ${ch.isPrivate && ch.type !== 'text' ? icon('lock', 12, 'dim') : ''}
-        ${u?.mention ? `<span class="pill-badge">${u.mention}</span>` : ''}
+        ${mudo ? icon('bell-off', 14, 'mudo') : ''}
+        ${u.mention ? `<span class="pill-badge">${u.mention}</span>` : ''}
         ${manage ? `<button class="ghost-icon xs hover-only" data-edit-channel="${esc(ch.id)}" title="Editar canal">${icon('settings', 14)}</button>` : ''}
       </div>
       ${users.length ? `<div class="voice-users">${users.map(v => `
@@ -230,7 +335,9 @@ function renderServerSidebar() {
         </div>`).join('')}</div>` : ''}`;
   };
   const section = (title, list, type) => `<div class="side-section"><span>${title}</span>${manage ? `<button class="ghost-icon xs" data-create-channel="${type}" title="Criar canal">${icon('plus', 15)}</button>` : ''}</div>${list.map(row).join('')}`;
-  $('#side-body').innerHTML = section('Canais de texto', text, 'text') + section('Salas de voz', voiceCh, 'voice');
+  const equipe = srv.id === 'srv-geral' ? `<button class="side-equipe" data-act="support">${icon('hand', 19)}<span><b>Falar com a equipe</b><small>Só você e a equipe veem</small></span></button>${muralBotao()}` : '';
+  pintar($('#side-body'), equipe + section('Canais de texto', text, 'text') + section('Salas de voz', voiceCh, 'voice'));
+  tornarTeclavel($('#side-body'));
 }
 
 // ---------------- barra superior ----------------
@@ -238,50 +345,51 @@ function renderTopbar() {
   const bar = $('#topbar');
   const btn = (act, ic, title, active = false) => `<button class="ghost-icon ${active ? 'on' : ''}" data-act="${act}" title="${title}" aria-label="${title}">${icon(ic, 19)}</button>`;
   const mobileBtn = '<button id="btn-mobile-menu" data-act="mobile-menu" aria-label="Abrir canais" title="Canais">☰</button>';
+  const sino = () => { const mudo = canalSilenciado(S.activeChannelId, findChannel(S.activeChannelId)?.srv.id); return btn('sino', mudo ? 'bell-off' : 'bell', mudo ? 'Silenciado' : 'Silenciar', mudo); };
   const withMenu = (html) => mobileBtn + html;
-  if (S.view === 'shop') { bar.innerHTML = withMenu(`<div class="tb-title">${icon('shopping-bag', 20)}<h1>Loja</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`); return; }
-  if (S.view === 'admin') { bar.innerHTML = withMenu(`<div class="tb-title">${icon('diamond', 20)}<h1>Painel ADM</h1><span class="tb-topic">Só a equipe ADM do NiteGR vê esta área</span></div>`); return; }
-  if (S.view === 'gr') { bar.innerHTML = withMenu(`<div class="tb-title">${icon('gem', 20)}<h1>Planos GR</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`); return; }
+  if (S.view === 'shop') { pintar(bar, withMenu(`<div class="tb-title">${icon('shopping-bag', 20)}<h1>Loja</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`)); return; }
+  if (S.view === 'admin') { pintar(bar, withMenu(`<div class="tb-title">${icon('diamond', 20)}<h1>Painel ADM</h1><span class="tb-topic">Só a equipe ADM do NiteGR vê esta área</span></div>`)); return; }
+  if (S.view === 'gr') { pintar(bar, withMenu(`<div class="tb-title">${icon('gem', 20)}<h1>Planos GR</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`)); return; }
   const cid = S.activeChannelId;
   if (!cid) {
     if (S.view === 'home') {
       const tabs = [['online', 'Online'], ['all', 'Todos'], ['pending', 'Pendentes'], ['blocked', 'Bloqueados']];
       const pending = (S.me.incoming || []).length;
-      bar.innerHTML = withMenu(`<div class="tb-title">${icon('users', 20)}<h1>Amigos</h1></div>
-        <nav class="tabs">${tabs.map(([k, l]) => `<button class="tab ${S.homeTab === k ? 'active' : ''}" data-home-tab="${k}">${l}${k === 'pending' && pending ? ` <span class="pill-badge">${pending}</span>` : ''}</button>`).join('')}
-        <button class="btn primary sm" data-act="add-friend">${icon('user-plus', 15)} Adicionar amigo</button></nav>`);
-    } else bar.innerHTML = mobileBtn;
+      pintar(bar, withMenu(`<div class="tb-title">${icon('users', 20)}<h1>Amigos</h1></div>
+        <nav class="tabs" aria-label="Filtrar amigos">${tabs.map(([k, l]) => `<button class="tab ${S.homeTab === k ? 'active' : ''}" data-home-tab="${k}" aria-pressed="${S.homeTab === k}">${l}${k === 'pending' && pending ? ` <span class="pill-badge">${pending}</span>` : ''}</button>`).join('')}
+        <button class="btn primary sm" data-act="add-friend">${icon('user-plus', 15)} Adicionar amigo</button></nav>`));
+    } else pintar(bar, mobileBtn);
     return;
   }
   if (cid.startsWith('dm:')) {
     const other = dmOther(cid);
-    bar.innerHTML = withMenu(`<div class="tb-title">${avatarHtml(other, 26, { status: true })}<h1 data-user="${esc(other)}">${esc(prof(other).displayName)}</h1><span class="tb-id">#${esc(other)}</span></div>
-      <div class="tb-actions">${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('dm-profile', 'circle-user-round', 'Perfil', S.panel === 'profile')}</div>`);
+    pintar(bar, withMenu(`<div class="tb-title">${avatarHtml(other, 26, { status: true })}<h1 data-user="${esc(other)}">${esc(prof(other).displayName)}</h1><span class="tb-id">#${esc(other)}</span></div>
+      <div class="tb-actions">${S.me.friends.includes(other) ? btn('call', 'phone', 'Ligar') : ''}${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${sino()}${btn('dm-profile', 'circle-user-round', 'Perfil', S.panel === 'profile')}</div>`));
     return;
   }
   if (cid.startsWith('gdm-')) {
     const g = S.groups.find(x => x.id === cid);
-    bar.innerHTML = withMenu(`<div class="tb-title">${icon('users', 20)}<h1>${esc(g?.name || 'Grupo')}</h1></div>
-      <div class="tb-actions">${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('group-menu', 'ellipsis', 'Opções do grupo')}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`);
+    pintar(bar, withMenu(`<div class="tb-title">${icon('users', 20)}<h1>${esc(g?.name || 'Grupo')}</h1></div>
+      <div class="tb-actions">${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${sino()}${btn('group-menu', 'ellipsis', 'Opções do grupo')}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`));
     return;
   }
   const found = findChannel(cid);
-  if (!found) { bar.innerHTML = mobileBtn; return; }
-  bar.innerHTML = withMenu(`<div class="tb-title">${icon(channelIcon(found.ch), 20)}<h1>${esc(found.ch.name)}</h1>${found.ch.topic ? `<span class="tb-topic">${esc(found.ch.topic)}</span>` : ''}${found.ch.slowmode ? `<span class="tb-chip" title="Modo lento">${icon('timer', 13)} ${found.ch.slowmode}s</span>` : ''}</div>
-    <div class="tb-actions">${btn('invite', 'user-plus', 'Convidar pessoas')}${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`);
+  if (!found) { pintar(bar, mobileBtn); return; }
+  pintar(bar, withMenu(`<div class="tb-title">${icon(channelIcon(found.ch), 20)}<h1>${esc(found.ch.name)}</h1>${found.ch.topic ? `<span class="tb-topic">${esc(found.ch.topic)}</span>` : ''}${found.ch.slowmode ? `<span class="tb-chip" title="Modo lento">${icon('timer', 13)} ${found.ch.slowmode}s</span>` : ''}</div>
+    <div class="tb-actions">${found.srv.id === 'srv-geral' ? '' : btn('invite', 'user-plus', 'Convidar pessoas')}${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${sino()}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`));
 }
 
 // ---------------- barra do usuário ----------------
 function renderMeBar() {
   const me = S.me;
-  $('#me-bar').innerHTML = `
+  pintar($('#me-bar'), `
     <button class="me-main" data-act="status-menu" title="Mudar status">
       ${avatarHtml(me.id, 34, { status: true })}
       <span class="me-text"><span class="me-name">${esc(me.displayName)}</span><span class="me-id">#${esc(me.id)} · ${STATUS_LABEL[me.status] || ''}</span></span>
     </button>
     <button class="ghost-icon ${voice.muted ? 'danger-on' : ''}" data-act="toggle-mute" title="${voice.muted ? 'Ativar microfone' : 'Silenciar microfone'}">${icon(voice.muted ? 'mic-off' : 'mic', 18)}</button>
     <button class="ghost-icon ${voice.deafened ? 'danger-on' : ''}" data-act="toggle-deafen" title="${voice.deafened ? 'Voltar a ouvir' : 'Desativar áudio'}">${icon(voice.deafened ? 'headphone-off' : 'headphones', 18)}</button>
-    <button class="ghost-icon" data-act="settings" title="Configurações">${icon('settings', 18)}</button>`;
+    <button class="ghost-icon" data-act="settings" title="Configurações e idioma">${icon('settings', 18)}</button>`);
 }
 
 function statusMenu(e) {
@@ -289,8 +397,8 @@ function statusMenu(e) {
   const set = (status) => rpc('profile:update', { status });
   const items = ['online', 'idle', 'dnd', 'invisible'].map(s => ({ label: STATUS_LABEL[s], icon: 'circle', fn: () => set(s) }));
   const el = openMenu(r.left, r.top - 260, [
-    { html: `<div class="menu-id"><span>Seu ID</span><strong>#${esc(S.me.id)}</strong></div>` },
-    { label: 'Copiar meu ID', icon: 'copy', fn: () => copyText(`#${S.me.id}`, 'ID copiado.') },
+    { html: `<div class="menu-id"><span>Seu número</span><strong>#${esc(S.me.id)}</strong></div>` },
+    { label: 'Copiar meu número', icon: 'copy', fn: () => copyText(`#${S.me.id}`, 'Número copiado.') },
     '-', ...items, '-',
     { label: 'Definir status personalizado', icon: 'smile', fn: async () => { const t = await promptDialog('Status personalizado', { label: 'O que você está fazendo?', value: S.me.customStatus, maxlength: 60 }); if (t !== null) rpc('profile:update', { customStatus: t }); } },
     { label: 'Editar perfil', icon: 'pencil', fn: () => openSettings('profile') }
@@ -338,7 +446,17 @@ function hideConnBanner() { $('#conn-banner')?.remove(); }
 // então nada é desenhado até ela voltar.
 const renderBackground = () => renderAll({ background: true });
 const renderLists = () => { renderRail(); renderSidebar(); };
-const renderProfiles = () => { renderLists(); renderTopbar(); renderMeBar(); renderSidePanel(); if (S.activeChannelId) renderMessages(); if (S.view === 'home' && !S.activeChannelId) renderHome(); };
+const renderPresence = () => { renderLists(); renderTopbar(); renderMeBar(); renderSidePanel(); if (S.view === 'home' && !S.activeChannelId) renderHome(); };
+const renderProfiles = () => { renderPresence(); if (S.activeChannelId) renderMessages(); };
+// o que a conversa mostra de uma pessoa: entrar, sair e mudar de status não a redesenham
+const naConversa = (p) => p && JSON.stringify([p.displayName, p.avatar, p.equipped, p.gr, p.isCreator, p.isAdmin, p.level]);
+const renderPerfisNovos = () => {
+  renderBackground();
+  if (S.activeChannelId) renderMessages();
+  if (['members', 'bans', 'reports', 'audit'].includes(srvSettings?.tab)) refreshServerSettings(srvSettings.serverId);
+  const campo = $('#composer-input');
+  if (document.activeElement === campo && /(^|\s)@\S*$/.test(campo.value.slice(0, campo.selectionStart))) handleAutocomplete();
+};
 const renderVoiceLists = () => { renderLists(); if (S.view === 'home' && !S.activeChannelId) renderHome(); };
 const renderCatalog = () => { if (S.view === 'shop') renderShop(); if (S.view === 'gr') renderGR(); if (S.activeChannelId) renderMessages(); renderSidePanel(); };
 const renderQueue = new Set();
@@ -380,13 +498,18 @@ function bindSocketEvents(sock) {
   sock.on('me:update', (me) => {
     const prev = S.me;
     S.me = me;
+    agendarSilencio();
+    if (prev && prev.friends.length !== me.friends.length) buscarPergunta();
     if (!me.isPlatformAdmin && S.view === 'admin') { S.view = 'home'; renderAll(); }
     if (prev && prev.points !== me.points) $$('.wallet-amount').forEach(el => { el.textContent = fmtNum(me.points); });
     queueRender();
   });
   sock.on('profile:update', (p) => {
+    const antes = naConversa(S.profiles[p.id]);
+    const novo = !S.profiles[p.id];
     S.profiles[p.id] = p;
-    queueRender(renderProfiles);
+    if (novo) return; // ninguém na tela está esperando por esta pessoa
+    queueRender(antes === naConversa(p) ? renderPresence : renderProfiles);
   });
   sock.on('wallet:update', ({ points, added, reason }) => {
     if (!S.me) return;
@@ -419,8 +542,13 @@ function bindSocketEvents(sock) {
   sock.on('message:new', onMessageNew);
   sock.on('message:updated', onMessageUpdated);
   sock.on('message:deleted', onMessageDeleted);
+  ouvirCombinados(sock);
+  sock.on('jogo:vez', onJogoVez);
+  sock.on('pergunta:mudou', () => { clearTimeout(pergunta.espera); pergunta.espera = setTimeout(buscarPergunta, 600); }); // vários amigos ao mesmo tempo, um pedido só
   sock.on('typing', onTyping);
-  sock.on('friends:incoming', ({ fromId }) => {
+  sock.on('channel:read', onChannelRead);
+  sock.on('friends:incoming', async ({ fromId }) => {
+    await comPerfil(fromId);
     const p = prof(fromId);
     toast(`${p.displayName} #${fromId} quer ser seu amigo.`);
     if (S.me.status !== 'dnd') audioEngine.playTone('mention');
@@ -431,10 +559,15 @@ function bindSocketEvents(sock) {
     desktopNotify('NiteGR', text);
   });
   sock.on('app:version', ({ version, force }) => { if (force || version !== S.loadedVersion) updateAvailable(force); });
+  sock.on('support:changed', onSupportChanged);
+  sock.on('ideias:novidade', onMuralNovidade);
   sock.on('app:announcement', (a) => { S.announcement = a; renderAnnouncement(); });
   sock.on('app:notice', showNotice);
+  sock.on('app:backup', lembrarBackup);
   sock.on('app:ligacao', receberLigacao);
   sock.on('auth:banned', (ban) => { S.authTerminated = true; voiceHardReset(); showBanScreen(ban); });
+  sock.on('admin:pendencias', aoMudarPendencias);
+  sock.on('admin:novidade', aoChegarNovidade);
   sock.on('admin:flag', ({ text }) => { if (S.me?.isPlatformAdmin) toast(text, 'error'); });
   sock.on('shop:catalog', (shop) => {
     S.shop = shop;
@@ -466,12 +599,31 @@ const ACTIONS = {
   'pins': () => togglePanel('pins'),
   'search': () => togglePanel('search'),
   'dm-profile': () => togglePanel('profile'),
+  'call': (el) => { closePop(); ligarPara(el.dataset.uid || dmOther(S.activeChannelId)); },
   'invite': () => inviteDialog(activeServer()),
   'server-menu': (el) => serverMenu(el),
   'add-friend': () => addFriendDialog(),
   'new-group': () => createGroupDialog(),
   'group-menu': (el) => groupMenu(el),
+  sino: (el) => menuDoSino(el),
   'quick-switch': () => quickSwitcher(),
+  support: () => openSupport(),
+  'new-server': (el) => createServerDialog(el.dataset.modelo),
+  'join-server': () => joinServerDialog(),
+  'copy-friend-link': () => copyText(linkDeAmigo(), avisoDoEndereco() ? `Link copiado. ${avisoDoEndereco()}` : 'Link copiado. Quem abrir já pode te adicionar.'),
+  'share-friend-link': () => compartilharLink(`Me adiciona no NiteGR, meu número é #${S.me.id}:`, linkDeAmigo()),
+  'edit-profile': () => openSettings('profile'),
+  'hide-steps': () => { safeSet(`dgr_passos_${S.me.id}`, '1'); renderHome(); renderSidebar(); },
+  'jogar': () => desafiarDialog(),
+  'combinar': () => combinarDialog(),
+  'ver-combinado': (el) => verCombinado(el),
+  pergunta: () => abrirPergunta(),
+  'mais-composer': (el) => maisDoCompositor(el),
+  'support-server': () => openServer('srv-geral'),
+  'read-rules': () => lerRegras(),
+  'mural': () => openMural(),
+  'accept-rules': (el) => aceitarRegras(el),
+  'support-kind': (el) => openSupport({ kind: el.dataset.kind }),
   'mobile-menu': () => document.querySelector('.app')?.classList.toggle('sidebar-open')
 };
 
@@ -480,6 +632,9 @@ function bindGlobalClicks() {
     const t = e.target;
     const app = document.querySelector('.app');
     if (app?.classList.contains('sidebar-open') && !t.closest('.sidebar') && !t.closest('#btn-mobile-menu')) app.classList.remove('sidebar-open');
+    // link de convite colado numa conversa abre aqui dentro, não no navegador
+    const link = S.ready && t.closest('a[href]') && lerLink(t.closest('a[href]').href);
+    if (link) { e.preventDefault(); return abrirLink(link); }
     const act = t.closest('[data-act]');
     if (act && ACTIONS[act.dataset.act]) { e.preventDefault(); return ACTIONS[act.dataset.act](act, e); }
     const srvBtn = t.closest('[data-server]');
@@ -507,15 +662,18 @@ function bindGlobalClicks() {
     const user = t.closest('[data-user]');
     if (user && !t.closest('.popover') && !t.closest('[data-no-profile]')) return openProfilePopover(user.dataset.user, user.getBoundingClientRect());
     const sp = t.closest('[data-spoiler]');
-    if (sp) return sp.classList.add('revealed');
+    if (sp && !sp.classList.contains('revealed')) return sp.classList.add('revealed');
+    const deFora = t.closest('[data-de-fora]');
+    if (deFora) { deForaLiberados.add(deFora.dataset.deFora); return renderMessages(); }
     const zoom = t.closest('[data-zoom]');
-    if (zoom) return lightbox(zoom.currentSrc || zoom.src);
+    if (zoom) return abrirFoto(zoom);
     const copyCode = t.closest('[data-copy-code]');
     if (copyCode) return copyText(copyCode.closest('.code-block').querySelector('code').innerText, 'Código copiado.');
   });
   document.addEventListener('contextmenu', (e) => {
     const user = e.target.closest('[data-user]');
     if (user && !e.target.closest('.msg')) { e.preventDefault(); userContextMenu(user.dataset.user, e.clientX, e.clientY, !!e.target.closest('[data-voice-user]')); }
+    if (S.ready && e.target.closest('#side-body') && menuDaLinha(e.target, e.clientX, e.clientY)) e.preventDefault();
     const srvBtn = e.target.closest('[data-server]');
     if (srvBtn) { e.preventDefault(); const s = S.servers.find(x => x.id === srvBtn.dataset.server); if (s) serverMenu(srvBtn, s, e.clientX, e.clientY); }
   });
@@ -527,27 +685,50 @@ function bindGlobalClicks() {
   $('#rail-join').onclick = () => joinServerDialog();
 }
 
-// troca rápida (Ctrl+K)
+// Busca geral (Ctrl+K): conversas, servidores, canais e as ações mais usadas.
 function quickSwitcher() {
+  if ($('#qs-input')) return;
+  const naoLidas = (cid) => novidades(cid).count;
   const items = [];
-  for (const id of S.me.friends) items.push({ label: prof(id).displayName, sub: `#${id}`, ic: 'at-sign', go: () => openDM(id) });
-  for (const g of S.groups) items.push({ label: g.name, sub: 'grupo', ic: 'users', go: () => { S.view = 'home'; S.activeServerId = null; openChannel(g.id); } });
-  for (const s of S.servers) for (const c of s.channels) items.push({ label: c.name, sub: s.name, ic: channelIcon(c), go: () => { if (c.type === 'voice') { openServer(s.id); joinVoice(c.id); } else { S.view = 'server'; S.activeServerId = s.id; openChannel(c.id); } } });
+  const dms = [...new Set([...(S.me.dms || []), ...S.me.friends])].filter(conhece);
+  for (const id of dms) items.push({ label: prof(id).displayName, sub: `#${id}`, av: id, novas: naoLidas(dmChannelId(id)), go: () => openDM(id) });
+  for (const g of S.groups) items.push({ label: g.name, sub: 'grupo', ic: 'users', novas: naoLidas(g.id), go: () => { S.view = 'home'; S.activeServerId = null; openChannel(g.id); } });
+  for (const s of S.servers) items.push({ label: s.name, sub: 'servidor', ic: 'server', novas: 0, go: () => openServer(s.id) });
+  for (const s of S.servers) for (const c of s.channels) items.push({ canal: true, label: c.name, sub: s.name, ic: channelIcon(c), novas: naoLidas(c.id), go: () => { if (c.type === 'voice') { openServer(s.id); joinVoice(c.id); } else { S.view = 'server'; S.activeServerId = s.id; openChannel(c.id); } } });
+  const acoes = [
+    ['Adicionar amigo', 'user-plus', () => addFriendDialog()], ['Criar servidor', 'plus', () => createServerDialog()], ['Entrar com convite', 'link', () => joinServerDialog()],
+    ['Mudar o tema', 'palette', () => openSettings('appearance')], ['Editar perfil', 'pencil', () => openSettings('profile')], ['Testar o microfone', 'mic', () => openSettings('voice')],
+    ['Falar com a equipe', 'hand', () => openSupport()], ['Mural de ideias', 'sparkles', () => openMural()], ['Loja', 'shopping-bag', () => openShop()], ['Planos GR', 'gem', () => openGR()], ['Configurações', 'settings', () => openSettings()]
+  ].map(([label, ic, go]) => ({ acao: true, label: traduzir(label), sub: traduzir('ação'), ic, novas: 0, go }));
+  // sem nada digitado: o que tem mensagem nova, as últimas conversas e algumas ações
+  const inicio = [...items.filter(i => i.novas), ...items.filter(i => !i.novas && !i.canal).slice(0, 5), ...acoes.slice(0, 4)].slice(0, 10);
   const m = openModal({
-    size: 'sm', cls: 'switcher',
-    body: `<input id="qs-input" placeholder="Para onde você quer ir?" /><div id="qs-list" class="qs-list"></div>`
+    size: 'sm', cls: 'switcher', label: 'Buscar',
+    body: `<input id="qs-input" placeholder="Nome, canal, #número ou ação" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="qs-list" aria-label="Buscar" /><div id="qs-list" class="qs-list" role="listbox"></div>
+      <p class="qs-dica"><span><kbd>↑</kbd> <kbd>↓</kbd> escolher</span><span><kbd>Enter</kbd> abrir</span><span><kbd>Esc</kbd> fechar</span></p>`
   });
-  let sel = 0, filtered = items;
+  let sel = 0, filtered = inicio;
+  const inp = m.el.querySelector('#qs-input'), lista = m.el.querySelector('#qs-list');
+  const abrir = (it) => { m.close(); it.go(); };
   const draw = () => {
-    m.el.querySelector('#qs-list').innerHTML = filtered.slice(0, 12).map((it, i) => `<button class="qs-item ${i === sel ? 'sel' : ''}" data-i="${i}">${icon(it.ic, 16)}<span>${esc(it.label)}</span><small>${esc(it.sub)}</small></button>`).join('') || '<p class="muted small pad">Nada encontrado.</p>';
-    m.el.querySelectorAll('.qs-item').forEach(b => b.onclick = () => { m.close(); filtered[Number(b.dataset.i)].go(); });
+    lista.innerHTML = filtered.map((it, i) => `<button class="qs-item ${i === sel ? 'sel' : ''}" id="qs-${i}" role="option" aria-selected="${i === sel}" tabindex="-1" data-i="${i}">${it.av ? avatarHtml(it.av, 26, { status: true }) : `<i class="qs-ico">${icon(it.ic, 16)}</i>`}<span ${it.acao ? '' : 'class="uname"'}>${esc(it.label)}</span>${it.novas ? `<b class="pill-badge">${it.novas}</b>` : ''}<small>${esc(it.sub)}</small></button>`).join('') || '<p class="muted small pad">Nada encontrado. Tente outra palavra.</p>';
+    inp.setAttribute('aria-activedescendant', filtered.length ? `qs-${sel}` : '');
+    lista.querySelectorAll('.qs-item').forEach(b => b.onclick = () => abrir(filtered[Number(b.dataset.i)]));
+    lista.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
   };
-  const inp = m.el.querySelector('#qs-input');
-  inp.oninput = () => { const q = inp.value.toLowerCase().replace(/^#/, ''); filtered = items.filter(it => it.label.toLowerCase().includes(q) || it.sub.toLowerCase().includes(q)); sel = 0; draw(); };
+  inp.oninput = () => {
+    const q = semAcento(inp.value.trim()), id = q.replace(/^#/, '');
+    // quem começa com o que foi digitado vem antes de quem só contém
+    const nota = (it) => { const l = semAcento(it.label); return l.startsWith(q) || it.sub === `#${id}` ? 0 : l.includes(q) ? 1 : semAcento(it.sub).includes(q) && !it.acao ? 2 : 3; };
+    filtered = q ? [...items, ...acoes].map(it => [nota(it), it]).filter(x => x[0] < 3).sort((x, y) => x[0] - y[0]).map(x => x[1]).slice(0, 12) : inicio;
+    if (/^\d{1,9}$/.test(id) && id !== S.me.id && !S.me.friends.includes(id)) filtered.push({ acao: true, label: `Adicionar #${id}`, sub: '', ic: 'user-plus', novas: 0, go: () => addFriendDialog(id) });
+    sel = 0;
+    draw();
+  };
   inp.onkeydown = (e) => {
-    if (e.key === 'ArrowDown') { sel = Math.min(sel + 1, Math.min(filtered.length, 12) - 1); draw(); e.preventDefault(); }
-    if (e.key === 'ArrowUp') { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); }
-    if (e.key === 'Enter' && filtered[sel]) { m.close(); filtered[sel].go(); }
+    const passo = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (passo && filtered.length) { sel = (sel + passo + filtered.length) % filtered.length; draw(); e.preventDefault(); }
+    if (e.key === 'Enter' && filtered[sel]) { e.preventDefault(); abrir(filtered[sel]); }
   };
   draw();
 }
@@ -570,6 +751,9 @@ function applyAppearance() {
 
 // ---------------- início ----------------
 document.addEventListener('DOMContentLoaded', () => {
+  guardarLinkRecebido();
+  $('#auth-idioma').innerHTML = opcoesDeIdioma(IDIOMA);
+  $('#auth-idioma').onchange = (e) => mudarIdioma(e.target.value);
   hydrateIcons();
   applyAppearance();
   try {
@@ -594,7 +778,7 @@ document.addEventListener('DOMContentLoaded', () => {
 let updateTimer = null, updateSnoozeUntil = 0;
 function canAutoReload() {
   return S.socket?.connected && !S.pendingRpc && !myOutbox().length &&
-    !voice.channelId && !$('#composer-input').value.trim() && !modalStack.length && !chat.uploads.length && !chat.recorder;
+    !voice.channelId && !voice.voltando && !chamada.atual && !$('#composer-input').value.trim() && !modalStack.length && !chat.uploads.length && !chat.recorder;
 }
 function doReload() {
   try { sessionStorage.setItem('dgr_after_update', '1'); } catch {}
@@ -602,7 +786,7 @@ function doReload() {
 }
 function updateAvailable(force = false) {
   S.updatePending = true;
-  if (force && !voice.channelId && S.socket?.connected && !S.pendingRpc && !myOutbox().length) return doReload();
+  if (force && !voice.channelId && !chamada.atual && S.socket?.connected && !S.pendingRpc && !myOutbox().length) return doReload();
   renderUpdateBar();
 }
 function renderUpdateBar() {
@@ -721,3 +905,21 @@ document.addEventListener('pointermove', (e) => {
   });
   luzEvento = e;
 }, { passive: true });
+
+// ---------------- a tela se redesenha o tempo todo: o foco do teclado continua no mesmo lugar ----------------
+function manterFoco(desenhar) {
+  return function (...a) {
+    const antes = document.activeElement;
+    const caixa = antes && !antes.matches('body, input, textarea, select') && antes.closest('#side-head, #side-body, #rail-servers, #topbar, #me-bar, #view-home, #side-panel');
+    const dado = caixa && Array.from(antes.attributes).find(x => /^(id|data-(?!icon|nt|size|no-profile))/.test(x.name));
+    const r = desenhar.apply(this, a);
+    if (dado && !antes.isConnected) caixa.querySelector(`[${dado.name}="${CSS.escape(dado.value)}"]`)?.focus({ preventScroll: true });
+    return r;
+  };
+}
+renderRail = manterFoco(renderRail);
+renderSidebar = manterFoco(renderSidebar);
+renderTopbar = manterFoco(renderTopbar);
+renderMeBar = manterFoco(renderMeBar);
+renderHome = manterFoco(renderHome);
+renderSidePanel = manterFoco(renderSidePanel);

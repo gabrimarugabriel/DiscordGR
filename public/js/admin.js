@@ -15,47 +15,140 @@ const PERM_INFO = {
   CREATE_INVITE: ['Criar convites', 'Gerar códigos para chamar pessoas.']
 };
 
-function createServerDialog() {
+// Modelos de servidor: cada um já nasce com as salas que esse tipo de grupo usa.
+const MODELOS_DE_SERVIDOR = {
+  amigos: ['Amigos', 'smile', 'Papo do dia a dia, fotos e rolês', [
+    ['text', 'geral', 'Conversa do dia a dia'], ['text', 'fotos e memes', 'Manda ver'], ['text', 'rolês', 'Quem vai, onde e que horas'],
+    ['voice', 'Sofá'], ['voice', 'Sessão de filme']]],
+  jogos: ['Jogos', 'gamepad-2', 'Montar time, mostrar clipe, entrar em call', [
+    ['text', 'geral', 'Conversa livre'], ['text', 'montar time', 'Diga o jogo, o horário e quantas vagas'], ['text', 'clipes', 'As melhores jogadas'],
+    ['voice', 'Sala principal'], ['voice', 'Time 1'], ['voice', 'Time 2']]],
+  estudos: ['Estudos', 'scroll-text', 'Turma, dúvidas, material e provas', [
+    ['text', 'geral', 'Conversa da turma'], ['announcement', 'provas e prazos', 'Datas que ninguém pode esquecer'], ['text', 'dúvidas', 'Pergunte sem vergonha'], ['text', 'materiais', 'Resumos, links e arquivos'],
+    ['voice', 'Estudo em grupo'], ['voice', 'Sala silenciosa']]],
+  familia: ['Família', 'house', 'Avisos, fotos e a lista do mercado', [
+    ['text', 'geral', 'Conversa da família'], ['text', 'fotos', 'Um álbum só nosso'], ['text', 'lista do mercado', 'O que está faltando em casa'], ['announcement', 'avisos', 'Recados importantes'],
+    ['voice', 'Sala de casa']]],
+  vazio: ['Do zero', 'plus', 'Um canal e uma sala, o resto é com você', [
+    ['text', 'geral', ''], ['voice', 'Sala de voz']]]
+};
+
+function createServerDialog(modelo = 'amigos') {
   openModal({
-    title: 'Criar servidor', size: 'sm',
-    body: `<p class="muted">Um espaço para você e seus amigos. Dá para mudar tudo depois.</p>
+    title: 'Criar servidor', size: 'md', cls: 'novo-servidor',
+    body: `<p class="muted">Um lugar seu, com salas de texto e de voz. Escolha o jeito dele e mude o que quiser depois.</p>
+      <button type="button" class="link small tenho-convite" id="ns-convite">${icon('link', 15)} Tenho um convite</button>
+      <div class="modelos" role="radiogroup" aria-label="Modelo do servidor">${Object.entries(MODELOS_DE_SERVIDOR).map(([k, [nome, ic, desc]]) =>
+        `<button type="button" class="modelo m-${k}" role="radio" data-modelo="${k}">${icon(ic, 22)}<b>${nome}</b><small>${desc}</small></button>`).join('')}</div>
+      <div class="modelo-salas" id="ns-salas" aria-live="polite"></div>
       <label class="field"><span>Nome do servidor</span><input id="ns-name" maxlength="60" placeholder="Servidor de ${esc(S.me.displayName)}" /></label>`,
-    actions: [{ label: 'Cancelar' }, { label: 'Criar', kind: 'primary', fn: async (m) => {
-      const res = await rpc('server:create', { name: m.el.querySelector('#ns-name').value || `Servidor de ${S.me.displayName}` });
-      if (res.ok) setTimeout(() => openServer(res.serverId), 120);
+    onMount: (m) => {
+      const escolher = (k) => {
+        modelo = k;
+        m.el.querySelectorAll('[data-modelo]').forEach(b => { b.classList.toggle('on', b.dataset.modelo === k); b.setAttribute('aria-checked', String(b.dataset.modelo === k)); });
+        m.el.querySelector('#ns-salas').innerHTML = `<span class="muted small">Já vem com</span>${MODELOS_DE_SERVIDOR[k][3].map(([type, nome]) => `<span class="sala">${icon(channelIcon({ type }), 14)}<span>${nome}</span></span>`).join('')}`;
+      };
+      m.el.querySelectorAll('[data-modelo]').forEach(b => b.onclick = () => escolher(b.dataset.modelo));
+      m.el.querySelector('#ns-convite').onclick = () => { m.close(); joinServerDialog(); };
+      m.el.querySelector('#ns-name').onkeydown = (e) => { if (e.key === 'Enter') m.el.querySelector('[data-modal-action="1"]').click(); };
+      escolher(MODELOS_DE_SERVIDOR[modelo] ? modelo : 'amigos');
+    },
+    actions: [{ label: 'Cancelar' }, { label: 'Criar servidor', kind: 'primary', fn: async (m) => {
+      // os nomes das salas nascem no idioma de quem cria
+      const channels = MODELOS_DE_SERVIDOR[modelo][3].map(([type, name, topic]) => ({ type, name: traduzir(name), topic: topic ? traduzir(topic) : '' }));
+      const res = await rpc('server:create', { name: m.el.querySelector('#ns-name').value.trim() || `Servidor de ${S.me.displayName}`, channels });
+      if (res.ok) setTimeout(() => { openServer(res.serverId); inviteDialog(activeServer(), { novo: true }); }, 160);
       return res.ok;
     } }]
   });
 }
 
-function joinServerDialog() {
+// ---------------- convites ----------------
+const linkDoConvite = (code) => `${S.serverUrl}/convite/${code}`;
+const linkDeAmigo = () => `${S.serverUrl}/amigo/${S.me.id}`;
+// Quem roda o servidor no próprio PC mandaria um link que não abre para mais ninguém.
+function avisoDoEndereco() {
+  const h = new URL(S.serverUrl).hostname;
+  if (/^(localhost|.*\.localhost|127\..*|\[::1\])$/.test(h)) return 'Este endereço só abre neste computador.';
+  if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)) return 'Este endereço só abre para quem está na mesma rede que você.';
+  return '';
+}
+const avisoDoEnderecoHtml = () => (avisoDoEndereco() ? `<p class="aviso-endereco">${icon('triangle-alert', 16)}<span>${avisoDoEndereco()}</span></p>` : '');
+// A folha de compartilhar do aparelho; onde ela não existe, o botão nem aparece.
+const podeCompartilhar = () => typeof navigator.share === 'function';
+async function compartilharLink(text, url) {
+  try { await navigator.share({ title: 'NiteGR', text: traduzir(text), url }); }
+  catch (e) { if (e.name !== 'AbortError') copyText(url, 'Link copiado. Agora é só colar na conversa.'); }
+}
+
+function conviteHtml(i) {
+  return `<div class="convite-card"><div class="avatar" style="--s:52px;--tint:${tintFor(i.serverId)}">${i.icon ? `<img src="${esc(asset(i.icon))}" alt="" />` : `<span>${esc(initials(i.name))}</span>`}</div>
+    <div><b data-nt>${esc(i.name)}</b><small><i class="status-dot inline s-online"></i><span>${i.online} online</span><i class="status-dot inline s-offline"></i><span>${i.members} ${i.members === 1 ? 'membro' : 'membros'}</span></small></div></div>`;
+}
+
+// Quem acabou de entrar cai na conversa. No iPhone openServer mostra só a lista de canais, e a pessoa nova não saberia onde tocar.
+function chegarNoServidor(id) {
+  openServer(id);
+  const canal = S.servers.find(s => s.id === id)?.channels.find(c => c.type !== 'voice');
+  if (canal && !S.activeChannelId) openChannel(canal.id);
+}
+
+function joinServerDialog(code = '') {
+  let espera = null;
   openModal({
-    title: 'Entrar em um servidor', size: 'sm',
-    body: `<p class="muted">Cole o código de convite que te mandaram.</p><label class="field"><span>Convite</span><input id="js-code" maxlength="120" placeholder="ex.: k7p2xq9m" /></label>`,
-    actions: [{ label: 'Cancelar' }, { label: 'Entrar', kind: 'primary', fn: async (m) => {
+    title: code ? 'Você recebeu um convite' : 'Entrar em um servidor', size: 'sm',
+    body: `<label class="field ${code ? 'hidden' : ''}"><span>Link ou código do convite</span><input id="js-code" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Cole aqui o que te mandaram" value="${esc(code)}" /></label>
+      <div id="js-prev" class="af-preview" aria-live="polite"></div>`,
+    onMount: (m) => {
+      const inp = m.el.querySelector('#js-code'), prev = m.el.querySelector('#js-prev'), ok = m.el.querySelector('[data-modal-action="1"]');
+      const ver = async () => {
+        const valor = inp.value.trim();
+        if (!valor) { prev.innerHTML = ''; return; }
+        const r = await rpc('invite:info', { code: valor }, { silent: true });
+        if (inp.value.trim() !== valor) return;
+        prev.innerHTML = r.ok ? conviteHtml(r) + (r.joined ? '<p class="muted small">Você já está neste servidor.</p>' : '') : `<p class="err-text">${esc(r.error)}</p>`;
+        ok.textContent = r.ok && r.joined ? 'Abrir' : 'Entrar'; ok.disabled = !!code && !r.ok;
+      };
+      inp.oninput = () => { clearTimeout(espera); espera = setTimeout(ver, 300); };
+      inp.onkeydown = (e) => { if (e.key === 'Enter') ok.click(); };
+      ver();
+      if (code) setTimeout(() => ok.focus(), 60);
+    },
+    actions: [{ label: code ? 'Agora não' : 'Cancelar' }, { label: 'Entrar', kind: 'primary', fn: async (m) => {
       const res = await rpc('server:join', { code: m.el.querySelector('#js-code').value });
-      if (res.ok) setTimeout(() => openServer(res.serverId), 120);
+      if (res.ok) setTimeout(() => chegarNoServidor(res.serverId), 160);
       return res.ok;
     } }]
   });
 }
 
-async function inviteDialog(srv) {
+async function inviteDialog(srv, { novo = false } = {}) {
   if (!srv) return;
   const res = await rpc('invite:create', { serverId: srv.id });
   if (!res.ok) return;
+  const link = linkDoConvite(res.code);
+  const fora = S.me.friends.filter(f => !srv.members[f]);
   openModal({
-    title: `Convidar para ${srv.name}`, size: 'sm',
-    body: `<p class="muted">Mande este código. A pessoa usa em "Entrar com convite" (ícone de bússola).</p>
-      <div class="secret-row"><code class="secret big">${esc(res.code)}</code><button class="btn" id="inv-copy">${icon('copy', 16)} Copiar</button></div>
-      ${S.me.friends.length ? `<div class="field"><span>Ou envie direto para um amigo</span><div class="pick-list">${S.me.friends.filter(f => !srv.members[f]).map(f => `<div class="pick-item">${avatarHtml(f, 26)}<span>${esc(prof(f).displayName)}</span><button class="btn sm" data-inv-to="${esc(f)}">Enviar</button></div>`).join('') || '<p class="muted small">Todos os seus amigos já estão aqui.</p>'}</div></div>` : ''}`,
+    title: novo ? 'Servidor pronto. Chame a galera' : `Convidar para ${srv.name}`, size: 'sm',
+    body: `<p class="muted">Quem abrir este link entra com um clique. Se a pessoa não tiver conta, ela cria na hora.</p>
+      <div class="link-row"><input id="inv-link" readonly data-nt value="${esc(link)}" aria-label="Link do convite" /><button class="btn primary" id="inv-copy">${icon('copy', 16)} Copiar link</button></div>
+      ${podeCompartilhar() ? `<button class="btn wide" id="inv-share">${icon('send', 16)} Compartilhar</button>` : ''}
+      ${avisoDoEnderecoHtml()}
+      <p class="muted small convite-codigo"><span>Ou passe só o código:</span> <button class="id-chip" id="inv-code" title="Copiar código" data-nt>${esc(res.code)} ${icon('copy', 12)}</button></p>
+      ${S.me.friends.length ? `<div class="field"><span>Mandar para um amigo</span><div class="pick-list">${fora.map(f => `<div class="pick-item">${avatarHtml(f, 30, { status: true })}<span class="uname">${esc(prof(f).displayName)}</span><button class="btn sm" data-inv-to="${esc(f)}">Enviar</button></div>`).join('') || '<p class="muted small">Todos os seus amigos já estão aqui.</p>'}</div></div>` : ''}`,
     onMount: (m) => {
-      m.el.querySelector('#inv-copy').onclick = () => copyText(res.code, 'Convite copiado.');
+      const campo = m.el.querySelector('#inv-link'), copiar = m.el.querySelector('#inv-copy');
+      campo.onclick = () => campo.select();
+      copiar.onclick = () => copyText(link, 'Link copiado. Agora é só colar na conversa.');
+      const mandar = m.el.querySelector('#inv-share');
+      if (mandar) mandar.onclick = () => compartilharLink(`Entra no ${srv.name} comigo no NiteGR:`, link);
+      setTimeout(() => copiar.focus(), 60);
+      m.el.querySelector('#inv-code').onclick = () => copyText(res.code, 'Código copiado.');
       m.el.querySelectorAll('[data-inv-to]').forEach(b => b.onclick = async () => {
+        b.disabled = true;
         const dm = await rpc('dm:open', { id: b.dataset.invTo });
-        if (!dm.ok) return;
-        const r = await rpc('message:send', { channelId: dm.channelId, content: `Entra no **${srv.name}**! Código de convite: \`${res.code}\`` });
-        if (r.ok) { b.textContent = 'Enviado'; b.disabled = true; }
+        const r = dm.ok && await rpc('message:send', { channelId: dm.channelId, content: `Entra no **${srv.name}**! ${link}` });
+        if (r?.ok) b.textContent = 'Enviado'; else b.disabled = false;
       });
     }
   });
@@ -66,11 +159,11 @@ function serverMenu(el, srv = activeServer(), x, y) {
   const r = el.getBoundingClientRect();
   const owner = srv.ownerId === S.me.id;
   const items = [
-    { label: 'Convidar pessoas', icon: 'user-plus', fn: () => inviteDialog(srv) },
+    srv.id !== 'srv-geral' && { label: 'Convidar pessoas', icon: 'user-plus', fn: () => inviteDialog(srv) }, // no suporte todo mundo já está
     (canI('MANAGE_SERVER', srv) || canI('MANAGE_ROLES', srv) || canI('BAN_MEMBERS', srv) || canI('KICK_MEMBERS', srv)) && { label: 'Configurações do servidor', icon: 'settings', fn: () => openServerSettings(srv.id) },
     canI('MANAGE_CHANNELS', srv) && { label: 'Criar canal', icon: 'plus', fn: () => channelDialog(srv, null, 'text') },
-    { label: 'Copiar ID do servidor', icon: 'copy', fn: () => copyText(srv.id, 'ID copiado.') },
-    { label: 'Marcar tudo como lido', icon: 'check', fn: () => { for (const [cid, u] of S.unread) if (u.serverId === srv.id) S.unread.delete(cid); renderAll(); } },
+    { label: 'Marcar tudo como lido', icon: 'check', fn: () => { for (const [cid, u] of S.unread) if (u.serverId === srv.id) S.unread.delete(cid); rpc('channel:read', { serverId: srv.id }, { silent: true }); renderAll(); } },
+    itemDeSilencio(srv.id, x ?? r.left + 8, y ?? r.bottom + 6),
     !owner && srv.id !== 'srv-geral' && '-',
     !owner && srv.id !== 'srv-geral' && { label: 'Sair do servidor', icon: 'log-out', danger: true, fn: async () => { if (await confirmDialog('Sair do servidor', `Sair de "${srv.name}"? Você só volta com um convite.`, { ok: 'Sair', danger: true })) rpc('server:leave', { serverId: srv.id }); } }
   ];
@@ -87,7 +180,7 @@ function channelDialog(srv, channelId, type = 'text') {
     title: ch ? `Editar ${t === 'voice' ? 'sala' : 'canal'}` : 'Criar canal', size: 'sm',
     body: `${ch ? '' : `<div class="segmented three" id="cd-type">${[['text', 'hash', 'Texto'], ['announcement', 'megaphone', 'Anúncios'], ['voice', 'volume-2', 'Voz']].map(([k, ic, l]) => `<button type="button" class="seg ${t === k ? 'active' : ''}" data-v="${k}">${icon(ic, 18)}<strong>${l}</strong></button>`).join('')}</div>`}
       <label class="field"><span>Nome</span><input id="cd-name" maxlength="40" value="${esc(ch?.name || '')}" placeholder="${t === 'voice' ? 'Sala de jogo' : 'novo-canal'}" /></label>
-      <label class="field ${t === 'voice' ? 'hidden' : ''}" id="cd-topic-f"><span>Tópico</span><input id="cd-topic" maxlength="200" value="${esc(ch?.topic || '')}" placeholder="Sobre o que é este canal?" /></label>
+      <label class="field ${t === 'voice' ? 'hidden' : ''}" id="cd-topic-f"><span>Descrição</span><input id="cd-topic" maxlength="200" value="${esc(ch?.topic || '')}" placeholder="Sobre o que é este canal?" /></label>
       <label class="field ${t === 'voice' ? 'hidden' : ''}" id="cd-slow-f"><span>Modo lento</span><select id="cd-slow">${[[0, 'Desligado'], [5, '5 segundos'], [10, '10 segundos'], [30, '30 segundos'], [60, '1 minuto'], [300, '5 minutos'], [900, '15 minutos']].map(([v, l]) => `<option value="${v}" ${(ch?.slowmode || 0) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="switch-row"><span><b>Canal privado</b><small class="muted">Só cargos escolhidos (e administração) veem.</small></span><input type="checkbox" class="switch" id="cd-private" ${ch?.isPrivate ? 'checked' : ''} /></label>
       <div class="field ${ch?.isPrivate ? '' : 'hidden'}" id="cd-roles"><span>Quem pode ver</span><div class="role-picks">${roles.map(r => `<label class="role-pick" style="--rc:${esc(r.color)}"><input type="checkbox" value="${esc(r.id)}" ${(ch?.allowedRoles || []).includes(r.id) ? 'checked' : ''} />${esc(r.name)}</label>`).join('') || '<p class="muted small">Crie cargos nas configurações do servidor.</p>'}</div></div>
@@ -161,7 +254,7 @@ function openServerSettings(serverId, tab = 'overview', focusUid = null) {
   ].filter(t => t[3]);
   if (!tabs.find(t => t[0] === tab)) tab = tabs[0][0];
   const modal = openModal({
-    size: 'full', cls: 'settings',
+    size: 'full', cls: 'settings', label: 'Configurações do servidor',
     body: `<div class="settings-layout">
       <nav class="settings-nav"><div class="settings-user"><div class="avatar" style="--s:36px;--tint:${tintFor(srv.id)}">${srv.icon ? `<img src="${esc(asset(srv.icon))}" alt="" />` : `<span>${esc(initials(srv.name))}</span>`}</div><div><b>${esc(srv.name)}</b><small>${Object.keys(srv.members).length} membros</small></div></div>
         ${tabs.map(([k, l, ic]) => `<button class="settings-tab" data-sstab="${k}">${icon(ic, 17)}<span>${l}</span></button>`).join('')}</nav>
@@ -187,7 +280,8 @@ function drawServerSettings() {
   const srv = S.servers.find(s => s.id === srvSettings.serverId);
   if (!srv) return srvSettings.modal.close();
   const el = srvSettings.modal.el;
-  el.querySelectorAll('[data-sstab]').forEach(b => b.classList.toggle('active', b.dataset.sstab === srvSettings.tab));
+  el.querySelectorAll('[data-sstab]').forEach(b => { b.classList.toggle('active', b.dataset.sstab === srvSettings.tab); b.toggleAttribute('aria-current', b.dataset.sstab === srvSettings.tab); });
+  el.querySelector('[data-sstab].active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   const box = el.querySelector('#ss-content');
   const scroll = box.scrollTop;
   ({ overview: ssOverview, roles: ssRoles, members: ssMembers, invites: ssInvites, bans: ssBans, reports: ssReports, audit: ssAudit })[srvSettings.tab](box, srv);
@@ -252,7 +346,7 @@ function ssRoles(box, srv) {
         <h3>Permissões</h3>
         <div class="perm-list">${S.permissions.map(p => `<label class="switch-row ${p === 'ADMINISTRATOR' && !isOwner ? 'locked' : ''}"><span><b>${esc(PERM_INFO[p]?.[0] || p)}</b><small class="muted">${esc(PERM_INFO[p]?.[1] || '')}</small></span><input type="checkbox" class="switch" value="${p}" ${role.permissions.includes(p) ? 'checked' : ''} ${p === 'ADMINISTRATOR' && !isOwner && !role.permissions.includes(p) ? 'disabled' : ''} /></label>`).join('')}</div>
         <div class="row between sticky-foot">
-          <div class="row gap">${role.id !== 'role-everyone' ? `<button class="btn sm" id="re-up">${icon('arrow-up', 14)}</button><button class="btn sm" id="re-down">${icon('arrow-down', 14)}</button><button class="btn sm danger" id="re-del">Apagar cargo</button>` : ''}</div>
+          <div class="row gap">${role.id !== 'role-everyone' ? `<button class="btn sm" id="re-up" title="Subir cargo">${icon('arrow-up', 14)}</button><button class="btn sm" id="re-down" title="Descer cargo">${icon('arrow-down', 14)}</button><button class="btn sm danger" id="re-del">Apagar cargo</button>` : ''}</div>
           <button class="btn primary" id="re-save">Salvar cargo</button></div>
       </div>` : ''}
     </div>`;
@@ -275,13 +369,13 @@ function ssMembers(box, srv) {
   const roles = srv.roles.filter(r => r.id !== 'role-everyone');
   const canRoles = canI('MANAGE_ROLES', srv);
   box.innerHTML = `<h2>Membros <span class="muted">${Object.keys(srv.members).length}</span></h2>
-    <input id="mm-filter" placeholder="Buscar por nome ou #ID" value="${esc(srvSettings.memberFilter)}" />
+    <input id="mm-filter" placeholder="Buscar por nome ou #número" value="${esc(srvSettings.memberFilter)}" />
     <div class="mm-list">${all.map(u => {
       const timed = (srv.timeouts?.[u] || 0) > Date.now();
       return `<div class="mm-row ${srvSettings.focusUid === u ? 'focus' : ''}">
         <div class="mm-who" data-user="${esc(u)}">${avatarHtml(u, 34, { status: true })}<div><b>${esc(prof(u).displayName)}</b><small class="muted">#${esc(u)}${srv.ownerId === u ? ' · dono' : ''}${timed ? ` · de castigo até ${fmtTime(srv.timeouts[u])}` : ''}</small></div></div>
         <div class="mm-roles">${roles.map(r => { const has = srv.members[u].includes(r.id); return `<button class="role-chip toggle ${has ? 'on' : ''}" style="--rc:${esc(r.color)}" ${canRoles ? `data-toggle-role="${esc(r.id)}" data-uid="${esc(u)}"` : 'disabled'}>${has ? icon('check', 12) : icon('plus', 12)}${esc(r.name)}</button>`; }).join('')}</div>
-        ${u !== S.me.id && u !== srv.ownerId ? `<button class="ghost-icon" data-mm-more="${esc(u)}">${icon('ellipsis', 18)}</button>` : '<span></span>'}
+        ${u !== S.me.id && u !== srv.ownerId ? `<button class="ghost-icon" data-mm-more="${esc(u)}" title="Mais">${icon('ellipsis', 18)}</button>` : '<span></span>'}
       </div>`;
     }).join('')}</div>`;
   const f = $('#mm-filter', box);
@@ -293,17 +387,17 @@ function ssMembers(box, srv) {
       canI('TIMEOUT_MEMBERS', srv) && { label: (srv.timeouts?.[uid] || 0) > Date.now() ? 'Tirar do castigo' : 'Castigo', icon: 'timer', fn: () => timeoutDialog(srv, uid) },
       canI('KICK_MEMBERS', srv) && srv.id !== 'srv-geral' && { label: 'Expulsar', icon: 'door-open', danger: true, fn: () => kickMember(srv, uid) },
       canI('BAN_MEMBERS', srv) && { label: 'Banir', icon: 'hammer', danger: true, fn: () => banMember(srv, uid) },
-      { label: 'Copiar ID', icon: 'copy', fn: () => copyText(`#${uid}`, 'ID copiado.') }
+      { label: 'Copiar número', icon: 'copy', fn: () => copyText(`#${uid}`, 'Número copiado.') }
     ]);
   });
 }
 
 function ssInvites(box, srv) {
   box.innerHTML = `<h2>Convites</h2>
-    <div class="row between"><p class="muted">Códigos ativos deste servidor.</p><button class="btn sm primary" id="iv-new">${icon('plus', 15)} Criar convite</button></div>
-    <div class="table-list">${srv.invites.length ? srv.invites.map(i => `<div class="tl-row"><code>${esc(i.code)}</code><span class="muted small">por ${esc(prof(i.createdBy).displayName)} · ${i.uses} uso(s)</span><button class="ghost-icon" data-copy-inv="${esc(i.code)}" title="Copiar">${icon('copy', 16)}</button><button class="ghost-icon" data-revoke-inv="${esc(i.code)}" title="Revogar">${icon('trash-2', 16)}</button></div>`).join('') : '<p class="muted small">Nenhum convite ainda.</p>'}</div>`;
+    <div class="row between"><p class="muted">Quem tem um destes links entra direto. Revogue o que não quiser mais.</p><button class="btn sm primary" id="iv-new">${icon('plus', 15)} Criar convite</button></div>
+    <div class="table-list">${srv.invites.length ? srv.invites.map(i => `<div class="tl-row"><code>${esc(i.code)}</code><span class="muted small">por ${esc(prof(i.createdBy).displayName)} · ${i.uses === 1 ? '1 uso' : `${i.uses} usos`}</span><button class="ghost-icon" data-copy-inv="${esc(i.code)}" title="Copiar link">${icon('copy', 16)}</button><button class="ghost-icon" data-revoke-inv="${esc(i.code)}" title="Revogar">${icon('trash-2', 16)}</button></div>`).join('') : '<p class="muted small">Nenhum convite ainda.</p>'}</div>`;
   $('#iv-new', box).onclick = () => inviteDialog(srv);
-  box.querySelectorAll('[data-copy-inv]').forEach(b => b.onclick = () => copyText(b.dataset.copyInv, 'Convite copiado.'));
+  box.querySelectorAll('[data-copy-inv]').forEach(b => b.onclick = () => copyText(linkDoConvite(b.dataset.copyInv), 'Link copiado. Agora é só colar na conversa.'));
   box.querySelectorAll('[data-revoke-inv]').forEach(b => b.onclick = () => rpc('invite:revoke', { serverId: srv.id, code: b.dataset.revokeInv }));
 }
 
@@ -326,5 +420,5 @@ function ssReports(box, srv) {
 }
 
 function ssAudit(box, srv) {
-  box.innerHTML = `<h2>Registro de ações</h2><div class="audit">${srv.auditLog.length ? srv.auditLog.map(a => `<div class="audit-row">${a.actorId && S.profiles[a.actorId] ? avatarHtml(a.actorId, 26) : `<div class="avatar" style="--s:26px">${icon('sparkle', 13)}</div>`}<span><b>${esc(a.actorId ? prof(a.actorId).displayName : a.actorName)}</b> ${esc(a.action.charAt(0).toLowerCase() + a.action.slice(1))}</span><small class="muted">${esc(fmtStamp(a.createdAt))}</small></div>`).join('') : '<p class="muted">Nada registrado ainda.</p>'}</div>`;
+  box.innerHTML = `<h2>Registro de ações</h2><div class="audit">${srv.auditLog.length ? srv.auditLog.map(a => `<div class="audit-row">${a.actorId && conhece(a.actorId) ? avatarHtml(a.actorId, 26) : `<div class="avatar" style="--s:26px">${icon('sparkle', 13)}</div>`}<span><b>${esc(a.actorId ? prof(a.actorId).displayName : a.actorName)}</b> ${esc(a.action.charAt(0).toLowerCase() + a.action.slice(1))}</span><small class="muted">${esc(fmtStamp(a.createdAt))}</small></div>`).join('') : '<p class="muted">Nada registrado ainda.</p>'}</div>`;
 }

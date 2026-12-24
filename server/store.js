@@ -4,13 +4,13 @@ const path = require('path');
 const crypto = require('crypto');
 
 const { env, ROOT } = require('./ambiente');
-const { DATA_DIR } = require('./database');
+const { DATA_DIR, VERSAO_ESQUEMA } = require('./database');
 
 // Os anexos ficam junto do banco, fora da pasta do programa: atualizar ou recompilar
 // o NiteGR não apaga nada. Arquivos de versões anteriores continuam sendo lidos de onde estavam.
 const UPLOAD_DIR = env('ANEXOS') ? path.resolve(env('ANEXOS')) : path.join(DATA_DIR, 'anexos');
 const OLD_UPLOAD_DIRS = [env('ANEXOS_ANTIGOS') && path.resolve(env('ANEXOS_ANTIGOS')), path.join(ROOT, 'uploads')].filter(Boolean);
-const DB_VERSION = 3;
+const DB_VERSION = VERSAO_ESQUEMA;
 
 if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
@@ -99,6 +99,9 @@ async function rescueUploads(db) {
   if (files) console.log(`[anexos] ${files} arquivo(s) da pasta antiga copiado(s) para ${UPLOAD_DIR} (${(bytes / 1048576).toFixed(1)} MB). Os originais continuam lá.`);
   return { files, failed };
 }
+// invisíveis e marcas que invertem a leitura: "foto\u202Egpj.exe" aparece como "fotoexe.jpg"
+const HIDDEN_CHARS = /[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u00ad\u115f\u1160\u3164]/g;
+const safeFileName = (name) => String(name || '').replace(HIDDEN_CHARS, '').replace(/[\u0000-\u001f\\/:*?"<>|\u007f]/g, '_').slice(0, 120).toWellFormed() || 'arquivo';
 const ALLOWED_INLINE = /^(image\/(png|jpeg|gif|webp)|video\/(mp4|webm|ogg)|audio\/(webm|ogg|mpeg|mp4|wav|x-wav))$/;
 
 function saveUploadBuffer(db, ownerId, buffer, mime, name) {
@@ -107,7 +110,7 @@ function saveUploadBuffer(db, ownerId, buffer, mime, name) {
   db.uploads[id] = {
     ownerId: String(ownerId),
     mime: String(mime || 'application/octet-stream').slice(0, 100),
-    name: String(name || 'arquivo').replace(/[\\/:*?"<>|\r\n]/g, '_').slice(0, 120),
+    name: safeFileName(name),
     size: buffer.length,
     createdAt: Date.now()
   };
@@ -137,7 +140,10 @@ function defaultUserFields() {
     friends: [], incoming: [], outgoing: [], blocked: [], notes: {}, dms: [],
     recoveryCodes: [], totp: null, gr: { tier: 'none', expiresAt: 0, lifetime: false },
     daily: { last: '', streak: 0 },
-    settings: { friendRequests: 'everyone' },
+    settings: { friendRequests: 'everyone', quemFala: 'servidores' },
+    silenciados: {}, // servidor ou conversa -> até quando (0 = até a pessoa ligar de novo)
+    regras: 0, // quando aceitou as regras do servidor de suporte
+    muralVisto: 0, // quando abriu "O que há de novo" no Mural de ideias
     profileColors: null,
     ips: [], devices: [], lastSeen: 0, globalMuteUntil: 0, notices: []
   };
@@ -170,6 +176,66 @@ function freshDB() {
     shopItems: [],
     flags: []
   };
+}
+
+// O servidor principal é a central de suporte. Roda uma vez por banco: o que a equipe
+// mudar depois fica como ela deixou, e canais e mensagens que já existiam são mantidos.
+function montarSuporte(db, main) {
+  if (main.name === 'NiteGR') main.name = 'Suporte NiteGR';
+  const canal = (id, name, type, topic, extra = {}) => ({ id, name, type, isPrivate: false, allowedRoles: [], slowmode: 0, topic, ...extra });
+  const antigos = new Map(main.channels.map(c => [c.id, c]));
+  const geral = antigos.get('ch-geral');
+  // o "geral" de fábrica vira "dúvidas"; se já teve conversa, continua existindo do jeito que era
+  const usado = geral && (geral.name !== 'geral' || (db.messages['ch-geral'] || []).length > 0);
+  const novos = [
+    canal('ch-bem-vindo', 'comece-aqui', 'announcement', 'Para que serve este servidor'),
+    canal('ch-regras', 'regras', 'announcement', 'Leia e aceite para poder escrever'),
+    antigos.get('ch-anuncios') || canal('ch-anuncios', 'novidades', 'announcement', ''),
+    canal(usado ? 'ch-duvidas' : 'ch-geral', 'dúvidas', 'text', 'Pergunte como usar o app. Quem souber, responde.'),
+    canal('ch-ajuda', 'ajuda-com-erros', 'text', 'Algo travou ou não funciona? Conte o que aconteceu e em qual aparelho.', { slowmode: 5 }),
+    canal('ch-ideias', 'ideias-de-update', 'text', 'Uma ideia por mensagem. Reaja com 👍 nas que você também quer.', { slowmode: 30 }),
+    canal('ch-reclamacoes', 'reclamações', 'text', 'Conte o que incomodou, com respeito. Se for particular, use Falar com a equipe.', { slowmode: 10 })
+  ];
+  const anuncios = novos[2];
+  if (anuncios.name === 'anuncios') { anuncios.name = 'novidades'; anuncios.topic = anuncios.topic || 'O que mudou no NiteGR'; }
+  const voz = antigos.get('ch-voz-1');
+  if (voz?.name === 'Sala 1') voz.name = 'Atendimento por voz';
+  const ids = new Set(novos.map(c => c.id));
+  main.channels = [...novos, ...main.channels.filter(c => !ids.has(c.id))];
+  db.meta.suporte = 1;
+}
+
+// Segunda versão dos textos dos canais (com o Mural de ideias). Só vale se todos os canais ainda
+// estão como o app criou: se alguém da equipe mudou, criou, apagou ou moveu um, nada é tocado.
+function revisarSuporte(db, main) {
+  db.meta.suporte = 2;
+  const separado = main.channels.some(c => c.id === 'ch-duvidas'); // o "geral" já tinha conversa e ficou à parte
+  const duvidas = ['dúvidas', 'Pergunte como usar o app. Quem souber, responde.', 0];
+  const fabrica = [
+    ['ch-bem-vindo', 'announcement', 'comece-aqui', 'Para que serve este servidor', 0],
+    ['ch-regras', 'announcement', 'regras', 'Leia e aceite para poder escrever', 0],
+    ['ch-anuncios', 'announcement', 'novidades', 'O que mudou no NiteGR', 0],
+    [separado ? 'ch-duvidas' : 'ch-geral', 'text', ...duvidas],
+    ['ch-ajuda', 'text', 'ajuda-com-erros', 'Algo travou ou não funciona? Conte o que aconteceu e em qual aparelho.', 5],
+    ['ch-ideias', 'text', 'ideias-de-update', 'Uma ideia por mensagem. Reaja com 👍 nas que você também quer.', 30],
+    ['ch-reclamacoes', 'text', 'reclamações', 'Conte o que incomodou, com respeito. Se for particular, use Falar com a equipe.', 10],
+    ...(separado ? [['ch-geral', 'text', 'geral', 'Conversa livre', 0]] : []),
+    ['ch-staff', 'text', 'staff', '', 0],
+    ['ch-voz-1', 'voice', 'Atendimento por voz', '', 0],
+    ['ch-voz-2', 'voice', 'Sala 2', '', 0]
+  ];
+  const igual = main.channels.length === fabrica.length && main.channels.every((c, i) => {
+    const [id, type, name, topic, slowmode] = fabrica[i], cargos = (c.allowedRoles || []).join();
+    return c.id === id && c.type === type && c.name === name && (c.topic || '') === topic && (Number(c.slowmode) || 0) === slowmode
+      && (id === 'ch-staff' ? c.isPrivate && cargos === 'role-admin,role-mod' : !c.isPrivate && !cargos);
+  });
+  if (!igual) return;
+  const canal = (id) => main.channels.find(c => c.id === id);
+  canal('ch-bem-vindo').topic = 'O que tem aqui e onde pedir ajuda';
+  canal('ch-anuncios').topic = 'O que mudou no NiteGR. Só a equipe publica aqui.';
+  canal('ch-ideias').topic = 'Converse sobre as ideias. Para pedir e votar, abra o Mural de ideias.';
+  canal('ch-staff').topic = 'Só a equipe vê este canal';
+  canal('ch-voz-2').name = 'Conversa por voz';
 }
 
 // ---------- migração do formato antigo (usuários indexados por @username) ----------
@@ -305,7 +371,7 @@ function normalize(db) {
   if (!db.meta.nextUserId) db.meta.nextUserId = Math.max(0, ...Object.keys(db.users || {}).map(Number)) + 1;
   if (!db.meta.botToken) db.meta.botToken = crypto.randomBytes(18).toString('hex');
   for (const key of ['users', 'sessions', 'messages', 'uploads']) if (!db[key] || typeof db[key] !== 'object') db[key] = {};
-  for (const key of ['servers', 'groups', 'reports', 'platformBans', 'adminLog', 'shopItems', 'flags']) if (!Array.isArray(db[key])) db[key] = [];
+  for (const key of ['servers', 'groups', 'reports', 'platformBans', 'adminLog', 'shopItems', 'flags', 'tickets', 'ideias']) if (!Array.isArray(db[key])) db[key] = [];
   if (!Array.isArray(db.meta.hiddenItems)) db.meta.hiddenItems = [];
   // pedidos Pix pendentes: mesma versão de banco, sem migração e sem tocar nas contas
   if (!Array.isArray(db.meta.pixOrders)) db.meta.pixOrders = [];
@@ -327,6 +393,8 @@ function normalize(db) {
   // servidor principal ainda com o nome de fábrica antigo; nome escolhido pela pessoa não muda
   const main = db.servers.find(s => s.id === 'srv-geral');
   if (main && ['Zênite GR', 'DiscordGR'].includes(main.name)) main.name = 'NiteGR';
+  if (main && !db.meta.suporte) montarSuporte(db, main);
+  if (main && db.meta.suporte < 2) revisarSuporte(db, main);
   for (const s of db.servers) {
     s.roles = s.roles || createDefaultRoles();
     s.members = s.members || {};
@@ -361,7 +429,7 @@ function parseRawDB(raw, file) {
 }
 
 module.exports = {
-  UPLOAD_DIR, uploadPath, rescueUploads, ALLOWED_INLINE,
+  UPLOAD_DIR, uploadPath, rescueUploads, ALLOWED_INLINE, HIDDEN_CHARS, safeFileName,
   hashPassword, verifyPassword, sha256, generateTempPassword, generateRecoveryCodes, newId,
   saveUploadBuffer, dataUrlToBuffer, createDefaultRoles, defaultUserFields,
   DB_VERSION, freshDB, normalize, loadJsonFile, parseRawDB,

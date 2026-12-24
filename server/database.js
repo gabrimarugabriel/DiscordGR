@@ -24,6 +24,9 @@ const DATA_DIR = CUSTOM_DIR ? path.resolve(CUSTOM_DIR) : appDir('NiteGR-Servidor
 const DB_PATH = path.join(DATA_DIR, 'nitegr.db');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const JSON_FALLBACK = path.join(DATA_DIR, 'db.json');
+// Gravada no arquivo (PRAGMA user_version). Aumente só quando um banco novo não puder ser lido por
+// um servidor antigo: a restauração recusa backups de uma versão maior que a sua.
+const VERSAO_ESQUEMA = 3;
 const KEEP_BACKUPS = Math.max(5, Number(env('BACKUPS')) || 48);
 // teto de espaço dos backups: os mais antigos saem primeiro, mas sempre ficam pelo menos 5
 const MAX_BACKUP_BYTES = Math.max(100, Number(env('BACKUPS_MB')) || 4096) * 1024 * 1024;
@@ -138,6 +141,8 @@ function buildTables(ctx) {
     },
     { name: 'itens_loja', kind: 'list', get: (db) => db.shopItems, set: (db, v) => { db.shopItems = v; }, cols: { nome: 'TEXT', categoria: 'TEXT', preco: 'INTEGER' }, row: (i) => ({ nome: i.name, categoria: i.category, preco: i.price || 0 }) },
     { name: 'denuncias', kind: 'list', get: (db) => db.reports, set: (db, v) => { db.reports = v; }, cols: {}, row: () => ({}) },
+    { name: 'pedidos_suporte', kind: 'list', get: (db) => db.tickets, set: (db, v) => { db.tickets = v; }, cols: { usuario_id: 'TEXT', tipo: 'TEXT', situacao: 'TEXT', titulo: 'TEXT' }, row: (t) => ({ usuario_id: t.uid, tipo: t.kind, situacao: t.status, titulo: t.title }) },
+    { name: 'ideias', kind: 'list', get: (db) => db.ideias, set: (db, v) => { db.ideias = v; }, cols: { usuario_id: 'TEXT', situacao: 'TEXT', votos: 'INTEGER', titulo: 'TEXT' }, row: (i) => ({ usuario_id: i.uid, situacao: i.situacao, votos: i.votos.length, titulo: i.titulo }) },
     { name: 'registro_adm', kind: 'list', get: (db) => db.adminLog, set: (db, v) => { db.adminLog = v; }, cols: { acao: 'TEXT' }, row: (e) => ({ acao: e.action || '' }) },
     { name: 'moderacao', kind: 'list', get: (db) => db.flags, set: (db, v) => { db.flags = v; }, cols: { usuario_id: 'TEXT', resultado: 'TEXT' }, row: (f) => ({ usuario_id: f.uid, resultado: f.verdict }) },
     { name: 'config', kind: 'meta', get: (db) => db.meta, cols: {}, row: () => ({}) }
@@ -265,6 +270,7 @@ function openDatabase() {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
   const driver = loadDriver();
   if (!driver) return null;
+  dropFiles(DB_PATH + '.restaurando'); // restauração interrompida antes da troca: o banco em uso é o certo
   migrateLegacy(driver);
 
   let conn;
@@ -311,9 +317,19 @@ function listBackups() {
   return listDirBackups(BACKUP_DIR);
 }
 
+// abre um arquivo avulso (usado para montar o banco restaurado antes da troca)
+function openLoose(file) {
+  const driver = loadDriver();
+  if (!driver) return null;
+  dropFiles(file);
+  const conn = driver.open(file);
+  conn.exec('PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;');
+  return { conn, driver: driver.name, openDb: driver.open };
+}
+
 // Cria o objeto de persistência. ctx = { isAdmin(uid), isBanned(uid) }
-function createPersistence(ctx) {
-  const opened = openDatabase();
+function createPersistence(ctx, looseFile = null) {
+  const opened = looseFile ? openLoose(looseFile) : openDatabase();
   if (!opened) return null;
   const { conn, driver, openDb } = opened;
   const tables = buildTables(ctx);
@@ -325,6 +341,7 @@ function createPersistence(ctx) {
     const have = new Set(conn.prepare(`PRAGMA table_info(${t.name})`).all().map(r => r.name));
     for (const [c, type] of Object.entries(t.cols)) if (!have.has(c)) conn.exec(`ALTER TABLE ${t.name} ADD COLUMN ${c} ${type}`);
   }
+  if (conn.prepare('PRAGMA user_version').get().user_version < VERSAO_ESQUEMA) conn.exec(`PRAGMA user_version = ${VERSAO_ESQUEMA}`);
   try { dropSearchIndex(conn); }
   catch (e) { console.error('[banco] Não deu para remover o índice de busca antigo:', e.message); }
 
@@ -354,7 +371,7 @@ function createPersistence(ctx) {
 
   // ---------- leitura ----------
   function load() {
-    const db = { meta: {}, users: {}, sessions: {}, messages: {}, uploads: {}, servers: [], groups: [], reports: [], platformBans: [], adminLog: [], shopItems: [], flags: [] };
+    const db = { meta: {}, users: {}, sessions: {}, messages: {}, uploads: {}, servers: [], groups: [], reports: [], platformBans: [], adminLog: [], shopItems: [], flags: [], tickets: [], ideias: [] };
     const edits = [];
     for (const t of tables) {
       const cache = written.get(t.name);
@@ -580,8 +597,26 @@ function createPersistence(ctx) {
 
   function close() { try { conn.close(); } catch {} }
 
+  // Troca o arquivo em uso por outro já pronto. O modo DELETE junta o -wal ao banco e só funciona sem
+  // nenhum outro programa com o arquivo aberto: um -wal antigo ao lado do banco novo estragaria os dados.
+  // A troca em si é um rename: numa queda de energia fica o banco de antes ou o novo, nunca metade.
+  function swapFile(ready) {
+    try {
+      if (conn.prepare('PRAGMA journal_mode = DELETE').get().journal_mode !== 'delete') throw new Error('em uso');
+    } catch (e) {
+      try { conn.exec('PRAGMA journal_mode = WAL'); } catch {}
+      throw new Error('o banco está aberto em outro programa: ' + e.message);
+    }
+    conn.close();
+    for (const ext of ['-wal', '-shm']) fs.rmSync(DB_PATH + ext, { force: true });
+    for (let i = 0; ; i++) {
+      try { fs.renameSync(ready, DB_PATH); break; } catch (e) { if (i >= 5) throw e; sleepSync(100); } // antivírus segurando o arquivo
+    }
+    try { const d = fs.openSync(DATA_DIR, 'r'); try { fs.fsyncSync(d); } finally { fs.closeSync(d); } } catch { /* o Windows não sincroniza pastas */ }
+  }
+
   return {
-    driver, path: DB_PATH, dataDir: DATA_DIR, backupDir: BACKUP_DIR,
+    driver, path: looseFile || DB_PATH, swapFile, dataDir: DATA_DIR, backupDir: BACKUP_DIR,
     keepBackups: KEEP_BACKUPS, backupMirror: BACKUP_MIRROR,
     isEmpty, load, save, pollExternal, backup, listBackups, counts, close, integrity, checkpoint, markMessage,
     get lastError() { return lastError; }
@@ -683,4 +718,19 @@ function createJsonFallback() {
   };
 }
 
-module.exports = { DATA_DIR, DB_PATH, BACKUP_DIR, ROOT, createPersistence, createJsonFallback, applyUserColumns, loadDriver, fmtDate, parseDate, grActive };
+// Escreve um banco novo, completo e conferido, num arquivo ao lado do atual.
+function writeLoose(db, ctx) {
+  const file = DB_PATH + '.restaurando';
+  const p = createPersistence(ctx, file);
+  if (!p) throw new Error('SQLite indisponível');
+  try {
+    p.save(db, { full: true });
+    const n = p.counts();
+    const mensagens = Object.values(db.messages).reduce((a, l) => a + new Set(l.map(m => String(m.id))).size, 0);
+    if (n.usuarios !== Object.keys(db.users).length || n.mensagens !== mensagens || !p.integrity()) throw new Error('o banco restaurado não conferiu');
+  } catch (e) { p.close(); dropFiles(file); throw e; }
+  p.close();
+  return file;
+}
+
+module.exports = { VERSAO_ESQUEMA, buildTables, writeLoose, verifyDbFile, DATA_DIR, DB_PATH, BACKUP_DIR, ROOT, createPersistence, createJsonFallback, applyUserColumns, loadDriver, fmtDate, parseDate, grActive };

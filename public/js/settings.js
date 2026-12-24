@@ -13,15 +13,47 @@ const SETTINGS_TABS = [
   ['about', 'Sobre', 'info']
 ];
 
+// O que cada aba tem dentro, para a busca. O texto é o mesmo que aparece na tela.
+const AJUSTES = [
+  ['profile', 'Trocar avatar', 'foto imagem'], ['profile', 'Trocar banner', 'capa'], ['profile', 'Nome de exibição', 'apelido'], ['profile', 'Sobre mim', 'bio'], ['profile', 'Status personalizado', ''], ['profile', 'Cores do cartão', ''],
+  ['security', 'Senha', 'trocar password'], ['security', 'Códigos de recuperação', 'esqueci'], ['security', 'Verificação em duas etapas', '2fa totp'], ['security', 'Aparelhos conectados', 'sessões sair'], ['security', 'Levar meus dados', 'baixar exportar cópia lgpd'], ['security', 'Apagar minha conta', 'excluir deletar encerrar lgpd'],
+  ['privacy', 'Quem pode te mandar mensagem', 'estranho conversa particular dm'], ['privacy', 'Quem pode te mandar pedido de amizade', ''], ['privacy', 'Imagens de outros sites', 'carregar link ip vídeo'], ['privacy', 'Bloqueados', ''],
+  ['voice', 'Microfone', 'mic'], ['voice', 'Saída de áudio', 'fone caixa som'], ['voice', 'Teste do microfone', ''], ['voice', 'Supressão de ruído', 'barulho'], ['voice', 'Apertar para falar', 'ptt'], ['voice', 'Volume geral', ''], ['voice', 'Equalizador', ''], ['voice', 'Radar de áudio 3D', ''],
+  ['appearance', 'Idioma', 'language lingua inglês espanhol'], ['appearance', 'Tema', 'claro escuro cor modo'], ['appearance', 'Cor de destaque', ''], ['appearance', 'Fonte', 'letra'], ['appearance', 'Tamanho do texto', 'letra grande zoom'], ['appearance', 'Fundo do chat', 'papel de parede'], ['appearance', 'Densidade das mensagens', 'compacto'], ['appearance', 'Estilo das mensagens', 'balões lista'], ['appearance', 'Cantos', ''], ['appearance', 'Efeitos', 'animação movimento'], ['appearance', 'Modo leve', 'lento travando pc fraco'],
+  ['notifications', 'Avisos na área de trabalho', ''], ['notifications', 'Som de menção e mensagem direta', 'barulho'], ['notifications', 'Sons da chamada', 'call'], ['notifications', 'Volume dos avisos', ''],
+  ['keys', 'Atalhos', 'teclado tecla'], ['about', 'Sobre', 'versão baixar aplicativo windows celular']
+];
+function buscarAjustes(texto) {
+  const q = semAcento(texto.trim());
+  if (!q) return [];
+  const nomes = Object.fromEntries(SETTINGS_TABS.map(([k, l]) => [k, l]));
+  return AJUSTES.filter(([aba, nome, extra]) => semAcento(`${nome} ${extra} ${traduzir(nome)} ${nomes[aba]} ${traduzir(nomes[aba])}`).includes(q)).slice(0, 9);
+}
+// abre a aba e leva até o ajuste, com um destaque rápido para achar com os olhos
+function irParaAjuste(aba, nome) {
+  showSettingsTab(aba);
+  const box = settingsModal.el.querySelector('#settings-content');
+  const igual = (el) => Array.from(el.childNodes).some(n => n.nodeType === 3 && [nome, traduzir(nome)].includes(n.data.trim()));
+  const alvo = Array.from(box.querySelectorAll('h3, .field > span, .switch-row b, .btn')).find(igual);
+  if (!alvo) return;
+  const bloco = alvo.closest('.field, .switch-row, .set-sec, .btn') || alvo;
+  bloco.scrollIntoView({ block: 'center' });
+  bloco.classList.add('achado');
+  setTimeout(() => bloco.classList.remove('achado'), 1800);
+  (bloco.matches('button') ? bloco : bloco.querySelector('input, select, textarea, button'))?.focus({ preventScroll: true });
+}
+
 function openSettings(tab = 'profile') {
   settingsDraft.avatar = undefined;
   settingsDraft.banner = undefined;
   settingsModal?.close();
   settingsModal = openModal({
-    size: 'full', cls: 'settings',
+    size: 'full', cls: 'settings', label: 'Configurações',
     body: `<div class="settings-layout">
       <nav class="settings-nav">
         <div class="settings-user">${avatarHtml(S.me.id, 36)}<div><b>${esc(S.me.displayName)}</b><small>#${esc(S.me.id)}</small></div></div>
+        <label class="set-busca">${icon('search', 15)}<input id="st-busca" type="search" placeholder="Buscar ajuste" aria-label="Buscar ajuste" autocomplete="off" /></label>
+        <div id="st-achados" class="set-achados hidden" aria-live="polite"></div>
         ${SETTINGS_TABS.map(([k, l, ic]) => `<button class="settings-tab" data-stab="${k}">${icon(ic, 17)}<span>${l}</span></button>`).join('')}
         <div class="menu-sep"></div>
         <button class="settings-tab danger" id="st-logout">${icon('log-out', 17)}<span>Sair da conta</span></button>
@@ -34,11 +66,24 @@ function openSettings(tab = 'profile') {
   });
   settingsModal.el.querySelectorAll('[data-stab]').forEach(b => b.onclick = () => showSettingsTab(b.dataset.stab));
   settingsModal.el.querySelector('#st-logout').onclick = logout;
+  const busca = settingsModal.el.querySelector('#st-busca'), achados = settingsModal.el.querySelector('#st-achados');
+  busca.oninput = () => {
+    const lista = buscarAjustes(busca.value), ligada = !!busca.value.trim();
+    settingsModal.el.querySelector('.settings-nav').classList.toggle('buscando', ligada);
+    achados.classList.toggle('hidden', !ligada);
+    achados.innerHTML = lista.map(([aba, nome]) => `<button class="settings-tab" data-ajuste="${esc(nome)}" data-aba="${aba}"><span>${nome}<small>${SETTINGS_TABS.find(t => t[0] === aba)[1]}</small></span></button>`).join('') || '<p class="muted small pad">Nada com esse nome.</p>';
+    achados.querySelectorAll('[data-ajuste]').forEach(b => b.onclick = () => irParaAjuste(b.dataset.aba, b.dataset.ajuste));
+  };
+  busca.onkeydown = (e) => {
+    if (e.key === 'Enter') achados.querySelector('button')?.click();
+    if (e.key === 'ArrowDown') { e.preventDefault(); achados.querySelector('button')?.focus(); }
+    if (e.key === 'Escape' && busca.value) { e.stopPropagation(); e.preventDefault(); busca.value = ''; busca.oninput(); }
+  };
   showSettingsTab(tab);
 }
 
 async function logout() {
-  if (!(await confirmDialog('Sair da conta', 'Você vai precisar do seu ID e da senha para entrar de novo.', { ok: 'Sair', danger: true }))) return;
+  if (!(await confirmDialog('Sair da conta', 'Você vai precisar do seu número e da senha para entrar de novo.', { ok: 'Sair', danger: true }))) return;
   leaveVoice({ silent: true });
   await rpc('auth:logout', {}, { silent: true, timeout: 2000 });
   clearToken();
@@ -51,7 +96,8 @@ function showSettingsTab(tab) {
   if (!settingsModal) return;
   stopMicTest();
   stopKeyCapture();
-  settingsModal.el.querySelectorAll('[data-stab]').forEach(b => b.classList.toggle('active', b.dataset.stab === tab));
+  settingsModal.el.querySelectorAll('[data-stab]').forEach(b => { b.classList.toggle('active', b.dataset.stab === tab); b.toggleAttribute('aria-current', b.dataset.stab === tab); });
+  settingsModal.el.querySelector('[data-stab].active')?.scrollIntoView({ block: 'nearest', inline: 'center' }); // em tela estreita as abas rolam de lado
   const box = settingsModal.el.querySelector('#settings-content');
   box.scrollTop = 0;
   const renderers = { profile: settingsProfile, security: settingsSecurity, privacy: settingsPrivacy, voice: settingsVoice, appearance: settingsAppearance, notifications: settingsNotifications, keys: settingsKeys, about: settingsAbout };
@@ -128,12 +174,12 @@ function settingsSecurity(box) {
   const pw = me.password;
   box.innerHTML = `<h2>Conta e segurança</h2>
     <div class="card-row">
-      <div class="id-card compact"><span class="id-label">Seu ID</span><span class="id-number">#${esc(me.id)}</span><button class="btn sm" id="sec-copy">${icon('copy', 15)} Copiar</button></div>
-      ${me.legacyUsername ? `<p class="muted small">Conta migrada do antigo @${esc(me.legacyUsername)}. Você ainda pode entrar com esse nome, mas use o ID daqui pra frente.</p>` : ''}
+      <div class="id-card compact"><span class="id-label">Seu número</span><span class="id-number">#${esc(me.id)}</span><button class="btn sm" id="sec-copy">${icon('copy', 15)} Copiar</button></div>
+      ${me.legacyUsername ? `<p class="muted small">Conta migrada do antigo @${esc(me.legacyUsername)}. Você ainda pode entrar com esse nome, mas use o número daqui pra frente.</p>` : ''}
     </div>
     <section class="set-sec">
       <h3>Senha</h3>
-      <p class="muted">${pw.mode === 'temp' ? `Você usa uma <b>senha temporária</b>, que vence ${esc(fmtRelative(pw.expiresAt))} (${new Date(pw.expiresAt).toLocaleDateString('pt-BR')}). Quando vencer, você escolhe outra ao entrar.` : 'Você usa uma <b>senha fixa</b>, que não expira.'}</p>
+      <p class="muted">${pw.mode === 'temp' ? `Você usa uma <b>senha temporária</b>, que vence ${esc(fmtRelative(pw.expiresAt))} (${new Date(pw.expiresAt).toLocaleDateString(LOCAL)}). Quando vencer, você escolhe outra ao entrar.` : 'Você usa uma <b>senha fixa</b>, que não expira.'}</p>
       <div class="pw-change">
         <label class="field"><span>Senha atual</span><input type="password" id="sec-current" autocomplete="current-password" /></label>
         <div class="segmented" id="sec-mode">
@@ -163,16 +209,28 @@ function settingsSecurity(box) {
     <section class="set-sec">
       <div class="row between"><h3>Aparelhos conectados</h3><button class="btn sm danger" id="sec-revoke-all">Desconectar todos os outros</button></div>
       <div id="sec-sessions" class="sessions"><p class="muted small">Carregando…</p></div>
+    </section>
+    <section class="set-sec">
+      <h3>Levar meus dados</h3>
+      <p class="muted">Baixa um arquivo com seu perfil, seus ajustes, sua lista de amigos, as mensagens que você escreveu e seus pedidos de ajuda. O que as outras pessoas escreveram não vai junto. Dá para baixar uma vez por hora.</p>
+      <button class="btn" id="sec-dados">${icon('download', 16)} Baixar meus dados</button>
+    </section>
+    <section class="set-sec">
+      <h3>Apagar minha conta</h3>
+      ${me.isPlatformAdmin ? '<p class="muted">Contas da equipe do NiteGR não podem ser apagadas.</p>' : `<p class="muted">Você tem 7 dias para mudar de ideia. Depois disso não dá para recuperar a conta.</p>
+      <button class="btn danger" id="sec-apagar">${icon('trash-2', 16)} Apagar minha conta</button>`}
     </section>`;
+  $('#sec-dados').onclick = (e) => baixarMeusDados(e.currentTarget);
+  if ($('#sec-apagar')) $('#sec-apagar').onclick = apagarContaDialogo;
   let mode = 'fixed';
-  $('#sec-copy').onclick = () => copyText(`#${me.id}`, 'ID copiado.');
+  $('#sec-copy').onclick = () => copyText(`#${me.id}`, 'Número copiado.');
   $$('#sec-mode .seg').forEach(b => b.onclick = () => { mode = b.dataset.mode; $$('#sec-mode .seg').forEach(x => x.classList.toggle('active', x === b)); $('#sec-new-field').classList.toggle('hidden', mode === 'temp'); });
   $('#sec-change').onclick = async () => {
     const res = await rpc('security:change-password', { current: $('#sec-current').value, mode, newPassword: $('#sec-new').value, logoutOthers: $('#sec-logout-others').checked });
     if (!res.ok) return;
     $('#sec-current').value = ''; $('#sec-new').value = '';
     if (res.tempPassword) {
-      openModal({ title: 'Nova senha temporária', size: 'sm', body: `<p class="muted">Guarde agora. Ela vale até ${new Date(res.passwordExpiresAt).toLocaleDateString('pt-BR')}.</p><div class="secret-row"><code class="secret">${esc(res.tempPassword)}</code><button class="btn sm" id="tp-copy">${icon('copy', 15)}</button></div>`, onMount: (m) => m.el.querySelector('#tp-copy').onclick = () => copyText(res.tempPassword, 'Senha copiada.'), actions: [{ label: 'Guardei', kind: 'primary' }] });
+      openModal({ title: 'Nova senha temporária', size: 'sm', body: `<p class="muted">Guarde agora. Ela vale até ${new Date(res.passwordExpiresAt).toLocaleDateString(LOCAL)}.</p><div class="secret-row"><code class="secret">${esc(res.tempPassword)}</code><button class="btn sm" id="tp-copy">${icon('copy', 15)}</button></div>`, onMount: (m) => m.el.querySelector('#tp-copy').onclick = () => copyText(res.tempPassword, 'Senha copiada.'), actions: [{ label: 'Guardei', kind: 'primary' }] });
     } else toast('Senha trocada.');
     showSettingsTab('security');
   };
@@ -180,8 +238,8 @@ function settingsSecurity(box) {
     const res = await rpc('security:recovery-codes', { current: $('#sec-codes-pw').value });
     if (!res.ok) return;
     $('#sec-codes-pw').value = '';
-    $('#sec-codes-out').innerHTML = `<div class="codes"><div class="code-grid">${res.codes.map(c => `<code>${esc(c)}</code>`).join('')}</div><button class="btn sm" id="sec-codes-dl">${icon('download', 15)} Baixar .txt</button></div>`;
-    $('#sec-codes-dl').onclick = () => download(`nitegr-codigos-${me.id}.txt`, `NiteGR — códigos de recuperação da conta #${me.id}\n\n${res.codes.join('\n')}`);
+    $('#sec-codes-out').innerHTML = `<div class="codes"><div class="code-grid">${res.codes.map(c => `<code>${esc(c)}</code>`).join('')}</div>${guardarCodigosHtml()}</div>`;
+    ligarGuardarCodigos($('#sec-codes-out'), `nitegr-codigos-${me.id}.txt`, `NiteGR — códigos de recuperação da conta #${me.id}\n\n${res.codes.join('\n')}`);
   };
   if (me.totpEnabled) {
     $('#totp-newcodes').onclick = async () => {
@@ -223,13 +281,20 @@ function settingsSecurity(box) {
   loadSessions();
 }
 
+// Copiar vem primeiro: no aplicativo do iPhone o arquivo baixado pode não aparecer em lugar nenhum.
+const guardarCodigosHtml = () => `<div class="row gap wrap"><button class="btn sm" data-codigos="copiar">${icon('copy', 15)} Copiar tudo</button><button class="btn sm" data-codigos="baixar">${icon('download', 15)} Baixar .txt</button></div>`;
+function ligarGuardarCodigos(raiz, arquivo, texto) {
+  $('[data-codigos="copiar"]', raiz).onclick = () => copyText(texto, 'Tudo copiado. Cole nas suas notas e guarde.');
+  $('[data-codigos="baixar"]', raiz).onclick = () => download(arquivo, texto);
+}
+
 function showTotpCodes(codes) {
   openModal({
     title: 'Códigos de recuperação 2FA', size: 'sm', dismissable: false,
     body: `<p class="muted">Guarde estes códigos em lugar seguro. Cada um funciona uma vez, no lugar do código do app.</p>
       <div class="codes"><div class="code-grid">${codes.map(c => `<code>${esc(c)}</code>`).join('')}</div>
-      <button class="btn sm" id="totp-dl">${icon('download', 15)} Baixar .txt</button></div>`,
-    onMount: (m) => m.el.querySelector('#totp-dl').onclick = () => download(`nitegr-2fa-${S.me.id}.txt`, `NiteGR — códigos 2FA da conta #${S.me.id}\n\n${codes.join('\n')}`),
+      ${guardarCodigosHtml()}</div>`,
+    onMount: (m) => ligarGuardarCodigos(m.el, `nitegr-2fa-${S.me.id}.txt`, `NiteGR — códigos 2FA da conta #${S.me.id}\n\n${codes.join('\n')}`),
     actions: [{ label: 'Guardei', kind: 'primary' }]
   });
 }
@@ -248,16 +313,76 @@ async function loadSessions() {
   box.querySelectorAll('[data-revoke]').forEach(b => b.onclick = async () => { await rpc('security:revoke', { id: b.dataset.revoke }); loadSessions(); });
 }
 
+async function baixarMeusDados(botao) {
+  botao.disabled = true;
+  try {
+    const r = await fetch(`${S.serverUrl}/api/minha-conta`, { headers: { Authorization: `Bearer ${S.token}` }, cache: 'no-store' });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Não foi possível baixar seus dados.');
+    if (await entregarArquivo(await r.blob(), `nitegr-meus-dados-${S.me.id}.json`, 'Seus dados estão prontos')) toast('Seus dados foram baixados.');
+  } catch (e) {
+    toast(e.name === 'TypeError' ? 'O download parou no meio. Tente de novo.' : e.message, 'error');
+  } finally { botao.disabled = false; }
+}
+
+function apagarContaDialogo() {
+  const me = S.me;
+  const meus = S.servers.filter(s => s.ownerId === me.id);
+  if (meus.length) return openModal({ title: 'Apagar minha conta', size: 'sm', body: `<p>Você é dono de servidores. Passe cada um para outra pessoa ou apague antes de continuar.</p><ul class="apagar-lista" data-nt>${meus.map(s => `<li>${esc(s.name)}</li>`).join('')}</ul>`, actions: [{ label: 'Entendi', kind: 'primary' }] });
+  openModal({
+    title: 'Apagar minha conta', cls: 'apagar-conta',
+    body: `<h3>O que é apagado</h3>
+      <ul class="apagar-lista"><li>Seu perfil, avatar, banner, ajustes e a sua entrada na conta</li><li>Amizades, pedidos, bloqueios e anotações</li><li>Sua participação em servidores e grupos, suas reações e seus votos</li><li>Cristais, itens e o plano GR, sem devolução</li><li>Seus pedidos de ajuda</li></ul>
+      <h3>O que fica</h3>
+      <ul class="apagar-lista"><li>Suas mensagens, com o nome Conta apagada, a não ser que você marque a opção abaixo</li><li>O que as outras pessoas escreveram ou repassaram, inclusive avisos antigos que citam seu nome</li><li>Pagamentos Pix, denúncias, registros da equipe e banimentos que ainda valem</li><li>Cópias de segurança antigas, até serem trocadas</li></ul>
+      <label class="check"><input type="checkbox" id="ap-msgs" /> Apagar também todas as mensagens e fotos que eu enviei</label>
+      <label class="field"><span>Senha</span><input type="password" id="ap-senha" autocomplete="current-password" maxlength="200" /></label>
+      ${me.totpEnabled ? '<label class="field"><span>Código 2FA</span><input id="ap-totp" autocomplete="one-time-code" maxlength="20" /></label>' : ''}
+      <label class="field"><span>Digite o número da sua conta (${esc(me.id)}) para confirmar</span><input id="ap-numero" inputmode="numeric" autocomplete="off" maxlength="12" /></label>
+      <p class="muted small">A conta é apagada daqui a 7 dias. Se você entrar de novo antes disso, o pedido é cancelado.</p>`,
+    actions: [{ label: 'Voltar' }, {
+      label: 'Apagar minha conta', kind: 'danger',
+      fn: async (m) => {
+        const v = (id) => m.el.querySelector(id)?.value.trim() || '';
+        if (v('#ap-numero').replace(/^#/, '') !== me.id) { toast('O número não é o da sua conta.', 'error'); return false; }
+        const res = await rpc('account:delete', { password: m.el.querySelector('#ap-senha').value, totp: v('#ap-totp'), apagarMensagens: m.el.querySelector('#ap-msgs').checked });
+        if (!res.ok) return false;
+        S.authTerminated = true;
+        leaveVoice({ silent: true });
+        clearToken();
+        chat.drafts = {}; saveDrafts();
+        openModal({ title: 'Pedido recebido', size: 'sm', dismissable: false, body: `<p>Sua conta será apagada em ${esc(new Date(res.apagarEm).toLocaleDateString(LOCAL))}. Se mudar de ideia, é só entrar de novo antes disso.</p>`, actions: [{ label: 'Entendi', kind: 'primary', fn: () => location.reload() }] });
+      }
+    }]
+  });
+}
+
 // ---------------- privacidade ----------------
 function settingsPrivacy(box) {
   const fr = S.me.settings?.friendRequests || 'everyone';
+  const fala = S.me.settings?.quemFala || 'servidores';
   box.innerHTML = `<h2>Privacidade</h2>
+    <section class="set-sec"><h3>Quem pode te mandar mensagem</h3>
+      <div class="radio-list">
+        ${[['amigos', 'Só amigos'], ['servidores', 'Amigos e quem está em um servidor comigo']].map(([v, l]) => `<label class="radio"><input type="radio" name="pv-fala" value="${v}" ${fala === v ? 'checked' : ''} /> ${l}</label>`).join('')}
+      </div>
+      <p class="muted small">O servidor de suporte não conta, porque todo mundo está nele. Quem você já respondeu continua podendo falar com você.</p></section>
     <section class="set-sec"><h3>Quem pode te mandar pedido de amizade</h3>
       <div class="radio-list">
-        ${[['everyone', 'Qualquer pessoa com seu ID'], ['mutual', 'Só quem está em um servidor em comum'], ['none', 'Ninguém']].map(([v, l]) => `<label class="radio"><input type="radio" name="pv-fr" value="${v}" ${fr === v ? 'checked' : ''} /> ${l}</label>`).join('')}
+        ${[['everyone', 'Qualquer pessoa com seu número'], ['mutual', 'Só quem está em um servidor em comum'], ['none', 'Ninguém']].map(([v, l]) => `<label class="radio"><input type="radio" name="pv-fr" value="${v}" ${fr === v ? 'checked' : ''} /> ${l}</label>`).join('')}
       </div></section>
-    <section class="set-sec"><h3>Bloqueados</h3><p class="muted">Você bloqueou ${S.me.blocked.length} pessoa(s). <button class="link" id="pv-blocked">Ver lista</button></p></section>`;
+    <section class="set-sec"><h3>Imagens de outros sites</h3>
+      <label class="switch-row"><span><b>Carregar imagens de outros sites</b><small class="muted">Quando alguém manda o link de uma imagem ou de um vídeo, o site de onde ela vem pode ver o endereço IP do seu aparelho. Desligado, só carrega quando você tocar.</small></span><input type="checkbox" class="switch" id="pv-fora" ${S.me.settings?.imagensDeFora !== false ? 'checked' : ''} /></label></section>
+    <section class="set-sec"><h3>Bloqueados</h3><p class="muted">${S.me.blocked.length ? `Pessoas bloqueadas: ${S.me.blocked.length}.` : 'Você não bloqueou ninguém.'} <button class="link" id="pv-blocked">Ver lista</button></p></section>`;
   $$('input[name=pv-fr]').forEach(r => r.onchange = () => rpc('profile:update', { friendRequests: r.value }).then(x => x.ok && toast('Preferência salva.')));
+  $$('input[name=pv-fala]').forEach(r => r.onchange = () => rpc('profile:update', { quemFala: r.value }).then(x => x.ok && toast('Preferência salva.')));
+  $('#pv-fora').onchange = async (e) => {
+    const quer = e.target.checked, res = await rpc('profile:update', { imagensDeFora: quer });
+    if (!res.ok) { e.target.checked = !quer; return; }
+    S.me.settings = { ...S.me.settings, imagensDeFora: quer };
+    deForaLiberados.clear();
+    if (S.activeChannelId) renderMessages();
+    toast('Preferência salva.');
+  };
   $('#pv-blocked').onclick = () => { settingsModal?.close(); goHome('blocked'); };
 }
 
@@ -289,8 +414,8 @@ async function settingsVoice(box) {
       <label class="switch-row"><span><b>Supressão de ruído</b><small class="muted">Reduz teclado, ventilador e barulho de fundo.</small></span><input type="checkbox" class="switch" id="v-ns" ${voice.noiseSuppression ? 'checked' : ''} /></label>
       <label class="switch-row"><span><b>Apertar para falar</b><small class="muted">Seu microfone só abre enquanto você segura a tecla (${esc(keyLabel(voice.keys.ptt))}).</small></span><input type="checkbox" class="switch" id="v-ptt" ${voice.ptt ? 'checked' : ''} /></label>
     </section>
-    <section class="set-sec"><h3>Volume geral <b id="v-master-lbl">${Math.round(audioEngine.masterVolume * 100)}%</b></h3><input type="range" id="v-master" min="0" max="200" value="${Math.round(audioEngine.masterVolume * 100)}" /></section>
-    <section class="set-sec"><div class="row between"><h3>Equalizador</h3><label class="switch-row inline"><input type="checkbox" class="switch" id="v-eq" ${eqOn ? 'checked' : ''} /></label></div>
+    <section class="set-sec"><h3>Volume geral <b id="v-master-lbl">${Math.round(audioEngine.masterVolume * 100)}%</b></h3><input type="range" id="v-master" aria-label="Volume geral" min="0" max="200" value="${Math.round(audioEngine.masterVolume * 100)}" /></section>
+    <section class="set-sec"><div class="row between"><h3>Equalizador</h3><label class="switch-row inline"><input type="checkbox" class="switch" id="v-eq" aria-label="Equalizador" ${eqOn ? 'checked' : ''} /></label></div>
       <div class="chips">${[['flat', 'Padrão'], ['bass', 'Graves'], ['voice', 'Voz clara'], ['fps', 'Passos (FPS)']].map(([k, l]) => `<button class="chip" data-eq="${k}">${l}</button>`).join('')}</div>
       <div class="eq">${['60 Hz', '230 Hz', '910 Hz', '3,6 kHz', '14 kHz'].map((l, i) => `<label><input type="range" class="eq-band" min="-12" max="12" value="${bands[i]}" orient="vertical" /><span>${l}</span></label>`).join('')}</div></section>
     <section class="set-sec"><h3>Radar de áudio 3D</h3><p class="muted small">No modo 3D, arraste as pessoas para escolher de onde a voz delas vem.</p><canvas id="v-radar" width="260" height="260" class="radar"></canvas></section>`;
@@ -308,6 +433,8 @@ async function settingsVoice(box) {
   if (!$('#v-mic')) return;
   fill($('#v-mic'), 'audioinput', safeGet('dgr_mic'), 'Microfone');
   fill($('#v-spk'), 'audiooutput', safeGet('dgr_speaker'), 'Saída');
+  // no iPhone quem escolhe a saída é o sistema
+  if (!('setSinkId' in (window.AudioContext || window.webkitAudioContext || {}).prototype)) { $('#v-spk').innerHTML = '<option>Escolhida pelo sistema</option>'; $('#v-spk').disabled = true; }
   $('#v-mic').onchange = (e) => { switchMic(e.target.value); toast('Microfone trocado.'); };
   $('#v-spk').onchange = (e) => { safeSet('dgr_speaker', e.target.value); audioEngine.setOutputDevice(e.target.value); toast('Saída de áudio trocada.'); };
   $('#v-ns').onchange = (e) => { setNoiseSuppression(e.target.checked); renderVoicePanel(); };
@@ -433,7 +560,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
 
 const THEMES = [['nite', 'Casa'], ['light', 'Azulejo'], ['ocean', 'Litoral'], ['sunset', 'Goiaba'], ['forest', 'Abacate'], ['rose', 'Açaí'], ['aurora', 'Piscina'], ['midnight', 'Breu']];
 const ACCENTS = ['#f5b82e', '#f0704a', '#f7b9b0', '#ee4f7b', '#c3da62', '#6cc4b4', '#7db5e3', '#cfaede'];
-const FONTS = [['inter', 'Hanken', 'Padrão'], ['grotesk', 'Gabarito', 'Redondinha e forte'], ['system', 'Do sistema', 'A mesma do Windows'], ['rounded', 'Arredondada', 'Mais suave'], ['mono', 'Monoespaçada', 'Letras de mesma largura'], ['readable', 'Leitura fácil', 'Letras bem distintas']];
+const FONTS = [['inter', 'Hanken', 'Padrão'], ['grotesk', 'Gabarito', 'Redondinha e forte'], ['system', 'Do sistema', 'A do seu aparelho'], ['rounded', 'Arredondada', 'Mais suave'], ['mono', 'Monoespaçada', 'Letras de mesma largura'], ['readable', 'Leitura fácil', 'Letras bem distintas']];
 const WALLPAPERS = [['none', 'Nenhum'], ['stars', 'Azulejo'], ['aurora', 'Calçadão'], ['grid', 'Caderno'], ['dots', 'Bolinhas']];
 const APPEARANCE_SEGS = {
   density: ['Densidade das mensagens', [['cozy', 'Confortável', 'Avatares e espaço'], ['compact', 'Compacta', 'Mais mensagens na tela']]],
@@ -446,6 +573,10 @@ function settingsAppearance(box) {
   const a = niteAparencia.atual();
   const light = a.effects === 'off' && a.wallpaper === 'none';
   box.innerHTML = `<h2>Aparência</h2>
+    <section class="set-sec"><h3>Idioma</h3>
+      <select id="ap-idioma" data-nt aria-label="Idioma"><option value="">${esc(traduzir('Automático (idioma do aparelho)'))}</option>${opcoesDeIdioma(idiomaEscolhido)}</select>
+      <p class="muted small">O app abre de novo no idioma escolhido. Mensagens das pessoas não são traduzidas.</p>
+      <p class="muted small">Traduções feitas por computador. Achou algo estranho? Avise em Ajuda.</p></section>
     <section class="set-sec"><h3>Tema</h3>
       <div class="theme-pick">${THEMES.map(([k, l]) => `<button class="theme-opt ${a.theme === k ? 'active' : ''}" data-theme-opt="${k}" aria-pressed="${a.theme === k}"><span class="tp tp-${k}"><i></i><i></i><i></i></span>${l}</button>`).join('')}</div></section>
     <section class="set-sec"><h3>Cor de destaque</h3>
@@ -460,7 +591,7 @@ function settingsAppearance(box) {
     ${Object.entries(APPEARANCE_SEGS).map(([name, [title, opts]]) => `<section class="set-sec"><h3>${title}</h3>
       <div class="segmented">${opts.map(([k, l, d]) => `<button class="seg ${a[name] === k ? 'active' : ''}" data-ap="${name}" data-v="${k}" aria-pressed="${a[name] === k}"><strong>${l}</strong><small>${d}</small></button>`).join('')}</div></section>`).join('')}
     <section class="set-sec">
-      <label class="switch-row"><span><b>Modo leve</b><small class="muted">Para PC mais fraco: desliga efeitos e fundo do chat de uma vez.</small></span><input type="checkbox" class="switch" id="ap-light" ${light ? 'checked' : ''} /></label>
+      <label class="switch-row"><span><b>Modo leve</b><small class="muted">Para aparelho mais lento: desliga efeitos e fundo do chat de uma vez.</small></span><input type="checkbox" class="switch" id="ap-light" ${light ? 'checked' : ''} /></label>
       <div class="row end"><button class="btn" id="ap-reset">${icon('undo-2', 15)} Restaurar padrão</button></div>
     </section>`;
   const change = (name, value) => {
@@ -481,6 +612,7 @@ function settingsAppearance(box) {
   $('#ap-accent').oninput = (e) => { niteAparencia.mudar('accent', e.target.value); };
   $('#ap-accent').onchange = (e) => change('accent', e.target.value);
   $('#ap-accent-reset').onclick = () => change('accent', null);
+  $('#ap-idioma').onchange = (e) => mudarIdioma(e.target.value);
   $('#ap-scale').oninput = (e) => { niteAparencia.mudar('fontScale', e.target.value); $('#ap-scale-lbl').textContent = Math.round(e.target.value * 100) + '%'; };
   $('#ap-light').onchange = (e) => {
     if (e.target.checked) { safeJsonSet('dgr_antes_leve', { effects: a.effects, wallpaper: a.wallpaper }); niteAparencia.mudar('effects', 'off'); return change('wallpaper', 'none'); }
@@ -556,7 +688,7 @@ function settingsKeys(box) {
   box.innerHTML = `<h2>Atalhos</h2>
     <div class="keys">
       ${[['ptt', 'Apertar para falar', ''], ['mute', 'Silenciar microfone', 'Ctrl + '], ['deafen', 'Desativar áudio', 'Ctrl + ']].map(([k, l, pre]) => `<div class="key-row"><span>${l}</span><button class="kbd-btn" data-key="${k}">${pre}${esc(keyLabel(voice.keys[k]))}</button></div>`).join('')}
-      <div class="key-row"><span>Trocar de conversa rápido</span><kbd>Ctrl + K</kbd></div>
+      <div class="key-row"><span>Buscar conversa, servidor ou ação</span><kbd>Ctrl + K</kbd></div>
       <div class="key-row"><span>Editar sua última mensagem</span><kbd>↑</kbd></div>
       <div class="key-row"><span>Nova linha na mensagem</span><kbd>Shift + Enter</kbd></div>
       <div class="key-row"><span>Apagar sem confirmar</span><kbd>Shift + clique em Apagar</kbd></div>

@@ -1,6 +1,6 @@
 // Painel ADM da plataforma (IDs 1, 2 e 3 fixos + quem eles promoverem).
 const A = {
-  tab: 'users',
+  tab: 'hoje',
   query: '',
   users: [],
   inspectId: null,
@@ -19,10 +19,12 @@ const A = {
 let healthTimer = null; // monitor do banco no painel Plataforma
 
 const ADMIN_TABS = [
-  ['users', 'Usuários', 'user-search'],
+  ['hoje', 'Hoje', 'sun'],
+  ['support', 'Ajuda', 'message-circle'],
+  ['users', 'Contas', 'user-search'],
   ['bans', 'Banimentos', 'gavel'],
   ['shop', 'Loja', 'package'],
-  ['pix', 'Pedidos Pix', 'qr-code'],
+  ['pix', 'Pix', 'qr-code'],
   ['team', 'Equipe ADM', 'diamond'],
   ['platform', 'Plataforma', 'activity'],
   ['log', 'Registro', 'history']
@@ -41,22 +43,33 @@ function renderAdmin() {
   </div>`;
   view.querySelectorAll('[data-atab]').forEach(b => b.onclick = () => { clearInterval(healthTimer); healthTimer = null; A.tab = b.dataset.atab; renderAdmin(); });
   const body = $('#adm-body');
-  ({ users: admUsers, bans: admBans, shop: admShop, pix: admPix, team: admTeam, platform: admPlatform, log: admLog })[A.tab](body);
+  ({ hoje: admHoje, support: admSupport, users: admUsers, bans: admBans, shop: admShop, pix: admPix, team: admTeam, platform: admPlatform, log: admLog })[A.tab](body);
   hydrateIcons(view);
 }
 
-const admEvidenceUrl = (flagId) => `${S.serverUrl}/api/admin/evidence/${encodeURIComponent(flagId)}?t=${encodeURIComponent(S.token)}`;
+// A prova é pedida com a sessão no cabeçalho: no endereço ela ficaria no histórico e nos registros do servidor.
+function admCarregarProvas(box) {
+  box.querySelectorAll('img[data-prova]').forEach(async (img) => {
+    try {
+      const r = await fetch(`${S.serverUrl}/api/admin/evidence/${encodeURIComponent(img.dataset.prova)}`, { headers: { Authorization: `Bearer ${S.token}` }, cache: 'no-store' });
+      if (!r.ok) return;
+      const url = URL.createObjectURL(await r.blob());
+      img.onload = img.onerror = () => URL.revokeObjectURL(url); // depois de desenhada, a imagem não precisa mais do endereço
+      img.src = url;
+    } catch {}
+  });
+}
 const verdictLabel = (v) => (v === 'sexual' ? 'Conteúdo sexual' : v === 'gore' ? 'Gore / violência' : v);
 
 // ======================= USUÁRIOS =======================
 async function admLoadUsers() {
   const res = await rpc('admin:users', { query: A.query }, { silent: true });
-  if (res.ok) A.users = res.users;
+  if (res.ok) { A.users = res.users; await Promise.all(A.users.map(u => comPerfil(u.id))); }
 }
 
 async function admInspect(id) {
   const clean = String(id || '').replace(/[^\d]/g, '');
-  if (!clean) return toast('Digite um ID.', 'error');
+  if (!clean) return toast('Digite um número.', 'error');
   const res = await rpc('admin:inspect', { id: clean });
   if (!res.ok) return;
   A.inspectId = clean;
@@ -92,7 +105,6 @@ async function admPix(body) {
   body.innerHTML = `<div class="admpix">
     <div class="admpix-top"><h2>Pedidos Pix</h2><span class="pix-pending-badge">${r.pending || 0} em conferência</span></div>
     <p class="muted small">O NiteGR não vê a conta do banco: ele só sabe que a pessoa clicou em “Já paguei”. Procure o valor e o código do pedido no extrato antes de aprovar. O GR entra sem debitar cristais.</p>
-    ${config ? pixConfigHtml(config) : ''}
     <div class="admpix-filters">${filters.map(([k, l]) => `<button class="btn sm ${A.pixFilter === k ? 'primary' : ''}" data-pix-filter="${k}">${l}</button>`).join('')}</div>
     <div class="admpix-list">${list.map(o => `<article class="pix-order ${esc(o.status)}">
       <header><div><span class="muted small">PEDIDO</span> <b>${esc(o.txid || '#' + o.id)}</b></div><span class="pix-status ${esc(o.status)}">${labels[o.status] || esc(o.status)}</span></header>
@@ -110,6 +122,7 @@ async function admPix(body) {
         ${o.status === 'under_review' ? `<button class="btn sm primary neon-hover" data-pix-approve="${esc(o.id)}">${icon('check', 14)} Aprovar e ativar GR</button><button class="btn sm" data-pix-reject="${esc(o.id)}">${icon('x', 14)} Recusar</button>` : ''}
       </div>
     </article>`).join('') || '<p class="muted pad">Nenhum pedido nesse filtro.</p>'}</div>
+    ${config ? pixConfigHtml(config) : ''}
   </div>`;
   if (config) bindPixConfig(body, config);
   body.querySelectorAll('[data-pix-filter]').forEach(b => b.onclick = () => { A.pixFilter = b.dataset.pixFilter; admPix(body); });
@@ -157,10 +170,10 @@ function admUsers(body) {
   const u = A.inspect;
   body.innerHTML = `<div class="adm-users">
     <aside class="adm-col adm-search">
-      <label class="field"><span>Coloque o ID do usuário</span>
-        <form class="id-input big" id="adm-id-form"><span>#</span><input id="adm-id" inputmode="numeric" maxlength="9" placeholder="ID" value="${esc(A.inspectId || '')}" autocomplete="off" /></form>
+      <label class="field"><span>Número da conta</span>
+        <form class="id-input big" id="adm-id-form"><span>#</span><input id="adm-id" inputmode="numeric" maxlength="9" placeholder="12" value="${esc(A.inspectId || '')}" autocomplete="off" /></form>
       </label>
-      <button class="btn primary wide" id="adm-inspect">${icon('user-search', 16)} Inspecionar</button>
+      <button class="btn primary wide" id="adm-inspect">${icon('user-search', 16)} Ver conta</button>
       <div class="adm-sub">
         <input id="adm-q" placeholder="Ou procure pelo nome" value="${esc(A.query)}" />
         <div class="adm-user-list">${A.users.map(x => `<button class="adm-user ${x.id === A.inspectId ? 'active' : ''}" data-insp="${esc(x.id)}">
@@ -168,7 +181,7 @@ function admUsers(body) {
           ${x.banned ? `<i class="pill red" title="Banido">${icon('gavel', 11)}</i>` : ''}${x.isAdmin ? `<i class="pill adm" title="ADM">${icon('diamond', 11)}</i>` : ''}</button>`).join('') || '<p class="muted small pad">Nenhum resultado.</p>'}</div>
       </div>
     </aside>
-    <section class="adm-col adm-actions">${u ? admActionsHtml(u) : emptyState('user-search', 'Inspecione alguém', 'Digite o ID ao lado. As ações aparecem aqui e o perfil completo à direita.')}</section>
+    <section class="adm-col adm-actions">${u ? admActionsHtml(u) : emptyState('user-search', 'Escolha uma conta', 'Digite o número ou procure pelo nome. O que dá para fazer com ela aparece aqui.')}</section>
     <aside class="adm-col adm-profile">${u ? admProfileHtml(u) : ''}</aside>
   </div>`;
   $('#adm-id-form').onsubmit = (e) => { e.preventDefault(); admInspect($('#adm-id').value); };
@@ -230,6 +243,7 @@ function admActionsHtml(u) {
         <button class="btn sm" id="ac-resetpw">${icon('key-round', 14)} Gerar senha temporária</button>
         <button class="btn sm" id="ac-logout">${icon('log-out', 14)} Desconectar de todos os aparelhos</button>
       </div>
+      <p class="muted small">Pediram uma senha nova para esta conta? Só gere se tiver certeza de que é a pessoa.</p>
     </article>
     <article class="adm-card">
       <header>${icon('package', 17)}<h3>Itens</h3><span class="muted small">${u.inventory.length} no inventário</span></header>
@@ -322,7 +336,7 @@ function bindAdmActions(body, u) {
     if (!(await confirmDialog('Gerar senha temporária', `A senha atual de ${u.profile.displayName} para de funcionar e todas as sessões dela são encerradas. Passe a senha nova para a pessoa.`, { ok: 'Gerar' }))) return;
     act('admin:reset-password', {}, (r) => openModal({
       title: 'Senha temporária gerada', size: 'sm',
-      body: `<p class="muted">Vale por 3 dias. Ao entrar, a pessoa escolhe uma senha nova.</p><div class="secret-row"><div><span class="muted small">ID #${esc(id)}</span><code class="secret">${esc(r.tempPassword)}</code></div><button class="btn sm" id="tp-copy">${icon('copy', 15)}</button></div>`,
+      body: `<p class="muted">Vale por 3 dias. Ao entrar, a pessoa escolhe uma senha nova.</p><div class="secret-row"><div><span class="muted small">Conta #${esc(id)}</span><code class="secret">${esc(r.tempPassword)}</code></div><button class="btn sm" id="tp-copy">${icon('copy', 15)}</button></div>`,
       onMount: (m) => m.el.querySelector('#tp-copy').onclick = () => copyText(r.tempPassword, 'Senha copiada.'),
       actions: [{ label: 'Pronto', kind: 'primary' }]
     }));
@@ -342,7 +356,7 @@ function admProfileHtml(u) {
   const list = (arr, fmt = (x) => esc(x)) => arr.length ? `<div class="kv-list">${arr.map(x => `<code>${fmt(x)}</code>`).join('')}</div>` : '<span class="muted small">—</span>';
   return `<div class="adm-pcard">${profileCardHtml(p, { preview: false })}</div>
     <div class="kv-box">
-      ${row('ID', `#${esc(p.id)}${u.isCreator ? ' · criador' : ''}${u.isAdmin ? ' · ADM' : ''}`)}
+      ${row('Número', `#${esc(p.id)}${u.isCreator ? ' · criador' : ''}${u.isAdmin ? ' · ADM' : ''}`)}
       ${row('Nome', esc(p.displayName))}
       ${u.legacyUsername ? row('Usuário antigo', '@' + esc(u.legacyUsername)) : ''}
       ${row('Conta criada', u.createdAt ? esc(new Date(u.createdAt).toLocaleString('pt-BR')) : '—')}
@@ -373,7 +387,7 @@ async function admBans(body) {
     <article class="adm-card">
       <header>${icon('gavel', 17)}<h3>Banir por IP ou serial</h3><span class="muted small">Para quem não tem conta ou criou várias</span></header>
       <div class="row gap wrap"><input id="mb-ip" placeholder="IP (ex.: 192.168.0.25)" /><input id="mb-dev" placeholder="Serial do PC" />
-        <select id="mb-dur">${DURATIONS.filter(d => d[0] !== 'custom').map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
+        <select id="mb-dur" aria-label="Duração">${DURATIONS.filter(d => d[0] !== 'custom').map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
         <input id="mb-reason" placeholder="Motivo" class="grow" /><button class="btn danger" id="mb-go">Banir</button></div>
     </article>
     <div id="ban-list" class="ban-list"><div class="msg-loading">${icon('loader-circle', 20, 'spin')}</div></div>
@@ -394,11 +408,12 @@ async function admBans(body) {
         <div class="row gap wrap">${b.auto ? `<span class="pill red">${icon('shield-alert', 11)} automático</span>` : ''}<span class="pill">${esc(admBanScope(b))}</span><span class="pill">${b.expiresAt ? 'até ' + esc(fmtStamp(b.expiresAt)) : 'permanente'}</span>${b.activeNow ? '' : '<span class="pill">encerrado</span>'}</div>
         <p>${esc(b.reason)}</p>
         <small class="muted">por ${esc(b.byName)} · ${esc(fmtStamp(b.createdAt))}${b.liftedAt ? ` · removido ${esc(fmtStamp(b.liftedAt))}` : ''}</small>
-        ${b.flag ? `<div class="evidence"><button class="evid" data-evid="${esc(b.flag.id)}" title="Clique para ver"><img src="${esc(admEvidenceUrl(b.flag.id))}" alt="" /><span>${icon('eye', 14)} Ver prova</span></button>
+        ${b.flag ? `<div class="evidence"><button class="evid" data-evid="${esc(b.flag.id)}" title="Clique para ver"><img data-prova="${esc(b.flag.id)}" alt="" /><span>${icon('eye', 14)} Ver prova</span></button>
           <small class="muted">${esc(verdictLabel(b.flag.verdict))} · sexual ${b.flag.scores.sexual != null ? Math.round(b.flag.scores.sexual * 100) + '%' : '—'} · gore ${b.flag.scores.gore != null ? Math.round(b.flag.scores.gore * 100) + '%' : '—'}</small></div>` : ''}
       </div>
       <div class="ban-acts">${b.uid ? `<button class="btn sm" data-insp="${esc(b.uid)}">Inspecionar</button>` : ''}${b.activeNow ? `<button class="btn sm primary" data-unban="${esc(b.id)}">Remover ban</button>` : ''}</div>
     </article>`).join('');
+  admCarregarProvas(box);
   box.querySelectorAll('[data-evid]').forEach(b => b.onclick = () => b.classList.toggle('show'));
   box.querySelectorAll('[data-unban]').forEach(b => b.onclick = async () => {
     if (!(await confirmDialog('Remover banimento', 'A pessoa poderá entrar de novo na hora.', { ok: 'Remover ban' }))) return;
@@ -557,12 +572,12 @@ async function admPlatform(body) {
   const st = res.stats, am = res.automod, ms = res.automodStatus;
   const stat = (label, value, ic) => `<div class="stat">${icon(ic, 18)}<b>${value}</b><span>${esc(label)}</span></div>`;
   const statusTxt = (x) => ({ pronto: '<span class="ok-text">pronto</span>', carregando: 'carregando…', erro: `<span class="err-text">erro</span>`, desligado: 'desligado', 'não instalado': 'não instalado (opcional)', 'em espera': 'em espera (carrega só quando uma imagem é enviada)' }[x.status] || x.status) + (x.error && x.status !== 'não instalado' ? ` <small class="muted">(${esc(x.error)})</small>` : '');
-  const actSel = (k) => `<select id="am-${k}-act">${[['ban', 'Banir permanentemente'], ['block', 'Só bloquear a imagem'], ['off', 'Não verificar']].map(([v, l]) => `<option value="${v}" ${am[k].action === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const actSel = (k) => `<select id="am-${k}-act" aria-label="O que fazer">${[['ban', 'Banir permanentemente'], ['block', 'Só bloquear a imagem'], ['off', 'Não verificar']].map(([v, l]) => `<option value="${v}" ${am[k].action === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   body.innerHTML = `<div class="adm-page">
     <div class="stats">${stat('Contas', fmtNum(st.users), 'users')}${stat('Online agora', fmtNum(st.online), 'radio')}${stat('Novas hoje', fmtNum(st.newToday), 'user-plus')}${stat('Servidores', fmtNum(st.servers), 'server')}${stat('Mensagens', fmtNum(st.messages), 'message-square')}${stat('Arquivos', fmtSize(st.uploadsBytes), 'hard-drive')}${stat('Com GR', fmtNum(st.grActive), 'gem')}${stat('Banidos agora', fmtNum(st.bansActive), 'gavel')}</div>
     <div class="adm-grid2">
       <article class="adm-card">
-        <header>${icon('shield-alert', 17)}<h3>Moderação automática de imagens</h3><label class="switch-row inline"><input type="checkbox" class="switch" id="am-on" ${am.enabled ? 'checked' : ''} /></label></header>
+        <header>${icon('shield-alert', 17)}<h3>Moderação automática de imagens</h3><label class="switch-row inline"><input type="checkbox" class="switch" id="am-on" aria-label="Moderação automática de imagens" ${am.enabled ? 'checked' : ''} /></label></header>
         ${[ms.sexual, ms.gore].some(x => x.status === 'não instalado') ? '<p class="note small">' + icon('info', 14) + '<span>As bibliotecas de análise não estão instaladas neste servidor, então as imagens passam sem verificação. Isso não é um erro: são opcionais e grandes. Para usar, rode <code>npm run moderacao:instalar</code> na pasta do projeto e reinicie.</span></p>' : ''}
         <p class="muted small">Analisa toda imagem enviada (anexos, avatares, banners e ícones de servidor) antes de ela aparecer. ADMs não são analisados. Os modelos de IA só sobem quando a primeira imagem é enviada e descarregam sozinhos após 3 min sem uso — assim o servidor fica leve.</p>
         <div class="am-row"><div><b>Conteúdo sexual</b><small class="muted">Modelo NSFWJS · ${statusTxt(ms.sexual)}</small></div>${actSel('sexual')}<label class="am-th"><span>Sensibilidade</span><input type="range" id="am-sexual-th" min="0.5" max="0.99" step="0.01" value="${am.sexual.threshold}" /><b id="am-sexual-v">${Math.round(am.sexual.threshold * 100)}%</b></label></div>
@@ -581,7 +596,7 @@ async function admPlatform(body) {
         <div class="row end"><button class="btn primary" id="na-send">Enviar aviso</button></div>
       </article>
       ${S.me.id === '1' ? `<article class="adm-card">
-        <header>${icon('phone', 17)}<h3>Ligação de aviso</h3><label class="switch-row inline"><input type="checkbox" class="switch" id="lig-on" ${res.ligarNoErro ? 'checked' : ''} /></label></header>
+        <header>${icon('phone', 17)}<h3>Ligação de aviso</h3><label class="switch-row inline"><input type="checkbox" class="switch" id="lig-on" aria-label="Ligação de aviso" ${res.ligarNoErro ? 'checked' : ''} /></label></header>
         <p class="muted small">Se o banco parar de gravar, o servidor der erro ou o app falhar para alguém, o NiteGR toca aqui como uma chamada e uma voz conta o que houve. Só toca com o app aberto. Com ele fechado, você vê a ligação perdida quando voltar.</p>
         <div class="row end"><button class="btn" id="lig-teste">${icon('phone', 15)} Me liga pra testar</button></div>
       </article>` : ''}
@@ -599,17 +614,22 @@ async function admPlatform(body) {
           <span>Backups</span><b>${res.database.backups} ${res.database.lastBackup ? `· último: ${esc(res.database.lastBackup)}` : ''}</b>
         </div>
         ${res.database.driver === 'json' ? '<p class="muted small err-text">O Node.js do servidor é antigo e não tem SQLite. Instale o Node 22 ou mais novo (ou rode "npm install") e reinicie o servidor.</p>' : `<p class="muted small">Backup automático ao ligar o servidor e a cada ${res.database.backupHours || 2} horas (guarda os ${res.database.keepBackups || 48} mais recentes). Cada backup passa por checagem de integridade antes de ser aceito.${res.database.backupMirror ? ` Espelho em <code>${esc(res.database.backupMirror)}</code>.` : ''}</p>`}
-        ${res.database.ephemeral ? '<p class="muted small err-text"><strong>Atenção:</strong> esta hospedagem usa disco volátil. Se o servidor reiniciar, o banco e os anexos podem voltar ao zero. Use “Baixar backup” e guarde o arquivo fora daqui.</p>' : ''}
+        ${avisoDeBackup(res.database)}
         <div class="row end gap">
-          <button class="btn" id="db-backup" ${S.me.isFixedAdmin ? '' : 'disabled'}>${icon('download', 15)} Fazer backup agora</button>
+          <button class="btn" id="db-backup" ${S.me.isFixedAdmin ? '' : 'disabled'}>${icon('hard-drive', 15)} Guardar cópia no servidor</button>
+          <button class="btn" id="db-download-leve" ${S.me.isFixedAdmin ? '' : 'disabled'}>${icon('download', 15)} Baixar sem as fotos</button>
           <button class="btn primary" id="db-download" ${S.me.isFixedAdmin ? '' : 'disabled'}>${icon('download', 15)} Baixar backup</button>
         </div>
+        ${S.me.id === '1' && res.database.driver !== 'json' ? `<hr class="sep" />
+        <header>${icon('history', 17)}<h3>Restaurar um backup</h3></header>
+        <p class="muted small">Troca tudo que está aqui pelo que está no arquivo. Antes disso, o servidor guarda uma cópia do que existe agora.</p>
+        <div class="row end"><button class="btn" id="db-restaurar">${icon('undo-2', 15)} Restaurar backup</button></div>` : ''}
         <small id="db-health-last" class="muted">health verificado ao abrir o painel</small>
       </article>
       <article class="adm-card">
         <header>${icon('shield-alert', 17)}<h3>Imagens bloqueadas recentemente</h3></header>
         <div class="flag-list">${res.flags.length ? res.flags.map(f => `<div class="flag-row">
-          <button class="evid sm" data-evid title="Clique para ver"><img src="${esc(admEvidenceUrl(f.id))}" alt="" /><span>${icon('eye', 13)}</span></button>
+          <button class="evid sm" data-evid title="Clique para ver"><img data-prova="${esc(f.id)}" alt="" /><span>${icon('eye', 13)}</span></button>
           <div><b>${esc(f.userName)}</b> <small class="muted">#${esc(f.uid)}</small><br><small class="muted">${esc(verdictLabel(f.verdict))} · ${esc(f.kind)} · ${esc(fmtStamp(f.createdAt))}${f.banActive ? ' · banido' : ''}</small></div>
           <button class="btn sm" data-insp="${esc(f.uid)}">Inspecionar</button></div>`).join('') : '<p class="muted small">Nada bloqueado até agora.</p>'}</div>
       </article>
@@ -631,26 +651,11 @@ async function admPlatform(body) {
   }
   $('#fu-go').onclick = async () => { if (await confirmDialog('Atualizar todo mundo', 'Quem está online recarrega o app agora (quem está em call recarrega ao sair).', { ok: 'Atualizar' })) rpc('admin:force-update'); };
   $('#db-backup').onclick = async () => { const r = await rpc('admin:backup'); if (r.ok) renderAdmin(); };
-  $('#db-download').onclick = async () => {
-    const b = $('#db-download');
-    b.disabled = true;
-    try {
-      const r = await fetch(`${S.serverUrl}/api/admin/backup`, { headers: { Authorization: `Bearer ${S.token}` }, cache: 'no-store' });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Não foi possível baixar o backup.');
-      const blob = await r.blob();
-      const cd = r.headers.get('content-disposition') || '';
-      const name = decodeURIComponent((cd.match(/filename\*=UTF-8''([^;]+)/i) || [])[1] || (cd.match(/filename="?([^";]+)"?/i) || [])[1] || `nitegr-backup-${Date.now()}.db`);
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-      toast('Backup baixado. Guarde o arquivo em um lugar seguro.', 'ok');
-    } catch (e) { toast(e.message || 'Falha ao baixar o backup.', 'error'); }
-    finally { b.disabled = false; }
-  };
+  for (const [id, completo] of [['#db-download', true], ['#db-download-leve', false]]) {
+    $(id).onclick = async () => { if (await baixarBackup($(id), completo) && A.tab === 'platform') renderAdmin(); };
+  }
+  if ($('#db-restaurar')) $('#db-restaurar').onclick = () => abrirRestauracao();
+  admCarregarProvas(body);
   body.querySelectorAll('[data-evid]').forEach(b => b.onclick = () => b.classList.toggle('show'));
   body.querySelectorAll('[data-insp]').forEach(b => b.onclick = () => admInspect(b.dataset.insp));
   watchDatabaseHealth();
@@ -672,9 +677,9 @@ async function admTeam(body) {
   body.innerHTML = `<div class="adm-page adm-team">
     <article class="adm-card promote-card">
       <header>${icon('diamond', 17)}<h3>Promover para Admin do NiteGR</h3></header>
-      ${res.canPromote ? `<p class="muted small">Coloque o ID da pessoa. Ela ganha a aba ADM na hora.</p>
+      ${res.canPromote ? `<p class="muted small">Coloque o número da pessoa. Ela ganha a aba ADM na hora.</p>
       <div class="promote-row">
-        <label class="field grow"><span>Coloque o ID do usuário</span><div class="id-input"><span>#</span><input id="tm-id" inputmode="numeric" placeholder="6" /></div></label>
+        <label class="field grow"><span>Número da conta</span><div class="id-input"><span>#</span><input id="tm-id" inputmode="numeric" placeholder="6" /></div></label>
         <button class="btn primary" id="tm-promote">${icon('diamond', 15)} Promover para Admin do NiteGR</button>
       </div>` : '<p class="muted small">Só os ADMs fixos (#1, #2 e #3) podem promover alguém. Peça para um deles.</p>'}
       <p class="muted small">Os IDs fixos nunca perdem o cargo. Quem foi promovido só pode ser removido pelo criador (#1).</p>
@@ -689,7 +694,8 @@ async function admTeam(body) {
     const input = $('#tm-id');
     const run = async () => {
       const id = input.value.replace(/\D/g, '');
-      if (!id) return toast('Coloque o ID do usuário.', 'error');
+      if (!id) return toast('Coloque o número da pessoa.', 'error');
+      await comPerfil(id);
       const known = S.profiles[id]?.displayName;
       if (await admPromote(id, known)) renderAdmin();
     };

@@ -190,25 +190,25 @@ const GR_TIERS = {
     multiplier: 1, discount: 0, uploadMB: FILE_LIMIT_MB, messageLength: 2000,
     stream: { maxHeight: 1080, maxFps: 30, maxBitrate: 6000000 },
     dailyMultiplier: 1, animatedAvatar: false, customTheme: false,
-    perks: ['Anexos até 500 MB', 'Voz e vídeo ilimitados', '1× GR nas atividades', 'Loja de itens completa']
+    perks: ['Anexos até 500 MB', 'Voz e vídeo ilimitados', 'Cristais no ritmo normal', 'Loja de itens completa']
   },
   lite: {
     id: 'lite', name: 'GR Lite', price: 12000, priceBRL: BRL(4.90),
-    blurb: 'Mais espaço e mais GR por um precinho.',
+    blurb: 'Mais espaço e mais cristais por um precinho.',
     multiplier: 5, discount: 0.1, uploadMB: FILE_LIMIT_GR_MB, messageLength: 4000,
     stream: { maxHeight: 1440, maxFps: 60, maxBitrate: 10000000 },
     dailyMultiplier: 2, animatedAvatar: false, customTheme: false,
     bonus: 1000,
-    perks: ['Anexos até 700 MB', 'Multiplicador de GR ×5', 'Transmissões em 1440p · 60 fps', 'Diária reforçada', '10% off na loja', '+1.000 GR ao assinar']
+    perks: ['Anexos até 700 MB', 'Cristais ×5', 'Transmissões em 1440p · 60 fps', 'Diária reforçada', '10% off na loja', '+1.000 cristais ao assinar']
   },
   plus: {
     id: 'plus', name: 'GR Pro', price: 30000, priceBRL: BRL(10.90),
-    blurb: 'Tela em 4K, arquivos grandes e muitos GR.',
+    blurb: 'Tela em 4K, arquivos grandes e muitos cristais.',
     multiplier: 8, discount: 0.2, uploadMB: 2 * 1024, messageLength: 8000,
     stream: { maxHeight: 2160, maxFps: 60, maxBitrate: 30000000 },
     dailyMultiplier: 3, animatedAvatar: true, customTheme: true,
     bonus: 5000,
-    perks: ['Transmissões até 4K · 60 fps', 'Multiplicador de GR ×8', 'Anexos até 2 GB', 'Diária ×3', '20% off na loja', 'Avatar animado e temas', '+5.000 GR ao assinar']
+    perks: ['Transmissões até 4K · 60 fps', 'Cristais ×8', 'Anexos até 2 GB', 'Diária ×3', '20% off na loja', 'Avatar animado e temas', '+5.000 cristais ao assinar']
   },
   ultra: {
     id: 'ultra', name: 'GR Ultra', price: 60000, priceBRL: BRL(24.90),
@@ -217,7 +217,7 @@ const GR_TIERS = {
     stream: { maxHeight: 2160, maxFps: 120, maxBitrate: 75000000 },
     dailyMultiplier: 5, animatedAvatar: true, customTheme: true,
     bonus: 20000, exclusiveFrames: true, ultraBitrate: true,
-    perks: ['Transmissões até 4K · 120 fps', 'Ultra bitrate de 75 Mbps', 'Anexos até 7 GB', 'Multiplicador de GR ×15', 'Molduras exclusivas', '30% off na loja', 'Diária ×5', '+20.000 GR ao assinar']
+    perks: ['Transmissões até 4K · 120 fps', 'Ultra bitrate de 75 Mbps', 'Anexos até 7 GB', 'Cristais ×15', 'Molduras exclusivas', '30% off na loja', 'Diária ×5', '+20.000 cristais ao assinar']
   }
 };
 
@@ -251,4 +251,7 @@ function featuredItems(date = new Date()) {
   return { day, items: picks, discount: 0.2 };
 }
 
-module.exports = { FILE_LIMIT_MB, FILE_LIMIT_GR_MB, RARITIES, CATEGORIES, EQUIP_SLOTS, SHOP_ITEMS, BUNDLES, GR_TIERS, GR_TIER_ORDER, GR_DURATION_MS, grantTierBonus, featuredItems };
+// nomes que existem em public/js/figurinhas.js (tests/integracao.js confere as duas listas)
+const FIGURINHAS = ['oi', 'risada', 'amor', 'triste', 'raiva', 'sono', 'joia', 'festa', 'cafe', 'gg', 'fogo', 'susto', 'capivara', 'beijo', 'jogo', 'pizza'];
+
+module.exports = { FIGURINHAS, FILE_LIMIT_MB, FILE_LIMIT_GR_MB, RARITIES, CATEGORIES, EQUIP_SLOTS, SHOP_ITEMS, BUNDLES, GR_TIERS, GR_TIER_ORDER, GR_DURATION_MS, grantTierBonus, featuredItems };

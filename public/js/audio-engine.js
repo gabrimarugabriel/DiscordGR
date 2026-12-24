@@ -7,8 +7,14 @@ if (typeof safeGet !== 'function') {
     try { const v = localStorage.getItem(key); return v === null ? fallback : v; } catch { return fallback; }
   };
 }
+// iPhone e iPad: com a tela apagada o AudioContext para, mas um <audio> comum continua tocando.
+// Lá a voz sai pelo elemento sempre que ninguém mexeu em volume, equalizador ou áudio 3D.
+const SOM_DIRETO = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) || safeGet('dgr_som_direto') === '1';
 class NiteGRAudioEngine {
   constructor() {
+    this.eqOn = false;
+    this.speaking = new Set();
+    this.onStateChange = null;    // avisa quando o navegador bloqueia ou libera o som
     this.ctx = null;
     this.masterGain = null;
     this.eqFilters = [];
@@ -101,15 +107,24 @@ class NiteGRAudioEngine {
       for (let i = 0; i < this.eqFilters.length - 1; i++) this.eqFilters[i].connect(this.eqFilters[i + 1]);
       this.eqFilters[this.eqFilters.length - 1].connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
-      if (safeGet('dgr_eq_on') === '1') {
+      this.ctx.onstatechange = () => this.onStateChange?.();
+      this.eqOn = safeGet('dgr_eq_on') === '1';
+      if (this.eqOn) {
         const bands = safeArray('dgr_eq', [0, 0, 0, 0, 0]);
         this.eqFilters.forEach((f, i) => { f.gain.value = bands[i] || 0; });
       }
       const speaker = safeGet('dgr_speaker');
       if (speaker && typeof this.ctx.setSinkId === 'function') this.ctx.setSinkId(speaker).catch(() => {});
     }
-    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    // no iPhone existe também "interrupted": outra ligação ou a Siri tomou o som
+    if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
     this.sleepWhenIdle();
+  }
+  // Volta a tocar depois de um bloqueio do navegador, de outra ligação ou de a tela apagar.
+  wake() {
+    if (!this.ctx || (!this.peerNodes.size && !this.streamNodes.size && !this.local)) return;
+    if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+    for (const n of [...this.peerNodes.values(), ...this.streamNodes.values()]) if (n.keep.paused) n.keep.play().catch(() => {});
   }
 
   async setOutputDevice(deviceId) {
@@ -119,6 +134,7 @@ class NiteGRAudioEngine {
 
   applyMaster() {
     if (this.masterGain) this.masterGain.gain.value = this.deafened ? 0 : this.masterVolume;
+    this.updatePanners();
   }
   setMasterVolume(v) { this.masterVolume = v; safeSet('dgr_master_vol', v); this.applyMaster(); }
   setDeafened(d) { this.deafened = d; this.applyMaster(); }
@@ -126,6 +142,8 @@ class NiteGRAudioEngine {
   setEqualizer(enabled, bands) {
     this.ensureContext();
     this.eqFilters.forEach((f, i) => { f.gain.value = enabled ? (bands[i] || 0) : 0; });
+    this.eqOn = !!enabled;
+    this.updatePanners();
   }
 
   setSpatialMode(mode) { this.spatialMode = mode; this.updatePanners(); }
@@ -134,8 +152,9 @@ class NiteGRAudioEngine {
   // Workaround do Chromium: o stream WebRTC só "toca" no AudioContext se estiver ligado a um elemento
   keepAlive(stream) {
     const el = new Audio();
-    el.srcObject = stream;
+    el.playsInline = true;
     el.muted = true;
+    el.srcObject = stream;
     el.play().catch(() => {});
     return el;
   }
@@ -145,19 +164,21 @@ class NiteGRAudioEngine {
     this.detachVoice(socketId); // o som da transmissão da mesma pessoa continua
     const source = this.ctx.createMediaStreamSource(stream);
     const gain = this.ctx.createGain();
-    gain.gain.value = Number(safeGet(`dgr_vol_${uid}`) || 1);
+    const volume = this.peerVolume(uid);
+    gain.gain.value = volume;
     const analyser = this.ctx.createAnalyser();
-    analyser.fftSize = 512;
+    analyser.fftSize = 2048;
     const panner = this.ctx.createPanner();
     panner.panningModel = 'HRTF';
     panner.distanceModel = 'inverse';
-    source.connect(gain);
-    gain.connect(analyser);
+    // o medidor vem antes do volume: baixar alguém não apaga o aviso de que a pessoa está falando
+    source.connect(analyser);
+    analyser.connect(gain);
     if (!this.radarPositions.has(uid)) {
       const a = this.peerNodes.size * 1.2 - 0.6;
       this.radarPositions.set(uid, { x: Math.sin(a) * 0.6, y: -Math.cos(a) * 0.6 });
     }
-    this.peerNodes.set(socketId, { source, gain, analyser, panner, uid, keep: this.keepAlive(stream), buf: new Float32Array(512), muted: false });
+    this.peerNodes.set(socketId, { source, gain, analyser, panner, uid, keep: this.keepAlive(stream), buf: new Float32Array(2048), muted: false, volume });
     this.updatePanners();
     this.refreshActivity();
   }
@@ -205,12 +226,17 @@ class NiteGRAudioEngine {
     this.refreshActivity();
   }
 
+  peerVolume(uid) {
+    const v = Number(safeGet(`dgr_vol_${uid}`, '1'));
+    return v >= 0 && v <= 2 ? v : 1;
+  }
+
   attachLocal(stream, uid) {
     this.ensureContext();
     this.detachLocal();
     const source = this.ctx.createMediaStreamSource(stream);
     const analyser = this.ctx.createAnalyser();
-    analyser.fftSize = 512;
+    analyser.fftSize = 2048;
     // O analisador só recebe amostras se fizer parte do grafo que chega ao destino.
     // Este ganho zero mantém ele ativo sem devolver o microfone para a saída (sem eco).
     const silent = this.ctx.createGain();
@@ -218,7 +244,7 @@ class NiteGRAudioEngine {
     source.connect(analyser);
     analyser.connect(silent);
     silent.connect(this.ctx.destination);
-    this.local = { source, analyser, silent, uid, buf: new Float32Array(512) };
+    this.local = { source, analyser, silent, uid, buf: new Float32Array(2048) };
     this.refreshActivity();
   }
   detachLocal() {
@@ -231,14 +257,20 @@ class NiteGRAudioEngine {
 
   setPeerVolume(uid, v) {
     safeSet(`dgr_vol_${uid}`, v);
-    for (const n of this.peerNodes.values()) if (n.uid === uid && !n.muted) n.gain.gain.value = v;
+    for (const n of this.peerNodes.values()) {
+      if (n.uid !== uid) continue;
+      n.volume = v;
+      if (!n.muted) n.gain.gain.value = v;
+    }
+    this.updatePanners();
   }
   setPeerMuted(uid, muted) {
     for (const n of this.peerNodes.values()) {
       if (n.uid !== uid) continue;
       n.muted = muted;
-      n.gain.gain.value = muted ? 0 : Number(safeGet(`dgr_vol_${uid}`) || 1);
+      n.gain.gain.value = muted ? 0 : n.volume;
     }
+    this.updatePanners();
   }
 
   detachPeer(socketId) {
@@ -262,17 +294,36 @@ class NiteGRAudioEngine {
       const p = n.panner;
       // o áudio 3D (HRTF) custa processador por pessoa: no estéreo a voz nem passa por ele
       const spatial = this.spatialMode !== 'stereo';
-      if (n.spatial !== spatial) {
+      const direct = SOM_DIRETO && !spatial && !this.eqOn && n.volume === 1 && this.masterVolume === 1;
+      if (n.spatial !== spatial || n.direct !== direct) {
         n.spatial = spatial;
-        try { n.analyser.disconnect(); p.disconnect(); } catch {}
-        if (spatial) { n.analyser.connect(p); p.connect(this.eqFilters[0]); }
-        else n.analyser.connect(this.eqFilters[0]);
+        n.direct = direct;
+        try { n.gain.disconnect(); p.disconnect(); } catch {}
+        if (spatial) { n.gain.connect(p); p.connect(this.eqFilters[0]); }
+        else if (direct) n.gain.connect(this.silence());
+        else n.gain.connect(this.eqFilters[0]);
       }
+      const quiet = !direct || n.muted || this.deafened;
+      if (n.keep.muted !== quiet) { n.keep.muted = quiet; if (!quiet) n.keep.play().catch(() => {}); }
       if (this.spatialMode === '3d') {
         const pos = this.radarPositions.get(n.uid) || { x: 0, y: -0.5 };
         p.positionX.value = pos.x * 4; p.positionY.value = 0; p.positionZ.value = pos.y * 4;
       }
     }
+  }
+
+  // ligado ao destino só para o medidor continuar recebendo som; não toca nada
+  silence() {
+    if (!this.mudo) { this.mudo = this.ctx.createGain(); this.mudo.gain.value = 0; this.mudo.connect(this.ctx.destination); }
+    return this.mudo;
+  }
+
+  // Está falando? Compara com o barulho de fundo de cada um e segura 350 ms, para não piscar entre as palavras.
+  isTalking(n) {
+    const lv = this.level(n.analyser, n.buf), t = Date.now();
+    n.floor = Math.min(0.02, lv < (n.floor ?? 0.004) ? (n.floor ?? 0.004) * 0.9 + lv * 0.1 : (n.floor ?? 0.004) * 1.004);
+    if (lv > Math.max(0.012, n.floor * 2.5)) n.until = t + 350;
+    return t < (n.until || 0);
   }
 
   level(analyser, buf) {
@@ -297,15 +348,18 @@ class NiteGRAudioEngine {
     }
     if (!this.onSpeakingChange || document.hidden) return;
     const speaking = new Set();
-    for (const n of this.peerNodes.values()) if (!n.muted && this.level(n.analyser, n.buf) > 0.02) speaking.add(n.uid);
-    if (this.local && this.localEnabled !== false && this.level(this.local.analyser, this.local.buf) > 0.02) speaking.add(this.local.uid);
+    for (const n of this.peerNodes.values()) if (!n.muted && this.isTalking(n)) speaking.add(n.uid);
+    if (this.local && this.localEnabled !== false && this.isTalking(this.local)) speaking.add(this.local.uid);
     const key = Array.from(speaking).sort().join(',');
-    if (key !== this.lastSpeaking) { this.lastSpeaking = key; this.onSpeakingChange(speaking); }
+    this.speaking = speaking;
+    // de tempo em tempo repete o aviso: a lista pode ter sido redesenhada no meio da fala
+    this.ticks = (this.ticks || 0) + 1;
+    if (key !== this.lastSpeaking || (key && this.ticks % 6 === 0)) { this.lastSpeaking = key; this.onSpeakingChange(speaking); }
   }
 
   // Sons sintetizados (sem arquivos externos)
   playTone(type) {
-    const alert = type === 'message' || type === 'mention' || type === 'ligacao', call = ['join', 'leave', 'mute'].includes(type);
+    const alert = type === 'message' || type === 'mention' || type === 'ligacao', call = ['join', 'leave', 'mute', 'chamando'].includes(type);
     if ((alert && !this.ringOn) || (call && !this.callOn)) return;
     this.ensureContext();
     const c = this.ctx, now = c.currentTime;
@@ -326,6 +380,7 @@ class NiteGRAudioEngine {
       case 'message': { const o = osc(1046, 'triangle'); env(out, 0.06, 0.12); play(o, 0.12); break; }
       case 'mention': { const a = osc(880, 'triangle'), b = osc(1318, 'triangle'); b.frequency.setValueAtTime(0, now); b.frequency.setValueAtTime(1318, now + 0.09); env(out, 0.09, 0.3); play(a, 0.3); play(b, 0.3); break; }
       case 'mute': { const o = osc(440, 'triangle'); env(out, 0.08, 0.1); play(o, 0.1); break; }
+      case 'chamando': { const o = osc(425); env(out, 0.05, 1); play(o, 1); break; }
       case 'ligacao': {
         [0, 0.18, 0.36, 0.8, 0.98, 1.16].forEach((t, i) => {
           const o = c.createOscillator(), g = c.createGain(), em = now + t;

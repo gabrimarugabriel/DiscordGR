@@ -125,7 +125,7 @@ function postUpload(token, key) {
     const s = await connect(HTTP); sockets.push(s);
     const reg = await emit(s, 'auth:register', { displayName: 'Teste2FA', passwordMode: 'fixed', password: 'SenhaForte123' });
     checks.registro = !!reg.ok;
-    checks.nomeEVersao = hj.name === 'NiteGR' && hj.release === require('../package.json').version;
+    checks.nomeEVersao = hj.name === 'NiteGR' && hj.release === require('../server/ambiente').VERSION;
     await emit(s, 'auth:resume', { token: reg.token });
 
     const nonce = 'teste-idempotente-1';
@@ -215,6 +215,47 @@ function postUpload(token, key) {
     checks.uploadForaDoProjeto = fs.existsSync(path.join(DIR, 'anexos', uj1.id)) && !fs.existsSync(path.join(ROOT, 'uploads', uj1.id));
     checks.uploadBaixa = (await get(`${HTTP}/uploads/${uj1.id}`)).body === 'hello';
     checks.idempotenciaUpload = up1.status === 200 && up2.status === 200 && uj2.id === uj1.id && uj2.duplicate === true;
+
+    // Conversa: figurinhas, busca com filtros, "li até aqui" e o trecho para baixo do histórico
+    const sA = await connect(HTTP), sB = await connect(HTTP); sockets.push(sA, sB);
+    const dono = await emit(sA, 'auth:resume', { token: rec.token });
+    const antes = await emit(sB, 'auth:resume', { token: buyer.token });
+    const dm = `dm:${reg.id}:${buyer.id}`;
+    const nomes = [...fs.readFileSync(path.join(ROOT, 'public/js/figurinhas.js'), 'utf8').matchAll(/^    '([a-z-]+)': \[/gm)].map(m => m[1]);
+    checks.figurinhasIguais = nomes.length === 16 && nomes.join() === require('../server/catalog').FIGURINHAS.join();
+    const oi = await emit(sA, 'message:send', { channelId: dm, content: '[figurinha:oi]' });
+    const falsa = await emit(sA, 'message:send', { channelId: dm, content: '[figurinha:<img src=x>]' });
+    const editada = await emit(sA, 'message:edit', { channelId: dm, messageId: oi.id, content: 'outra coisa' });
+    const comLink = await emit(sA, 'message:send', { channelId: dm, content: 'veja https://exemplo.com' });
+    const virar = await emit(sA, 'message:edit', { channelId: dm, messageId: comLink.id, content: '[figurinha:nada]' });
+    checks.figurinhaValidada = oi.ok && !falsa.ok && !editada.ok && !virar.ok;
+    const comArquivo = await emit(sA, 'message:send', { channelId: dm, content: '', attachments: [{ id: uj1.id }] });
+
+    const volta = await emit(sB, 'auth:resume', { token: buyer.token });
+    const nova = volta.naoLidas?.find(x => x.channelId === dm);
+    checks.naoLidasGuardadas = Array.isArray(antes.naoLidas) && !antes.naoLidas.some(x => x.channelId === dm) && nova?.count === 3 && nova.mention === 3;
+    checks.propriasNaoContam = !(await emit(sA, 'auth:resume', { token: rec.token })).naoLidas.some(x => x.channelId === dm);
+    const espiou = await emit(sB, 'channel:open', { channelId: dm, lendo: false });
+    const abriu = await emit(sB, 'channel:open', { channelId: dm });
+    const reabriu = await emit(sB, 'channel:open', { channelId: dm });
+    checks.primeiraNaoLida = espiou.novas?.id === oi.id && abriu.novas?.id === oi.id && abriu.novas.count === 3 && reabriu.novas === null;
+    const maisUma = await emit(sA, 'message:send', { channelId: dm, content: 'mais uma' });
+    await emit(sB, 'channel:read', { channelId: dm, ate: comLink.id });
+    const ainda = await emit(sB, 'channel:open', { channelId: dm, lendo: false });
+    await emit(sB, 'channel:read', { channelId: dm, ate: maisUma.id });
+    const nenhuma = await emit(sB, 'channel:open', { channelId: dm, lendo: false });
+    checks.lidoAte = ainda.novas?.count === 1 && nenhuma.novas === null;
+    checks.lidoSoOndeTemAcesso = !(await emit(sB, 'channel:read', { channelId: 'dm:1:999' })).ok;
+
+    const buscar = async (f) => (await emit(sB, 'message:search', { channelId: dm, ...f })).results?.map(m => m.id).join();
+    checks.buscaComFiltros = await buscar({ has: 'link' }) === comLink.id && await buscar({ has: 'file' }) === comArquivo.id && await buscar({ has: 'image' }) === ''
+      && await buscar({ authorId: buyer.id }) === '' && await buscar({ authorId: reg.id, query: 'uma' }) === maisUma.id
+      && await buscar({ query: '' }) === '' && await buscar({ query: 'figurinha' }) === '' && await buscar({ has: 'qualquer' }) === '';
+    const abaixo = await emit(sB, 'channel:history', { channelId: dm, after: oi.id });
+    checks.historicoParaBaixo = abaixo.messages?.map(m => m.id).join() === [comLink.id, comArquivo.id, maisUma.id].join() && abaixo.hasMore === false;
+    const respostaRuim = await emit(sB, 'thread:send', { channelId: dm, messageId: oi.id, content: '[figurinha:nada]' });
+    checks.figurinhaNoTopico = !respostaRuim.ok && !!dono.ok;
+    sA.close(); sB.close();
 
     const bk = await get(`${HTTP}/api/admin/backup`, { Authorization: `Bearer ${rec.token}` });
     const bkNegado = await get(`${HTTP}/api/admin/backup`, { Authorization: 'Bearer token-errado' });

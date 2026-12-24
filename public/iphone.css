@@ -1,0 +1,410 @@
+/* Só para iPhone: tudo começa com html.iphone, então PC e Android não mudam. */
+html.iphone {
+  --cima: env(safe-area-inset-top);
+  --baixo: env(safe-area-inset-bottom);
+  --abas: calc(54px + var(--baixo));
+  --barra: 0px;
+  --alt: 100%;
+  --topo: 0px;
+  --mola: cubic-bezier(.32, .72, 0, 1);
+  --lado: 1;
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+}
+html.iphone[dir=rtl] { --lado: -1; }
+html.iphone.em-call { --barra: 62px; }
+/* clip: nem o próprio código consegue rolar a moldura do app para fora do lugar */
+html.iphone :is(.app, .main) { overflow: clip !important; }
+html.iphone body { overflow: hidden; overscroll-behavior: none; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+html.iphone :is(.app, .menu, .popover, .fundo-folha, .toasts) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+html.iphone :is(input, textarea) { -webkit-user-select: text; user-select: text; }
+html.iphone :is(button, .side-item, .btn, .tool) { touch-action: manipulation; }
+/* abaixo de 16px o iPhone dá zoom sozinho ao tocar no campo */
+html.iphone :is(input:not([type=checkbox], [type=radio], [type=range], [type=color]), textarea, select) { font-size: max(16px, 1em) !important; }
+html.iphone button:active { opacity: .7; }
+html.iphone * { scrollbar-width: none; }
+html.iphone *::-webkit-scrollbar { display: none; }
+html.iphone kbd { display: none; }
+
+/* ----- telas ----- */
+html.iphone .app { display: block; position: fixed; inset: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); height: auto; padding: 0; overflow: hidden; overflow: clip; background: var(--bg1); } /* clip: nem o foco num campo fora de vista empurra a tela para o lado */
+html.iphone .rail { position: absolute; inset: 0 0 auto; z-index: 2; height: calc(62px + var(--cima)); padding: var(--cima) 8px 0; gap: 4px; }
+html.iphone :is(#rail-busca, #rail-shop, #rail-gr, #rail-admin, #rail-help, .rail-sep, .rail-grow) { display: none; }
+html.iphone .rail-list { flex: 1; min-width: 0; padding: 8px 0; gap: 6px; }
+html.iphone .rail-btn, html.iphone .rail-srv { min-width: 46px; height: 46px; }
+html.iphone .rail-btn.soft { padding: 0; }
+html.iphone .rail-srv { padding: 0 7px; }
+html.iphone .rail-srv.unread:not(.active)::before { content: ""; position: absolute; top: 3px; inset-inline-end: 3px; z-index: 1; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--accent); background: var(--punch-deep); }
+html.iphone .rail-srv:has(.pill-badge)::before { display: none; }
+html.iphone .rail-srv .pill-badge { position: absolute; top: 0; inset-inline-end: 0; }
+html.iphone .rail-voice { position: absolute; right: 1px; bottom: 1px; width: 19px; height: 19px; }
+
+html.iphone .sidebar { position: absolute; inset: calc(62px + var(--cima)) 0 calc(var(--abas) + var(--barra)); z-index: 1; width: auto; padding: 0; visibility: visible; transform: none; transition: none; }
+html.iphone .app::before { display: none !important; }
+html.iphone .sidebar :is(.voice-panel, .me-bar) { display: none; }
+html.iphone .search-fake { min-height: 46px; }
+html.iphone .srv-title { min-height: 48px; }
+html.iphone .side-body { overscroll-behavior: contain; padding-bottom: 24px; }
+html.iphone .side-body .side-item { min-height: 52px; padding-block: 8px; padding-inline: 12px 6px; font-size: 1.06rem; }
+html.iphone .side-body .side-item.dm { min-height: 64px; gap: 14px; padding: 8px 12px; }
+html.iphone .side-item.dm .avatar { --s: 46px !important; }
+html.iphone .side-item.dm .side-sub { margin-top: 1px; font-size: .9rem; color: var(--text2); }
+html.iphone .side-body .side-item.nav[data-act="home"] { display: none; }
+html.iphone .side-item .hover-only[data-close-dm] { display: none; }
+html.iphone .side-body .ghost-icon.xs { width: 44px; height: 44px; margin-block: -8px; }
+html.iphone .side-section { min-height: 44px; padding-block: 12px 0; padding-inline: 12px 0; font-size: 1.06rem; }
+html.iphone .side-section:first-child { padding-top: 0; }
+html.iphone .side-item.unread { font-weight: 800; }
+html.iphone .side-item.dm.unread { background: var(--bg3); }
+html.iphone .side-item.dm.unread .side-name { font-family: var(--display); font-size: 1.14rem; }
+html.iphone .side-item .pill-badge { min-width: 24px; height: 24px; border-radius: 12px; font-size: .86rem; }
+html.iphone .side-item.ch .pill-badge { margin-inline-end: 8px; }
+html.iphone .side-item.unread:not(.active):not(:has(.pill-badge))::after { width: 11px; height: 11px; margin-inline-end: 10px; }
+html.iphone .side-body .empty { padding-top: 24px; }
+html.iphone .side-body .passos { margin: 0 0 14px; padding: 12px 12px 14px 16px; background: var(--bg2); }
+html.iphone .voice-users { gap: 0; padding-inline-start: 40px; }
+html.iphone .voice-user { min-height: 44px; font-size: 1rem; }
+html.iphone .voice-user .avatar { --s: 28px !important; }
+
+html.iphone .main { position: absolute; top: var(--topo); left: 0; right: 0; z-index: 5; height: var(--alt); padding-top: var(--cima); background: var(--bg2); touch-action: pan-y; transition: transform .28s var(--mola), visibility 0s; will-change: transform; }
+html.iphone[data-tela="lista"] .main { transform: translate3d(calc(100% * var(--lado)), 0, 0); visibility: hidden; transition: transform .28s var(--mola), visibility 0s .28s; }
+html.iphone[data-tela="conversa"] .main { box-shadow: 0 0 34px rgba(0, 0, 0, .34); }
+html.iphone[data-tela="pagina"] .main { transition: none; padding-bottom: calc(var(--abas) + var(--barra)); }
+html.iphone.teclado[data-tela="pagina"] .main { padding-bottom: 0; }
+html.iphone :is(.main, .modal, .menu, .popover, .side-panel, .settings-content, .tela-call).arrastando { transition: none !important; animation: none !important; }
+html.iphone .view.scroll, html.iphone #view-home { overscroll-behavior: contain; }
+
+html.iphone .topbar { height: 54px; padding-inline: 2px 6px; gap: 4px; }
+html.iphone[data-tela="pagina"] .topbar { padding-inline: 16px 12px; }
+html.iphone .topbar .tb-title { flex: 1 1 auto; min-width: 0; min-height: 46px; }
+html.iphone .topbar .tb-title h1 { flex: 0 1 auto; min-width: 0; }
+html.iphone .topbar .ghost-icon { width: 44px; height: 44px; }
+html.iphone[data-tela="conversa"] .tb-actions [data-act]:not([data-act="call"], [data-act="search"], [data-act="chat-more"]) { display: none; }
+html.iphone #btn-mobile-menu { display: grid !important; place-content: center; width: 42px; height: 48px; flex-shrink: 0; padding: 0; background: none; box-shadow: none; font-size: 0; }
+html.iphone :is(#btn-mobile-menu, .painel-volta)::before { content: ""; width: 12px; height: 12px; margin-inline-start: 6px; border: solid var(--accent-text); border-width: 0 0 3px 3px; border-radius: 1px; transform: scaleX(var(--lado)) rotate(45deg); }
+html.iphone[data-tela="pagina"] #btn-mobile-menu { display: none !important; }
+/* amigos: título em cima, filtros em quatro partes iguais embaixo */
+html.iphone .topbar:has(.tabs) { flex-wrap: wrap; align-content: flex-start; height: 108px; }
+html.iphone .topbar .tb-title:has(+ .tabs) { flex: 1 0 100%; height: 54px; }
+html.iphone .topbar .tb-title:has(+ .tabs) h1 { display: block; }
+html.iphone .topbar .tabs { flex: 1 0 100%; display: grid; grid-template-columns: repeat(4, auto); gap: 4px; overflow: visible; }
+html.iphone .topbar .tab { font-size: min(1rem, 4vw); justify-content: center; min-height: 44px; padding: 0 4px; white-space: nowrap; }
+html.iphone .topbar .tabs .btn { position: absolute; top: calc(var(--cima) + 6px); inset-inline-end: 12px; min-height: 42px; margin: 0; }
+
+/* pedido de amizade para responder vem antes de tudo */
+html.iphone .home-main { display: flex; flex-direction: column; }
+html.iphone .home-main:has([data-f="accept"]) .list-title { order: -2; }
+html.iphone .home-main:has([data-f="accept"]) .friend-list { order: -1; margin-bottom: 20px; }
+
+/* ----- abas de baixo ----- */
+html.iphone .abas { position: absolute; inset: auto 0 0; z-index: 6; display: grid; grid-template-columns: repeat(5, 1fr); height: var(--abas); padding: 0 4px var(--baixo); background: var(--bg0); transition: transform .28s var(--mola); }
+html.iphone:is([data-tela="conversa"], .teclado) .abas { transform: translate3d(0, 100%, 0); }
+html.iphone .abas button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0; color: var(--text2); font-size: min(.76rem, 13px); font-weight: 600; }
+html.iphone .abas button.ativa { color: var(--accent-text); }
+html.iphone .abas .pill-badge { position: absolute; top: 3px; inset-inline-start: calc(50% + 6px); }
+
+/* ----- conversa ----- */
+html.iphone .messages { overflow-x: hidden; overscroll-behavior: contain; scrollbar-gutter: auto; touch-action: pan-y; }
+html.iphone .messages > .msg { transition: transform .22s var(--mola); }
+html.iphone[dir=rtl][data-bubbles="bubble"] .messages .msg:not(.system):not(.blocked) { padding-inline: 8px; }
+html.iphone[dir=rtl][data-bubbles="bubble"] .messages .msg.own:not(.system):not(.blocked) { padding-inline-start: 12%; }
+html.iphone[dir=rtl][data-bubbles="bubble"] .messages .msg:not(.system):not(.blocked):not(.grouped) .msg-body { border-radius: var(--r-lg) 0 var(--r-lg) var(--r-lg); }
+html.iphone[dir=rtl][data-bubbles="bubble"] .messages .msg.own:not(.system):not(.blocked):not(.grouped) .msg-body { border-radius: var(--r-lg) var(--r-lg) var(--r-lg) 0; }
+html.iphone .messages > .msg.arrastando { transition: none; content-visibility: visible; }
+html.iphone .seta-responder { position: absolute; inset-inline-end: -50px; top: 50%; display: grid; place-items: center; width: 36px; height: 36px; margin-top: -18px; border-radius: 50%; background: var(--bg4); color: var(--text2); transition: background .12s, color .12s; }
+html.iphone .vai-responder .seta-responder { background: var(--accent); color: var(--on-accent); }
+html.iphone .msg .msg-tools { display: none !important; }
+html.iphone .react { min-height: 34px; min-width: 44px; justify-content: center; }
+html.iphone .att-audio audio { flex: 1; width: 240px; min-width: 0; max-width: none; height: 40px; }
+html.iphone .poll-opt { min-height: 46px; }
+html.iphone .code-copy { min-height: 34px; padding: 0 6px; }
+html.iphone .edit-acoes .btn { min-height: 44px; }
+html.iphone .chat-wrap:has(.sup-pagina) .jump { display: none; }
+html.iphone .jump { min-height: 44px; white-space: nowrap; }
+html.iphone .messages .msg.own:has(.edit-box):not(.system) .msg-body { width: 100% !important; max-width: none !important; }
+
+html.iphone .composer-area { padding: 0 8px calc(6px + var(--baixo)); }
+html.iphone.teclado .composer-area { padding-bottom: 6px; }
+html.iphone .composer { gap: 0; padding: 5px; }
+html.iphone .composer > :is(label.tool, #btn-poll, #btn-combinar, #btn-jogar, #btn-mais) { display: none; }
+html.iphone .composer .tool { width: 44px; height: 44px; }
+html.iphone .composer :is(#btn-record, .send) { order: 1; }
+html.iphone .composer .tool.send { margin-inline-start: 2px; }
+html.iphone .composer textarea { min-height: 44px; max-height: 32vh; padding: 10px 4px !important; line-height: 1.4; }
+/* o último botão é microfone com o campo vazio e vira enviar quando há o que mandar */
+html.iphone .composer-area:not(:has(.attach-bar:not(.hidden))) .composer:has(textarea:placeholder-shown) .send { display: none; }
+html.iphone .composer:has(textarea:not(:placeholder-shown)) #btn-record, html.iphone .attach-bar:not(.hidden) ~ .composer #btn-record { display: none; }
+html.iphone .gravando ~ .composer { display: none; }
+html.iphone .gravando { display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 5px; border-radius: var(--r-lg); background: var(--bg3); }
+html.iphone .gravando i { width: 11px; height: 11px; border-radius: 50%; background: var(--punch); animation: blink 1.2s infinite; }
+html.iphone .gravando b { font-variant-numeric: tabular-nums; }
+html.iphone .gravando span { flex: 1; color: var(--text2); }
+html.iphone .gravando .ghost-icon, html.iphone .gravando .send { width: 44px; height: 44px; }
+html.iphone .gravando .send { border-radius: 50% 50% 0 50%; background: var(--accent); color: var(--on-accent); }
+html.iphone .composer-lock { flex-wrap: wrap; }
+html.iphone .composer-lock span { flex: 1; min-width: 60%; }
+html.iphone .composer-lock .btn { min-height: 44px; }
+html.iphone #reply-cancel { width: 44px; height: 40px; margin-block: -6px; margin-inline: 0 -10px; }
+html.iphone .up-actions .ghost-icon { width: 40px; height: 40px; }
+html.iphone .attach-bar { overscroll-behavior: contain; }
+html.iphone .ac-item { min-height: 46px; }
+
+/* ----- painéis: membros, busca, fixadas, tópico ----- */
+html.iphone .side-panel { position: absolute; top: var(--topo); left: 0; right: 0; bottom: auto; z-index: 50; width: auto; height: var(--alt); padding: var(--cima) 0 var(--baixo); border-radius: 0; box-shadow: none; touch-action: pan-y; transition: transform .22s var(--mola); animation: tela-entra .28s var(--mola); }
+html.iphone.teclado .side-panel { padding-bottom: 0; }
+html.iphone .panel-head { height: 54px; gap: 6px; padding-inline: 2px 12px; }
+html.iphone .panel-head .ghost-icon { display: none; }
+html.iphone .painel-volta { display: grid; place-content: center; flex-shrink: 0; width: 42px; height: 48px; }
+html.iphone .panel-scroll { overscroll-behavior: contain; }
+html.iphone .member { min-height: 52px; }
+html.iphone .member .avatar { --s: 38px !important; }
+
+@keyframes tela-entra { from { transform: translate3d(calc(100% * var(--lado)), 0, 0); } }
+@keyframes folha-sobe { from { transform: translate3d(0, 100%, 0); } }
+@keyframes folha-desce { to { transform: translate3d(0, 100%, 0); } }
+@keyframes some { to { opacity: 0; } }
+
+/* ----- menus e cartões sobem de baixo ----- */
+html.iphone .fundo-folha { position: fixed; inset: 0; z-index: 149; background: rgba(4, 16, 14, .58); touch-action: none; animation: fade .18s; }
+html.iphone .fundo-folha.saindo { pointer-events: none; animation: some .18s forwards; }
+html.iphone :is(.menu, .popover) { left: 0 !important; right: 0 !important; top: auto !important; bottom: calc(100% - var(--topo) - var(--alt)) !important; width: auto; max-width: 560px; margin-inline: auto; max-height: calc(var(--alt) * .84); overflow-y: auto; overscroll-behavior: contain; border-radius: 22px 22px 0 0; transition: transform .22s var(--mola); animation: folha-sobe .28s var(--mola); }
+html.iphone :is(.menu, .popover).saindo { pointer-events: none; animation: folha-desce .2s ease-in forwards; }
+html.iphone .menu { padding: 0 12px calc(12px + var(--baixo)); }
+html.iphone .popover { padding-bottom: calc(12px + var(--baixo)); }
+html.iphone.teclado .popover { padding-bottom: 8px; }
+html.iphone .puxador { position: sticky; top: 0; z-index: 4; display: grid; place-items: center; height: 24px; touch-action: none; }
+html.iphone .menu .puxador { background: var(--bg3); }
+html.iphone .puxador::before { content: ""; width: 38px; height: 5px; border-radius: 3px; background: var(--text2); opacity: .5; }
+html.iphone .profile-pop { padding-bottom: 0; }
+html.iphone .profile-pop .pcard { padding-bottom: calc(10px + var(--baixo)); border-radius: 0; }
+html.iphone .profile-pop .puxador { height: 0; overflow: visible; }
+html.iphone .profile-pop .puxador::before { margin-top: 20px; background: #fff; opacity: .8; box-shadow: 0 0 0 1px rgba(0, 0, 0, .25); }
+html.iphone .menu-item { min-height: 50px; padding: 10px 14px; gap: 14px; border-radius: 12px; font-size: 1.06rem; color: var(--text); }
+html.iphone .menu-item.danger { color: var(--danger); }
+html.iphone .menu-item:hover:not(:active) { background: none; }
+html.iphone .menu-item:not(.danger):hover:not(:active) { color: var(--text); }
+html.iphone .menu-item .ico { width: 21px; height: 21px; }
+html.iphone .menu-slider { font-size: 1rem; }
+html.iphone .menu-html input[type=range] { height: 44px; }
+html.iphone .reacoes-rapidas { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-bottom: 8px; }
+html.iphone .reacoes-rapidas button { height: 50px; border-radius: 14px; background: var(--bg4); font-size: 26px; line-height: 1; }
+html.iphone .folha-eu { display: flex; align-items: center; gap: 14px; padding: 2px 4px 8px; }
+html.iphone .folha-eu b { display: block; font-family: var(--display); font-size: 1.35rem; overflow-wrap: anywhere; }
+html.iphone .folha-eu small { color: var(--text2); font-size: .95rem; }
+html.iphone .folha-assunto { padding: 0 4px 6px; color: var(--text2); overflow-wrap: anywhere; }
+html.iphone .emoji-scroll { max-height: 46dvh; overscroll-behavior: contain; }
+html.iphone .emoji { height: 46px; font-size: 1.7rem; }
+html.iphone .sb-item { min-height: 50px; font-size: 1rem; }
+html.iphone .popover .link { min-height: 44px; }
+html.iphone .pc-actions :is(.btn, .ghost-icon) { min-height: 46px; min-width: 46px; }
+
+html.iphone :is(.btn, .chip, .role-row) { min-height: 44px; }
+html.iphone .ghost-icon.xs { min-width: 44px; min-height: 44px; margin: -10px; }
+html.iphone .round-btn { min-width: 44px; min-height: 44px; }
+html.iphone .friend-row { min-height: 62px; }
+html.iphone[dir=rtl] .fr-id { margin-inline: 0 6px; }
+/* cartão do número: o número e a frase em cima, os botões lado a lado embaixo */
+html.iphone .id-banner { flex-direction: column; align-items: stretch; gap: 6px; }
+html.iphone[dir=rtl] .id-banner .id-number { text-align: right; }
+html.iphone .id-banner p { order: 0; flex: none; }
+html.iphone .id-banner .row { flex: none; margin-top: 6px; }
+html.iphone .id-banner .row .btn { flex: 1; }
+/* cinco modelos: três em cima e dois embaixo, sem buraco */
+html.iphone .novo-servidor .modelos { grid-template-columns: repeat(6, 1fr); gap: 8px; }
+html.iphone .novo-servidor .modelo { grid-column: span 2; padding: 12px; }
+html.iphone .novo-servidor .modelo:nth-child(n+4) { grid-column: span 3; }
+html.iphone .sticky-foot { bottom: calc(-28px - var(--baixo)); flex-wrap: wrap; padding-bottom: calc(14px + var(--baixo)); }
+html.iphone .sticky-foot > .btn { flex: 1 0 auto; }
+
+/* membros do servidor: nome e "…" na mesma linha, cargos embaixo */
+html.iphone .mm-row { grid-template-columns: minmax(0, 1fr) 44px; }
+html.iphone .mm-row .mm-roles { grid-area: 2 / 1 / 3 / 3; gap: 8px; }
+html.iphone .mm-row > :last-child { grid-area: 1 / 2; }
+html.iphone .role-chip.toggle { min-height: 44px; padding: 3px 14px; }
+html.iphone .adm-profile:not(:empty) { order: 1; scroll-margin-top: 8px; }
+html.iphone .adm-actions { order: 2; }
+html.iphone .adm-card > header h3 { flex: 1 1 60%; }
+
+/* o fundo do painel é o mesmo dos campos: sem isto o campo some */
+html.iphone #side-panel :is(#thread-input, #search-input, #search-de) { background: var(--bg3); }
+html.iphone .search-tipos { display: grid; grid-template-columns: repeat(3, 1fr); }
+html.iphone .search-tipos .chip { justify-content: center; }
+html.iphone .panel-scroll .result { min-height: 56px; }
+
+/* ----- janelas ----- */
+html.iphone .modal-backdrop { inset: var(--topo) 0 auto; height: var(--alt); padding: calc(var(--cima) + 10px) 0 0; grid-template-rows: minmax(0, 1fr); place-items: end center; }
+html.iphone .modal:not(.lightbox) { width: 100%; max-width: 640px; max-height: 100%; padding-bottom: var(--baixo); border-radius: 22px 22px 0 0; outline: none; transition: transform .22s var(--mola); animation: folha-sobe .3s var(--mola); }
+html.iphone .modal-backdrop.closing .modal:not(.lightbox) { transform: translate3d(0, 100%, 0); transition: transform .14s ease-in; }
+html.iphone.teclado .modal:not(.lightbox) { padding-bottom: 0; }
+html.iphone .modal.full { height: 100%; }
+html.iphone .modal.settings { padding-bottom: 0 !important; }
+html.iphone .modal-body { overscroll-behavior: contain; }
+html.iphone .modal-head { position: relative; padding: 22px 0 6px; padding-inline: 18px 14px; touch-action: none; }
+html.iphone :is(.modal-head, .set-topo)::before { content: ""; position: absolute; top: 8px; left: 50%; width: 38px; height: 5px; margin-left: -19px; border-radius: 3px; background: var(--text2); opacity: .5; }
+html.iphone .modal-foot { padding: 6px 18px 16px; }
+html.iphone .modal-foot .btn { flex: 1; min-height: 50px; }
+html.iphone .modal .ghost-icon { min-width: 44px; min-height: 44px; }
+html.iphone .modal :is(.btn, .seg, .pick-item, .qs-item) { min-height: 46px; }
+html.iphone .modal .link { min-height: 40px; }
+html.iphone input[type=color] { width: 52px; height: 44px; }
+html.iphone input:is([type=checkbox], [type=radio]):not(.switch) { width: 22px; height: 22px; }
+html.iphone .check { min-height: 44px; }
+
+html.iphone .modal-backdrop:has(.lightbox) { padding: 0; place-items: center; background: #000; }
+html.iphone .modal.lightbox { width: 100%; max-width: none; height: 100%; max-height: none; border-radius: 0; touch-action: none; }
+html.iphone .modal.lightbox .modal-body { display: flex; flex-direction: column; justify-content: center; width: 100vw; height: 100%; padding: var(--cima) 0 calc(var(--baixo) + 8px); overflow: hidden; }
+html.iphone .modal.lightbox .lb-palco { flex: 1; grid-template: minmax(0, 1fr) / minmax(0, 1fr); width: 100%; min-height: 0; height: auto; }
+html.iphone .modal.lightbox .lb-palco img { max-width: 100%; max-height: 100%; border-radius: 0; }
+html.iphone .modal.lightbox .lb-barra :is(.ghost-icon, .btn) { min-width: 44px; min-height: 44px; }
+html.iphone .modal.lightbox.zoom, html.iphone .modal.lightbox.zoom .lb-palco { touch-action: auto; }
+html.iphone .lb-barra, html.iphone .lb-palco { direction: ltr; }
+html.iphone .modal.lightbox.zoom .lb-palco { display: flex; overflow: auto; overscroll-behavior: contain; }
+html.iphone .modal.lightbox.zoom .lb-palco img { flex-shrink: 0; margin: auto; max-width: none; max-height: none; }
+
+/* ----- configurações: lista de assuntos e, tocando, o assunto ----- */
+html.iphone .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+html.iphone .set-topo { position: relative; display: flex; align-items: center; height: 62px; padding-block: 12px 0; padding-inline: 6px 60px; background: var(--bg1); touch-action: none; }
+html.iphone .set-topo .painel-volta { display: flex; align-items: center; gap: 10px; width: auto; height: 46px; padding-inline-end: 14px; color: var(--accent-text); font-weight: 600; font-size: 1.06rem; }
+html.iphone .set-topo b { display: none; padding-inline-start: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--display); font-size: 1.5rem; }
+html.iphone .settings-layout .settings-close { top: 14px; right: auto; left: auto; inset-inline-end: 10px; background: none; }
+html.iphone .settings-layout .settings-nav { display: none; }
+html.iphone .settings-layout .settings-content { padding: 18px 16px calc(28px + var(--baixo)); overscroll-behavior: contain; touch-action: pan-y; background: var(--bg2); }
+html.iphone .settings-layout:not(.so-lista) .settings-content { animation: tela-entra .26s var(--mola); transition: transform .22s var(--mola); }
+html.iphone .so-lista .set-topo .painel-volta, html.iphone .so-lista .settings-content { display: none; }
+html.iphone .so-lista .set-topo b { display: block; }
+html.iphone .settings-layout.so-lista .settings-nav { display: flex; flex-direction: column; gap: 4px; padding: 10px 14px calc(20px + var(--baixo)); border: 0; overflow: hidden auto; }
+html.iphone .settings-nav .set-busca { display: block; margin-bottom: 10px; }
+html.iphone .set-achados:not(.hidden) { display: grid; gap: 4px; }
+html.iphone.sem-avisos :is(.switch-row:has(> span.muted.small), [data-ajuste="Avisos na área de trabalho"]) { display: none; }
+html.iphone .settings-nav .settings-user { display: flex; }
+html.iphone .settings-nav .set-busca { display: block; }
+html.iphone .settings-nav .set-achados:not(.hidden) { display: flex; }
+html.iphone .settings-nav .settings-user b { max-width: 60vw; }
+html.iphone .settings-nav .settings-tab { width: 100%; min-height: 54px; padding: 0 16px; gap: 16px; background: var(--bg3); color: var(--text); font-size: 1.08rem; }
+html.iphone .settings-nav .settings-tab.danger { margin-top: 14px; color: var(--danger); }
+html.iphone .settings-nav .settings-tab:not(.danger)::before { content: ""; order: 9; width: 9px; height: 9px; margin-inline-start: auto; border: solid var(--text3); border-width: 3px 3px 0 0; border-radius: 1px; transform: scaleX(var(--lado)) rotate(45deg); }
+/* teclas não existem no iPhone */
+html.iphone .settings-tab[data-stab="keys"], html.iphone [data-aba="keys"], html.iphone [data-ajuste="Apertar para falar"], html.iphone .switch-row:has(#v-ptt) { display: none; }
+html.iphone .switch-row { min-height: 52px; }
+
+/* ----- call ----- */
+html.iphone .barra-call { display: flex; align-items: center; gap: 6px; min-height: 52px; padding-block: 4px; padding-inline: 14px 6px; border-radius: 16px; background: #1f6b34; color: #fff; }
+html.iphone .barra-call[data-tipo="espera"] { background: #7a4d00; }
+html.iphone .barra-call[data-tipo="ruim"] { background: var(--solid-danger); }
+html.iphone .call-bar { display: none !important; } /* a do iPhone vale em todas as telas */
+html.iphone .barra-call.fora { position: absolute; left: 10px; right: 10px; bottom: calc(var(--abas) + 5px); z-index: 6; }
+html.iphone:is([data-tela="conversa"], .teclado) .barra-call.fora, html.iphone:not([data-tela="conversa"]) .barra-call.dentro { display: none; }
+html.iphone .barra-call.dentro { flex-shrink: 0; margin: 0 8px 4px; }
+html.iphone .barra-abrir { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 44px; text-align: start; }
+html.iphone .barra-abrir > span:not(.live) { flex: 1; min-width: 0; line-height: 1.25; }
+html.iphone .barra-abrir b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.iphone .barra-abrir small { font-size: .88rem; }
+html.iphone .call-tempo { font-variant-numeric: tabular-nums; }
+html.iphone .barra-btn { display: grid; place-items: center; width: 44px; height: 44px; flex-shrink: 0; border-radius: 50%; background: rgba(0, 0, 0, .24); color: #fff; }
+html.iphone .barra-btn.desligado { background: #fff; color: #1c2a26; }
+html.iphone .barra-btn.sair, html.iphone .tela-call footer .sair i { background: var(--solid-danger); color: #fff; }
+
+html.iphone .tela-call { position: absolute; inset: 0; z-index: 60; display: flex; flex-direction: column; padding: var(--cima) 0 calc(14px + var(--baixo)); background: var(--bg0); transform: translate3d(0, 100%, 0); visibility: hidden; transition: transform .3s var(--mola), visibility 0s .3s; }
+html.iphone.call-aberta .tela-call { transform: none; visibility: visible; transition: transform .3s var(--mola), visibility 0s; }
+html.iphone .tela-call > header { display: flex; align-items: center; gap: 6px; padding: 6px 8px; text-align: center; touch-action: none; }
+html.iphone .tela-call > header > div { flex: 1; min-width: 0; }
+html.iphone .tela-call > header .ghost-icon { width: 46px; height: 46px; color: var(--text); }
+html.iphone .call-sala { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--display); font-size: 1.3rem; }
+html.iphone .call-info { color: var(--text2); }
+html.iphone .call-info .call-tempo { margin-inline-start: 6px; }
+html.iphone .call-corpo { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+html.iphone .call-corpo .stage { padding: 4px 10px 10px; background: none; }
+html.iphone .call-corpo .stage-grid { max-height: none; grid-template-columns: minmax(0, 1fr); overflow: visible; }
+html.iphone .call-corpo .tc-btn { min-width: 44px; min-height: 44px; }
+html.iphone .call-gente { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: auto 0; padding: 10px 14px; }
+html.iphone .stage:not(.hidden) + .call-gente { margin-top: 0; }
+html.iphone .call-gente:is([data-n="0"], [data-n="1"]) { grid-template-columns: minmax(0, 1fr); }
+html.iphone .call-pessoa { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-width: 0; min-height: 150px; padding: 16px 10px; border-radius: 22px; background: var(--bg2); box-shadow: 0 0 0 0 var(--mint); transition: box-shadow .12s; }
+html.iphone .call-gente[data-n="1"] .call-pessoa { min-height: 240px; }
+html.iphone .call-pessoa.speaking { box-shadow: 0 0 0 3px var(--mint); }
+html.iphone .call-nome { display: flex; align-items: center; gap: 6px; max-width: 100%; font-weight: 600; }
+html.iphone .call-nome > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.iphone .call-pessoa .live { position: absolute; top: 10px; inset-inline-end: 10px; }
+html.iphone .call-sozinho { padding: 6px 20px; text-align: center; color: var(--text2); }
+html.iphone .tela-call footer { display: grid; grid-template-columns: repeat(4, 1fr); padding: 14px 14px 0; }
+html.iphone .tela-call footer button { display: flex; flex-direction: column; align-items: center; gap: 7px; min-width: 0; color: var(--text2); font-size: .88rem; font-weight: 600; }
+html.iphone .tela-call footer i { display: grid; place-items: center; width: 62px; height: 62px; border-radius: 50%; background: var(--bg3); color: var(--text); }
+html.iphone .tela-call footer .desligado i { background: var(--pick); color: var(--pick-ink); }
+
+/* ----- ligação entre dois amigos (chamada.js) ----- */
+html.iphone .chamada { padding: 0; background: var(--bg2); touch-action: none; transition: transform .26s var(--mola); animation: folha-sobe .3s var(--mola); }
+html.iphone .chamada:is(.sem-entrada, .indo) { animation: none; }
+html.iphone .chamada.indo { pointer-events: none; }
+html.iphone .chamada.arrastando { transition: none; animation: none; }
+html.iphone .chamada .lig-card { display: flex; flex-direction: column; width: 100%; height: 100%; padding: calc(var(--cima) + 78px) 24px calc(var(--baixo) + 26px); border-radius: 0; box-shadow: none; touch-action: none; }
+html.iphone .chamada .lig-acoes { margin-top: auto; }
+html.iphone .ch-minimizar { top: calc(var(--cima) + 6px); }
+html.iphone .ch-volume input { height: 44px; }
+
+/* ----- avisos ----- */
+html.iphone .toasts { top: calc(var(--cima) + 8px); bottom: auto; left: 12px; right: 12px; }
+html.iphone .toast.out { transform: translateY(-6px); }
+/* abaixo da barra de cima: ali ficam voltar, buscar e ligar. Nas listas, logo acima das abas */
+html.iphone .conn-banner { top: calc(var(--topo) + var(--cima) + 60px + var(--barra)); width: max-content; border-radius: var(--r-pill); }
+html.iphone:not([data-tela="conversa"], .teclado) .conn-banner { top: auto; bottom: calc(var(--abas) + var(--barra) + 8px); }
+html.iphone .conn-banner button { min-height: 32px; }
+html.iphone .update-bar { top: calc(var(--cima) + 6px); left: 10px; right: 10px; max-width: none; transform: none; flex-wrap: wrap; }
+html.iphone .update-bar > span { flex: 1; min-width: 60%; }
+html.iphone .update-bar .btn { min-height: 44px; }
+html.iphone .announce-bar .ghost-icon { width: 44px; height: 36px; }
+html.iphone .lig-acoes .round-btn { width: 72px; height: 72px; }
+
+/* ----- entrada ----- */
+html.iphone .auth { top: var(--topo); bottom: auto; height: var(--alt); padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+html.iphone .auth { grid-template-rows: auto minmax(0, 1fr); }
+/* só as duas primeiras fileiras de azulejos da fachada, abaixo do relógio; somem com o teclado */
+html.iphone .auth-art { display: block; height: calc(var(--cima) + 33.33vw); }
+html.iphone .auth-art > svg { inset: var(--cima) 0 auto; height: 100vw; }
+html.iphone.teclado .auth-art { height: var(--cima); }
+html.iphone #auth-idioma { width: auto; max-width: 48%; font-size: 16px !important; }
+html.iphone .auth-panel { width: 100%; max-width: 560px; margin: 0 auto; padding: 22px 24px calc(var(--baixo) + 24px); overscroll-behavior: contain; }
+html.iphone .auth-form h1 { font-size: 2.5rem; }
+html.iphone .auth-links .link { min-height: 44px; }
+html.iphone .auth .ghost-icon { width: 44px; height: 44px; }
+
+/* deitado: menos altura, então nada de barras grossas */
+@media (orientation: landscape) and (max-height: 480px) {
+  html.iphone { --abas: calc(46px + var(--baixo) * .5); }
+  html.iphone .abas { padding-bottom: calc(var(--baixo) * .5); }
+  html.iphone .abas button { flex-direction: row; gap: 7px; }
+  html.iphone .abas .pill-badge { position: static; }
+  html.iphone .auth .auth-art { display: none; }
+  html.iphone .auth-panel { padding-top: calc(var(--cima) + 16px); }
+  html.iphone .topbar, html.iphone .panel-head { height: 48px; }
+  html.iphone .topbar:has(.tabs) { height: 48px; flex-wrap: nowrap; }
+  html.iphone .topbar .tb-title:has(+ .tabs) { flex: 1 1 auto; height: auto; }
+  html.iphone .topbar .tabs { flex: 0 1 auto; margin-inline-end: 200px; }
+  html.iphone .topbar .tabs .btn { top: calc(var(--cima) + 3px); }
+  html.iphone .call-gente { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  html.iphone .call-gente .call-pessoa, html.iphone .call-gente[data-n="1"] .call-pessoa { min-height: 110px; padding: 10px; gap: 6px; }
+  html.iphone .call-pessoa .avatar { --s: 54px !important; }
+  /* ligação deitada: a pessoa de um lado, os botões do outro */
+  html.iphone .chamada .lig-card { display: grid; grid-template-columns: 1fr 1fr; align-content: center; column-gap: 28px; padding: 12px calc(env(safe-area-inset-right) + 24px) 12px calc(env(safe-area-inset-left) + 60px); }
+  html.iphone .chamada .lig-card > :not(.lig-acoes, .ch-minimizar) { grid-column: 1; }
+  html.iphone .chamada .lig-acoes { grid-area: 1 / 2 / 7 / 3; align-self: center; gap: 14px 18px; margin: 0; padding: 0; }
+  html.iphone .chamada .lig-foto { margin-bottom: 10px; }
+  html.iphone .ch-volume { margin-top: 6px; }
+  /* sala deitada com transmissão: vídeo grande de um lado, as pessoas do outro */
+  html.iphone .call-corpo:has(> .stage:not(.hidden)) { display: grid; grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr); align-items: start; }
+  html.iphone .stage:not(.hidden) + .call-gente { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  html.iphone .tela-call { padding-bottom: calc(6px + var(--baixo) * .5); }
+  html.iphone .tela-call footer { padding-top: 6px; }
+  html.iphone .tela-call footer button { flex-direction: row; justify-content: center; }
+  html.iphone .tela-call footer i { width: 46px; height: 46px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html.iphone :is(.chamada, .main, .abas, .menu, .popover, .modal, .side-panel, .msg, .tela-call, .settings-content, .fundo-folha) { transition: none !important; animation: none !important; }
+}
+@media (max-height: 700px) {
+  html.iphone .auth-art { height: calc(var(--cima) + 16.67vw); }
+}
+
+/* painel Hoje: o botão fica na mesma linha do título, e o menu Eu mostra quantas coisas esperam */
+html.iphone .hoje-espera > header h3 { flex: 1 1 40%; }
+html.iphone .menu:has(.folha-eu) kbd { display: inline-block; }

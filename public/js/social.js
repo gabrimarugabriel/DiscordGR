@@ -2,7 +2,23 @@
 
 function openDM(uid) {
   uid = String(uid);
-  rpc('dm:open', { id: uid }).then(res => { if (res.ok) openChannel(res.channelId); });
+  rpc('dm:open', { id: uid }, { silent: true }).then(res => {
+    if (res.ok) return openChannel(res.channelId);
+    if (res.precisaAmizade) return oferecerAmizade(uid);
+    toast(res.error === 'timeout' ? 'O servidor não respondeu. Verifique a conexão.' : res.error || 'Não foi possível abrir a conversa.', 'error');
+  });
+}
+
+// A pessoa só recebe mensagem de quem ela conhece: em vez de um erro, o próximo passo.
+async function oferecerAmizade(uid) {
+  await comPerfil(uid);
+  const nome = prof(uid).displayName;
+  if (S.me.outgoing.includes(uid)) return toast('Seu pedido de amizade ainda não foi respondido. Vocês conversam assim que a pessoa aceitar.');
+  const jaPediu = S.me.incoming.includes(uid);
+  const sim = jaPediu
+    ? await confirmDialog('Aceitar o pedido?', `${nome} já te mandou um pedido de amizade. Aceite para vocês conversarem.`, { ok: 'Aceitar pedido' })
+    : await confirmDialog('Vocês ainda não são amigos', `Quer mandar um pedido para ${nome}? Quando a pessoa aceitar, vocês já podem conversar.`, { ok: 'Mandar pedido' });
+  if (sim) rpc('friends:request', { id: uid }); // se ela já tinha pedido, vira amizade
 }
 
 // ---------------- cartão de perfil ----------------
@@ -11,10 +27,10 @@ function profileCardHtml(p, { full = false, srv = null, preview = false } = {}) 
   const colors = p.profileColors ? `--pc1:${p.profileColors[0]};--pc2:${p.profileColors[1]};` : '';
   const bannerStyle = p.banner ? `background-image:url('${esc(asset(p.banner))}')` : '';
   const roles = srv ? srv.roles.filter(r => r.id !== 'role-everyone' && (srv.members[p.id] || []).includes(r.id)) : [];
-  const since = p.createdAt ? new Date(p.createdAt).toLocaleDateString('pt-BR', { month: 'short', year: 'numeric' }) : '';
+  const since = p.createdAt ? new Date(p.createdAt).toLocaleDateString(LOCAL, { month: 'short', year: 'numeric' }) : '';
   const isMe = p.id === S.me?.id;
   const rp = p.richPresence ? `<div class="pc-activity">${icon('swords', 16)}<div><small>Jogando agora</small><b>${esc(p.richPresence.game)}</b></div></div>` : '';
-  const note = !isMe && !preview && full ? `<label class="pc-sec"><span>Nota (só você vê)</span><input class="pc-note" data-note-for="${esc(p.id)}" maxlength="200" placeholder="Clique para adicionar uma nota" value="${esc(S.me.notes?.[p.id] || '')}" /></label>` : '';
+  const note = !isMe && !preview && full && !p.apagada ? `<label class="pc-sec"><span>Nota (só você vê)</span><input class="pc-note" data-note-for="${esc(p.id)}" maxlength="200" placeholder="Clique para adicionar uma nota" value="${esc(S.me.notes?.[p.id] || '')}" /></label>` : '';
   return `<div class="pcard ${esc(eq.theme || '')} ${p.profileColors ? 'custom-colors' : ''}" style="${colors}">
     <div class="pc-banner ${p.banner ? 'has-img' : ''}" style="${bannerStyle}"><div class="fx ${esc(eq.effect || '')}"></div></div>
     <div class="pc-top">
@@ -23,7 +39,7 @@ function profileCardHtml(p, { full = false, srv = null, preview = false } = {}) 
     </div>
     <div class="pc-body">
       <div class="pc-name"><span class="uname ${esc(eq.nameColor || '')}">${esc(p.displayName)}</span></div>
-      <button class="id-chip" data-copy-id="${esc(p.id)}" title="Copiar ID">#${esc(p.id)} ${icon('copy', 12)}</button>
+      <button class="id-chip" data-copy-id="${esc(p.id)}" title="Copiar número">#${esc(p.id)} ${icon('copy', 12)}</button>
       ${p.customStatus ? `<p class="pc-status">${esc(p.customStatus)}</p>` : ''}
       ${rp}
       ${p.about ? `<div class="pc-sec"><span>Sobre mim</span><p>${esc(p.about)}</p></div>` : ''}
@@ -43,7 +59,7 @@ function previewAvatar(p, size) {
 
 function profileActionsHtml(p) {
   if (p.id === S.me.id) return `<div class="pc-actions"><button class="btn sm" data-pc="edit">${icon('pencil', 15)} Editar perfil</button></div>`;
-  if (p.isSystem) return '';
+  if (p.isSystem || p.apagada) return '';
   const me = S.me;
   const friend = me.friends.includes(p.id);
   const out = me.outgoing.includes(p.id), inc = me.incoming.includes(p.id);
@@ -54,11 +70,11 @@ function profileActionsHtml(p) {
   else if (inc) fbtn = `<button class="btn sm primary" data-pc="accept">${icon('user-check', 15)} Aceitar pedido</button>`;
   else if (out) fbtn = `<button class="btn sm" disabled>${icon('clock', 15)} Pedido enviado</button>`;
   else fbtn = `<button class="btn sm" data-pc="add">${icon('user-plus', 15)} Adicionar</button>`;
-  return `<div class="pc-actions">${!blocked ? `<button class="btn sm primary" data-pc="dm">${icon('message-circle', 15)} Mensagem</button>` : ''}${fbtn}<button class="ghost-icon" data-pc="more" title="Mais">${icon('ellipsis', 18)}</button></div>`;
+  return `<div class="pc-actions">${!blocked ? `<button class="btn sm primary" data-pc="dm">${icon('message-circle', 15)} Mensagem</button>` : ''}${friend ? `<button class="ghost-icon" data-act="call" data-uid="${esc(p.id)}" title="Ligar">${icon('phone', 18)}</button>` : ''}${fbtn}<button class="ghost-icon" data-pc="more" title="Mais">${icon('ellipsis', 18)}</button></div>`;
 }
 
 function bindProfileCard(root, uid, onDone) {
-  root.querySelectorAll('[data-copy-id]').forEach(b => b.onclick = (e) => { e.stopPropagation(); copyText(`#${b.dataset.copyId}`, 'ID copiado.'); });
+  root.querySelectorAll('[data-copy-id]').forEach(b => b.onclick = (e) => { e.stopPropagation(); copyText(`#${b.dataset.copyId}`, 'Número copiado.'); });
   root.querySelectorAll('.pc-note').forEach(inp => inp.onchange = () => rpc('user:note', { targetId: inp.dataset.noteFor, note: inp.value }));
   root.querySelectorAll('[data-pc]').forEach(b => b.onclick = (e) => {
     const a = b.dataset.pc;
@@ -72,7 +88,7 @@ function bindProfileCard(root, uid, onDone) {
 }
 
 function openProfilePopover(uid, rect) {
-  if (!S.profiles[uid]) return;
+  if (!conhece(uid)) return void comPerfil(uid).then(ok => ok && openProfilePopover(uid, rect));
   const srv = S.view === 'server' ? activeServer() : null;
   const el = openPopover(rect, profileCardHtml(prof(uid), { full: true, srv }), { cls: 'profile-pop', side: rect.left > innerWidth / 2 ? 'left' : 'right' });
   bindProfileCard(el, uid, closePop);
@@ -85,14 +101,14 @@ function renderDmProfilePanel(panel, uid) {
 }
 
 function mutualHtml(uid) {
-  const servers = S.servers.filter(s => s.members[uid]);
+  const servers = S.servers.filter(s => s.id !== 'srv-geral' && s.members[uid]); // no de suporte está todo mundo
   const friends = S.me.friends.filter(f => f !== uid && S.profiles[f] && false); // a lista de amigos dos outros não é pública
   return servers.length ? `<div class="pc-mutual"><span>Servidores em comum · ${servers.length}</span>${servers.map(s => `<button class="mutual-item" data-server="${esc(s.id)}">${s.icon ? `<img src="${esc(asset(s.icon))}" alt="" />` : `<i>${esc(initials(s.name))}</i>`}${esc(s.name)}</button>`).join('')}</div>` : '';
 }
 
 function userContextMenu(uid, x, y, inVoice = false) {
   const p = prof(uid);
-  if (p.isSystem) return;
+  if (p.isSystem || p.apagada) return;
   const me = S.me, isMe = uid === me.id;
   const srv = S.view === 'server' ? activeServer() : null;
   const items = [];
@@ -104,11 +120,12 @@ function userContextMenu(uid, x, y, inVoice = false) {
   items.push({ label: 'Ver perfil', icon: 'user', fn: () => openProfilePopover(uid, { left: x, right: x, top: y, bottom: y }) });
   if (!isMe) {
     items.push({ label: 'Mensagem', icon: 'message-circle', fn: () => openDM(uid) });
+    if (me.friends.includes(uid)) items.push({ label: 'Ligar', icon: 'phone', fn: () => ligarPara(uid) });
     if (inVoice) items.push({ label: voice.localMutes.has(uid) ? 'Ouvir de novo' : 'Silenciar para mim', icon: 'volume-x', fn: () => toggleLocalMute(uid) });
     if (me.friends.includes(uid)) items.push({ label: 'Remover amizade', icon: 'user-x', danger: true, fn: async () => { if (await confirmDialog('Remover amizade', `Remover ${p.displayName} dos seus amigos?`, { ok: 'Remover', danger: true })) rpc('friends:remove', { id: uid }); } });
     else if (!me.outgoing.includes(uid) && !me.blocked.includes(uid)) items.push({ label: 'Adicionar amigo', icon: 'user-plus', fn: () => rpc('friends:request', { id: uid }) });
   }
-  items.push({ label: 'Copiar ID', icon: 'copy', fn: () => copyText(`#${uid}`, 'ID copiado.') });
+  items.push({ label: 'Copiar número', icon: 'copy', fn: () => copyText(`#${uid}`, 'Número copiado.') });
   if (srv && !isMe) {
     const mods = [];
     if (canI('MANAGE_ROLES', srv)) mods.push({ label: 'Gerenciar cargos', icon: 'shield', fn: () => openServerSettings(srv.id, 'members', uid) });
@@ -135,7 +152,7 @@ function friendRow(uid, kind) {
   const p = prof(uid);
   const sub = kind === 'incoming' ? 'Pedido recebido' : kind === 'outgoing' ? 'Pedido enviado' : kind === 'blocked' ? 'Bloqueado' : (p.customStatus || (p.richPresence ? `Jogando ${p.richPresence.game}` : STATUS_LABEL[p.status] || 'Offline'));
   let actions = '';
-  if (kind === 'friend') actions = `<button class="round-btn" data-f="dm" title="Mensagem">${icon('message-circle', 18)}</button><button class="round-btn" data-f="more" title="Mais">${icon('ellipsis', 18)}</button>`;
+  if (kind === 'friend') actions = `<button class="round-btn" data-f="dm" title="Mensagem">${icon('message-circle', 18)}</button><button class="round-btn" data-act="call" data-uid="${esc(uid)}" title="Ligar">${icon('phone', 18)}</button><button class="round-btn" data-f="more" title="Mais">${icon('ellipsis', 18)}</button>`;
   if (kind === 'incoming') actions = `<button class="round-btn ok" data-f="accept" title="Aceitar">${icon('check', 18)}</button><button class="round-btn no" data-f="decline" title="Recusar">${icon('x', 18)}</button>`;
   if (kind === 'outgoing') actions = `<button class="round-btn no" data-f="cancel" title="Cancelar pedido">${icon('x', 18)}</button>`;
   if (kind === 'blocked') actions = `<button class="btn sm" data-f="unblock">Desbloquear</button>`;
@@ -145,46 +162,84 @@ function friendRow(uid, kind) {
     <div class="fr-actions">${actions}</div></div>`;
 }
 
+// Um botão só para o link: no celular abre a folha de compartilhar, no PC copia.
+function botaoDoMeuLink(tipo) {
+  const manda = podeCompartilhar() && matchMedia('(pointer: coarse)').matches;
+  return `<button class="btn ${tipo}" data-act="${manda ? 'share' : 'copy'}-friend-link">${icon('link', 16)} ${manda ? 'Mandar meu link' : 'Copiar meu link'}</button>`;
+}
+
+// Quem ainda não tem amigos vê o que dá para fazer agora, em vez de uma lista vazia.
+function inicioVazio() {
+  return `<section class="comeco">
+      <div class="comeco-desenho">${DESENHOS.gato}</div>
+      <div><h2>Traga alguém para conversar</h2>
+        <p>Mande o seu link. Quem abrir te adiciona com um clique, mesmo que ainda precise criar a conta.</p>
+        <div class="row gap wrap">${botaoDoMeuLink('primary')}<button class="btn" data-act="add-friend">${icon('user-plus', 16)} Tenho o número de alguém</button></div></div>
+    </section>
+    <section class="comeco-servidor"><header><h2>Monte um lugar para a turma</h2><button class="link" data-act="join-server">${icon('link', 15)} Tenho um convite</button></header>
+      <div class="modelos">${Object.entries(MODELOS_DE_SERVIDOR).filter(([k]) => k !== 'vazio').map(([k, [nome, ic, desc]]) => `<button class="modelo m-${k}" data-act="new-server" data-modelo="${k}">${icon(ic, 22)}<b>${nome}</b><small>${desc}</small></button>`).join('')}</div>
+    </section>`;
+}
+
+// Aparece até a pessoa terminar os quatro passos ou mandar esconder.
+function primeirosPassos() {
+  const passos = [
+    ['edit-profile', 'image-up', 'Coloque sua foto', !!prof(S.me.id).avatar],
+    ['add-friend', 'user-plus', 'Adicione um amigo', S.me.friends.length + S.me.outgoing.length > 0],
+    ['new-server', 'house', 'Crie seu servidor', S.servers.some(s => s.ownerId === S.me.id && s.id !== 'srv-geral')],
+    ['support-server', 'hand', 'Conheça o suporte', !faltaAceitarRegras({ id: 'srv-geral' })]
+  ];
+  const feitos = passos.filter(p => p[3]).length;
+  if (feitos === passos.length || safeGet(`dgr_passos_${S.me.id}`)) return '';
+  return `<section class="passos"><header><h3>Primeiros passos</h3><span>${feitos}/${passos.length}</span><button class="ghost-icon xs" data-act="hide-steps" title="Esconder">${icon('x', 16)}</button></header>
+    <div class="passos-lista" role="list">${passos.map(([act, ic, nome, ok]) => `<button class="passo ${ok ? 'feito' : ''}" data-act="${act}">${icon(ok ? 'check' : ic, 20)}<span>${nome}</span></button>`).join('')}</div></section>`;
+}
+
 function renderHome() {
   const view = $('#view-home');
   const me = S.me;
   const tab = S.homeTab;
   let list = [], title = '', empty = null;
-  if (tab === 'online') { list = me.friends.filter(f => prof(f).status !== 'offline').map(f => friendRow(f, 'friend')); title = `Online agora: ${list.length}`; empty = ['users', 'Ninguém online agora', 'Quando seus amigos entrarem, eles aparecem aqui.']; }
-  if (tab === 'all') { list = [...me.friends].sort((a, b) => prof(a).displayName.localeCompare(prof(b).displayName)).map(f => friendRow(f, 'friend')); title = `Seus amigos: ${list.length}`; empty = ['user-plus', 'Nenhum amigo ainda', 'Peça o ID de alguém e clique em Adicionar amigo.']; }
+  if (tab === 'online') { list = me.friends.filter(f => prof(f).status !== 'offline').map(f => friendRow(f, 'friend')); title = `Online agora: ${list.length}`; empty = ['users', 'Ninguém online agora', 'Quando seus amigos entrarem, eles aparecem aqui. Mandar mensagem dá do mesmo jeito.']; }
+  if (tab === 'all') { list = [...me.friends].sort((a, b) => prof(a).displayName.localeCompare(prof(b).displayName)).map(f => friendRow(f, 'friend')); title = `Seus amigos: ${list.length}`; empty = ['user-plus', 'Nenhum amigo ainda', 'Peça o número de alguém ou mande o seu link.']; }
   if (tab === 'pending') { list = [...me.incoming.map(f => friendRow(f, 'incoming')), ...me.outgoing.map(f => friendRow(f, 'outgoing'))]; title = `Pedidos: ${list.length}`; empty = ['clock', 'Nenhum pedido pendente', 'Pedidos enviados e recebidos aparecem aqui.']; }
   if (tab === 'blocked') { list = me.blocked.map(f => friendRow(f, 'blocked')); title = `Bloqueados: ${list.length}`; empty = ['ban', 'Ninguém bloqueado', 'Pessoas bloqueadas não podem falar com você.']; }
 
+  const sozinho = !me.friends.length && ['online', 'all'].includes(tab);
   const active = me.friends.filter(f => prof(f).richPresence && prof(f).status !== 'offline');
   const inVoice = [];
   for (const [cid, users] of Object.entries(S.voiceStates)) for (const u of users) if (me.friends.includes(u.uid)) inVoice.push({ uid: u.uid, cid });
+  const iphone = document.documentElement.classList.contains('iphone'); // lá os combinados e os primeiros passos já estão em Conversas
   const today = new Date().toISOString().slice(0, 10);
   const claimed = me.daily?.last === today;
 
-  view.innerHTML = `<div class="home-grid">
+  pintar(view, `<div class="home-grid">
     <div class="home-main">
+      ${iphone ? '' : esperandoHtml()}
       <div class="id-banner">
         <div><div class="id-number sm">#${esc(me.id)}</div></div>
         <p class="muted small">Esse número é só seu. Passa pra galera te adicionar.</p>
-        <button class="btn sm" data-copy-id="${esc(me.id)}">${icon('copy', 15)} Copiar</button>
+        <div class="row gap wrap"><button class="btn sm" data-copy-id="${esc(me.id)}">${icon('copy', 15)} Copiar</button>${sozinho ? '' : botaoDoMeuLink('sm')}</div>
       </div>
-      <div class="list-title">${esc(title)}</div>
-      <div class="friend-list">${list.join('') || emptyState(empty[0], empty[1], empty[2], tab !== 'blocked' ? `<button class="btn primary" data-act="add-friend">${icon('user-plus', 16)} Adicionar amigo</button>` : '')}</div>
+      ${sozinho ? inicioVazio() : `<div class="list-title">${esc(title)}</div>
+      <div class="friend-list">${list.join('') || emptyState(empty[0], empty[1], empty[2], tab === 'online' ? '<button class="btn" data-home-tab="all">Ver todos os amigos</button>' : tab !== 'blocked' ? `<button class="btn primary" data-act="add-friend">${icon('user-plus', 16)} Adicionar amigo</button>` : '')}</div>`}
     </div>
     <aside class="home-aside">
       <div class="daily ${claimed ? 'done' : ''}">
-        <div class="daily-top">${icon('gift', 22)}<div><b>Cristais do dia</b><small>${me.daily?.streak || 0} ${me.daily?.streak === 1 ? 'dia seguido' : 'dias seguidos'}</small></div></div>
+        <div class="daily-top">${icon('gift', 22)}<div><b>Cristais do dia</b><small>${!me.daily?.streak ? 'Comece sua sequência hoje' : `${me.daily.streak} <span>${me.daily.streak === 1 ? 'dia seguido' : 'dias seguidos'}</span>`}</small></div></div>
         <div class="streak">${[1, 2, 3, 4, 5, 6, 7].map(d => `<i class="${(me.daily?.streak || 0) >= d && (claimed || d < (me.daily?.streak || 0) + 1) ? 'on' : ''}"></i>`).join('')}</div>
         <button class="btn ${claimed ? '' : 'primary'} wide" id="daily-btn" ${claimed ? 'disabled' : ''}>${claimed ? 'Volte amanhã' : 'Pegar cristais'}</button>
       </div>
-      <h3 class="aside-title">Ativo agora</h3>
-      ${active.length || inVoice.length ? [...inVoice.map(v => `<div class="activity-card" data-user="${esc(v.uid)}">${avatarHtml(v.uid, 32, { status: true })}<div><b>${esc(prof(v.uid).displayName)}</b><small>${icon('volume-2', 12)} em ${esc(findChannel(v.cid)?.ch.name || 'call')}</small></div></div>`),
+      ${iphone ? '' : primeirosPassos()}
+      ${sozinho ? '' : `<h3 class="aside-title">Ativo agora</h3>`}
+      ${sozinho ? '' : active.length || inVoice.length ? [...inVoice.map(v => `<div class="activity-card" data-user="${esc(v.uid)}">${avatarHtml(v.uid, 32, { status: true })}<div><b>${esc(prof(v.uid).displayName)}</b><small>${icon('volume-2', 12)} em ${esc(findChannel(v.cid)?.ch.name || 'call')}</small></div></div>`),
         ...active.map(f => `<div class="activity-card" data-user="${esc(f)}">${avatarHtml(f, 32, { status: true })}<div><b>${esc(prof(f).displayName)}</b><small>${icon('swords', 12)} ${esc(prof(f).richPresence.game)}</small></div></div>`)].join('')
         : '<p class="muted small">Está tudo quieto. Quando amigos jogarem ou entrarem em call, aparece aqui.</p>'}
     </aside>
-  </div>`;
+  </div>`);
   hydrateIcons(view);
-  view.querySelectorAll('[data-copy-id]').forEach(b => b.onclick = () => copyText(`#${b.dataset.copyId}`, 'ID copiado.'));
+  tornarTeclavel(view);
+  view.querySelectorAll('[data-copy-id]').forEach(b => b.onclick = () => copyText(`#${b.dataset.copyId}`, 'Número copiado.'));
   const db = view.querySelector('#daily-btn');
   if (db) db.onclick = claimDaily;
   view.querySelectorAll('.friend-row').forEach(row => {
@@ -193,7 +248,7 @@ function renderHome() {
       e.stopPropagation();
       const a = b.dataset.f;
       if (a === 'dm') openDM(id);
-      if (a === 'accept') rpc('friends:accept', { id });
+      if (a === 'accept') aceitarPedido(id);
       if (a === 'decline') rpc('friends:decline', { id });
       if (a === 'cancel') rpc('friends:cancel', { id });
       if (a === 'unblock') rpc('user:block', { id });
@@ -203,18 +258,24 @@ function renderHome() {
   });
 }
 
+// aceito o último pedido, a lista passa para os amigos, onde já dá para mandar um oi
+async function aceitarPedido(id) {
+  const ultimo = S.me.incoming.length <= 1;
+  if ((await rpc('friends:accept', { id })).ok && ultimo && S.homeTab === 'pending') { S.homeTab = 'all'; renderTopbar(); renderHome(); }
+}
+
 async function claimDaily() {
   const res = await rpc('daily:claim');
   if (res.ok) { toast(`+${fmtNum(res.added)} cristais! Sequência de ${res.streak} dia(s).`, 'gem'); audioEngine.playTone('sound-chime'); }
 }
 
 // Adicionar amigo pelo ID, com prévia de quem é antes de enviar
-function addFriendDialog() {
+function addFriendDialog(id = '') {
   let found = null, timer = null;
   openModal({
     title: 'Adicionar amigo', size: 'sm',
-    body: `<p class="muted">Digite o ID da pessoa. Ela recebe o pedido na hora.</p>
-      <div class="id-input big"><span>#</span><input id="af-id" inputmode="numeric" maxlength="9" placeholder="ID" autocomplete="off" /></div>
+    body: `<p class="muted">Digite o número da pessoa. Ela recebe o pedido na hora.</p>
+      <div class="id-input big"><span>#</span><input id="af-id" inputmode="numeric" maxlength="9" placeholder="12" autocomplete="off" aria-label="Número da pessoa" value="${esc(id)}" /></div>
       <div id="af-preview" class="af-preview"></div>`,
     onMount: (m) => {
       const inp = m.el.querySelector('#af-id');
@@ -235,8 +296,13 @@ function addFriendDialog() {
         }, 300);
       };
       inp.onkeydown = (e) => { if (e.key === 'Enter') m.el.querySelector('[data-modal-action="1"]').click(); };
+      if (id) inp.oninput();
     },
-    actions: [{ label: 'Cancelar' }, { label: 'Enviar pedido', kind: 'primary', fn: async (m) => (await rpc('friends:request', { id: m.el.querySelector('#af-id').value })).ok }]
+    actions: [{ label: 'Cancelar' }, { label: 'Enviar pedido', kind: 'primary', fn: async (m) => {
+      const res = await rpc('friends:request', { id: m.el.querySelector('#af-id').value });
+      if (res.ok) pedirAvisos();
+      return res.ok;
+    } }]
   });
 }
 
@@ -259,10 +325,11 @@ function createGroupDialog(preselect = []) {
 }
 
 function groupMenu(el) {
-  const g = S.groups.find(x => x.id === S.activeChannelId);
-  if (!g) return;
-  const r = el.getBoundingClientRect();
-  openMenu(r.left - 180, r.bottom + 6, [
+  const g = S.groups.find(x => x.id === S.activeChannelId), r = el.getBoundingClientRect();
+  if (g) openMenu(r.left - 180, r.bottom + 6, opcoesDoGrupo(g));
+}
+function opcoesDoGrupo(g) {
+  return [
     { label: 'Renomear grupo', icon: 'pencil', fn: async () => { const n = await promptDialog('Renomear grupo', { label: 'Nome', value: g.name, maxlength: 40 }); if (n) rpc('group:rename', { groupId: g.id, name: n }); } },
     { label: 'Adicionar amigo', icon: 'user-plus', fn: () => {
       const options = S.me.friends.filter(f => !g.members.includes(f));
@@ -272,7 +339,7 @@ function groupMenu(el) {
     } },
     '-',
     { label: 'Sair do grupo', icon: 'log-out', danger: true, fn: async () => { if (await confirmDialog('Sair do grupo', `Sair de "${g.name}"?`, { ok: 'Sair', danger: true })) rpc('group:leave', { groupId: g.id }); } }
-  ]);
+  ];
 }
 
 // ---------------- lista de membros ----------------
@@ -290,11 +357,11 @@ function renderMembersPanel(panel) {
   for (const uid of online) {
     const r = srv ? topRole(srv, uid) : null;
     const key = r?.separate ? r.id : '_online';
-    if (!groups.has(key)) groups.set(key, { title: r?.separate ? r.name : 'Online', pos: r?.separate ? r.pos : -1, list: [] });
+    if (!groups.has(key)) groups.set(key, { id: key, title: r?.separate ? r.name : 'Online', pos: r?.separate ? r.pos : -1, list: [] });
     groups.get(key).list.push(uid);
   }
   const ordered = Array.from(groups.values()).sort((a, b) => b.pos - a.pos);
-  if (offline.length) ordered.push({ title: 'Offline', list: offline, off: true });
+  if (offline.length) ordered.push({ id: '_offline', title: 'Offline', list: offline, off: true });
   const row = (uid, off) => {
     const p = prof(uid);
     const r = srv ? topRole(srv, uid) : null;
@@ -305,5 +372,11 @@ function renderMembersPanel(panel) {
       <div class="member-text"><span class="member-name">${nameHtml(uid, { color: r?.color })}${srv?.ownerId === uid ? `<span class="owner" title="Dono do servidor">${icon('crown', 12)}</span>` : ''}${timed ? `<span title="De castigo">${icon('timer', 12, 'dim')}</span>` : ''}</span>${sub ? `<small>${sub}</small>` : ''}</div>
     </div>`;
   };
-  panel.innerHTML = `<div class="panel-scroll members-list">${ordered.map(g => `<div class="members-title"><span>${esc(g.title)}</span><span>${g.list.length}</span></div>${g.list.sort((a, b) => prof(a).displayName.localeCompare(prof(b).displayName)).map(u => row(u, g.off)).join('')}`).join('')}</div>`;
+  // linha por linha: trocar a lista inteira a cada entrada e saída a fazia pular para o topo
+  let box = panel.querySelector('.members-list');
+  if (!box) { panel.innerHTML = '<div class="panel-scroll members-list"></div>'; box = panel.querySelector('.members-list'); }
+  if (box._de !== S.activeChannelId) { box._de = S.activeChannelId; box.scrollTop = 0; }
+  paintRows(box, ordered.flatMap(g => [[`grupo ${g.id}`, `<div class="members-title"><span>${esc(g.title)}</span><span>${g.list.length}</span></div>`],
+    ...g.list.sort((a, b) => ordemAlfabetica(prof(a).displayName, prof(b).displayName)).map(u => [u, row(u, g.off)])]));
+  tornarTeclavel(panel);
 }

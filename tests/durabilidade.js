@@ -82,7 +82,8 @@ function messageOnDisk() {
     const msg = await emit(s, 'message:send', { channelId: 'ch-geral', content: TEXTO });
     checks.mensagemEnviada = !!msg.ok;
     s.close();
-    await sleep(700); // gravação agendada da mensagem
+    // a gravação da mensagem é agendada: espera ela aparecer (até 5 s, para PC carregado)
+    for (let i = 0; i < 25 && !messageOnDisk(); i++) await sleep(200);
 
     checks.dadosNoSqlite = !!(accountOnDisk(reg.id) && messageOnDisk());
 

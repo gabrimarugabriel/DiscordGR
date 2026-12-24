@@ -11,10 +11,19 @@ const chat = {
   outbox: storedObject('dgr_outbox'),
   sending: new Set(),   // nonces em voo (evita reenvio concorrente)
   loadingOlder: false,
-  newMarkerId: null,
+  newMarkerId: null,    // primeira mensagem não lida: a faixa "Novas" fica acima dela
+  marcaVista: false,    // a pessoa já viu essa faixa: a próxima mensagem não vista ganha outra
+  novas: null,          // {id, count}: enquanto a primeira não lida está acima da tela
+  subindo: false,       // direção da última rolagem
+  abaixo: 0,            // chegaram enquanto a pessoa lia mais acima
+  leitura: null,        // {channelId, ate, timer}: "li até aqui" esperando para ir ao servidor
   threadMsgId: null,
   searchResults: [],
   searchQuery: '',
+  searchDe: '',
+  searchTem: '',
+  searchFeita: false,
+  searchPedido: 0,
   pins: null,           // {channelId, list}: fixadas do canal aberto
   revealed: new Set(),  // mensagens de bloqueados que a pessoa pediu para ver
   quickEmojis: [],
@@ -112,6 +121,7 @@ function channelContextInfo(channelId = S.activeChannelId) {
   return f ? { kind: 'server', srv: f.srv, ch: f.ch } : null;
 }
 
+const abrindo = new Set(); // canais esperando a resposta do servidor
 async function openChannel(channelId, { force = false } = {}) {
   const info = channelContextInfo(channelId);
   if (!info) return toast('Canal não encontrado.', 'error');
@@ -119,6 +129,7 @@ async function openChannel(channelId, { force = false } = {}) {
   if (changed && S.activeChannelId) {
     saveDraft(S.activeChannelId, $('#composer-input').value);
     trimCache(S.channelCache.get(S.activeChannelId), CACHE_TAIL);
+    enviarLeitura();
   }
   S.activeChannelId = channelId;
   if (info.kind === 'server') {
@@ -132,14 +143,15 @@ async function openChannel(channelId, { force = false } = {}) {
     S.activeServerId = null;
     if (changed) S.panel = info.kind === 'dm' ? (narrowScreen() ? null : 'profile') : null;
   }
-  const unread = S.unread.get(channelId);
   S.unread.delete(channelId);
   if (changed || force) {
     chat.newMarkerId = null;
+    chat.novas = null;
+    chat.abaixo = 0;
     chat.replyTo = null;
     chat.threadMsgId = null;
     chat.pins = null;
-    if (changed) { chat.searchResults = []; chat.searchQuery = ''; chat.revealed.clear(); }
+    if (changed) { chat.searchResults = []; chat.searchQuery = chat.searchDe = chat.searchTem = ''; chat.searchFeita = false; chat.revealed.clear(); }
     chat.quickEmojis = safeArray('dgr_recent_emojis', ['👍', '😂', '❤️']).slice(0, 3);
     clearTyping();
     $('#composer-input').value = chat.drafts[channelId] || '';
@@ -150,8 +162,13 @@ async function openChannel(channelId, { force = false } = {}) {
   }
   renderAll();
   renderOutboxBar();
-  if (!changed && !force && S.channelCache.has(channelId)) return;
-  const res = await rpc('channel:open', { channelId });
+  // já aberto, ou abrindo: um segundo pedido voltaria como "tudo lido" e apagaria a marca de novas
+  if (!changed && !force && (S.channelCache.has(channelId) || [...abrindo].some(a => a.channelId === channelId))) return;
+  // o que chegar antes da resposta não está nela nem na tela: guarda e junta depois
+  const vieram = { channelId, list: [] };
+  abrindo.add(vieram);
+  const res = await rpc('channel:open', { channelId, lendo: lendoAgora() });
+  abrindo.delete(vieram);
   if (S.activeChannelId !== channelId) return;
   if (!res.ok) {
     const offline = isTransient(res.error);
@@ -160,8 +177,11 @@ async function openChannel(channelId, { force = false } = {}) {
     $('#messages').innerHTML = offline ? emptyState('refresh-cw', 'Não carregou', 'O servidor não respondeu. A conversa volta quando a conexão voltar.') : emptyState('lock', 'Sem acesso', res.error || '');
     return;
   }
+  res.messages.push(...vieram.list.filter(m => !res.messages.some(x => x.id === m.id)));
   cacheChannel(channelId, { list: res.messages, hasMore: res.hasMore });
-  if (unread?.count && res.messages.length >= unread.count) chat.newMarkerId = res.messages[res.messages.length - unread.count]?.id || null;
+  chat.novas = res.novas || null;
+  chat.newMarkerId = res.novas?.id || null;
+  chat.marcaVista = lendoAgora();
   renderMessages({ toBottom: true });
   // no celular o foco abriria o teclado por cima da conversa
   if (document.activeElement?.tagName !== 'INPUT' && !matchMedia('(pointer: coarse)').matches) $('#composer-input').focus();
@@ -175,10 +195,19 @@ function authorDisplay(msg) {
   return null;
 }
 
+const ehFoto = (a) => a.type.startsWith('image/');
+// Várias fotos na mesma mensagem viram um mosaico. "sobra" diz como a primeira linha se divide (3 por linha).
+function attachmentsHtml(atts) {
+  const fotos = atts.filter(ehFoto);
+  if (fotos.length < 2) return `<div class="atts">${atts.map(attachmentHtml).join('')}</div>`;
+  const outros = atts.filter(a => !ehFoto(a));
+  return `<div class="fotos ${fotos.length === 4 ? 'quatro' : 'sobra' + fotos.length % 3}">${fotos.map(attachmentHtml).join('')}</div>${outros.length ? `<div class="atts">${outros.map(attachmentHtml).join('')}</div>` : ''}`;
+}
+
 function attachmentHtml(a) {
   const url = uploadUrl(a.id);
   const sp = a.isSpoiler ? 'spoiler-media' : '';
-  if (a.type.startsWith('image/')) return `<div class="att-media ${sp}" ${a.isSpoiler ? 'data-spoiler' : ''}><img src="${esc(url)}" alt="${esc(a.name)}" loading="lazy" decoding="async" data-zoom /></div>`;
+  if (ehFoto(a)) return `<div class="att-media ${sp}" ${a.isSpoiler ? 'data-spoiler' : ''}><img src="${esc(url)}" alt="${esc(a.name)}" loading="lazy" decoding="async" data-zoom /></div>`;
   if (a.type.startsWith('video/')) return `<div class="att-media ${sp}" ${a.isSpoiler ? 'data-spoiler' : ''}><video src="${esc(url)}" controls preload="metadata"></video></div>`;
   if (a.type.startsWith('audio/')) return `<div class="att-audio ${a.isVoice ? 'voice' : ''}">${icon(a.isVoice ? 'mic' : 'audio-lines', 16)}<audio src="${esc(url)}" controls preload="metadata"></audio></div>`;
   return `<a class="att-file" href="${esc(url)}" download="${esc(a.name)}" target="_blank" rel="noopener">${icon('file', 26)}<span><strong>${esc(a.name)}</strong><small>${fmtSize(a.size)}</small></span>${icon('download', 18)}</a>`;
@@ -216,30 +245,32 @@ function messageHtml(msg, prev, info) {
   let ref = '';
   if (msg.replyTo) {
     const rName = msg.replyTo.botName || prof(msg.replyTo.authorId).displayName;
-    ref = `<div class="msg-ref" data-jump="${esc(msg.replyTo.id)}">${icon('reply', 13)}<b>${esc(rName)}</b><span>${esc(msg.replyTo.content || 'anexo')}</span></div>`;
+    ref = `<div class="msg-ref" data-jump="${esc(msg.replyTo.id)}">${icon('reply', 13)}<b>${esc(rName)}</b><span>${esc(semMarca(msg.replyTo.content) || 'anexo')}</span></div>`;
   }
   if (msg.forwardedFrom) ref = `<div class="msg-ref fwd">${icon('forward', 13)}<span>Encaminhada · ${esc(msg.forwardedFrom.authorName)}</span></div>`;
   const head = grouped ? '' : `<div class="msg-head">
       ${bot ? `<span class="uname">${esc(bot.name)}</span><span class="bot-tag">BOT</span>` : nameHtml(msg.authorId, { color: role?.color })}
-      <span class="msg-time" title="${esc(new Date(msg.createdAt).toLocaleString('pt-BR'))}">${esc(fmtStamp(msg.createdAt))}</span>
+      <span class="msg-time" title="${esc(FMT.completo.format(msg.createdAt))}">${esc(fmtStamp(msg.createdAt))}</span>
     </div>`;
   const reactions = Object.entries(msg.reactions || {}).map(([em, users]) =>
     `<button class="react ${users.includes(S.me.id) ? 'mine' : ''}" data-mact="react" data-emoji="${esc(em)}" title="${esc(users.map(u => prof(u).displayName).join(', '))}">${esc(em)}<b>${users.length}</b></button>`).join('');
   const thread = msg.thread?.length ? `<button class="thread-pill" data-mact="thread">${icon('messages-square', 14)}${msg.thread.length} resposta${msg.thread.length > 1 ? 's' : ''}<span class="muted">· ${esc(fmtStamp(msg.thread[msg.thread.length - 1].createdAt))}</span></button>` : '';
-  const content = msg.content ? `<div class="msg-content ${isEmojiOnly(msg.content) ? 'emoji-only' : ''}">${renderMarkdown(msg.content, mdCtx())}${msg.editedAt ? '<span class="edited">(editada)</span>' : ''}</div>` : '';
+  const cartao = msg.combinado ? combinadoHtml(msg) : msg.jogo ? jogoHtml(msg) : ''; // o texto da mensagem é para apps que não conhecem o cartão
+  const content = msg.content && !cartao ? `<div class="msg-content ${isEmojiOnly(msg.content) ? 'emoji-only' : ''}">${renderMarkdown(msg.content, mdCtx())}${msg.editedAt ? '<span class="edited">(editada)</span>' : ''}</div>` : '';
   const own = msg.authorId === S.me.id && !msg.isBot;
-  return `<div class="msg ${grouped ? 'grouped' : ''} ${own ? 'own' : ''} ${mentionsMe(msg) ? 'mentioned' : ''} ${msg.pinned ? 'pinned' : ''} ${bubble}" data-mid="${esc(msg.id)}">
+  const figurinha = figurinhaDe(msg.content);
+  return `<div class="msg ${grouped ? 'grouped' : ''} ${figurinha ? 'com-figurinha' : ''} ${own ? 'own' : ''} ${mentionsMe(msg) ? 'mentioned' : ''} ${msg.pinned ? 'pinned' : ''} ${bubble}" data-mid="${esc(msg.id)}">
     <div class="msg-gutter">${grouped ? `<span class="msg-time mini">${fmtTime(msg.createdAt)}</span>` : bot ? `<div class="avatar bot" style="--s:40px">${icon('sparkles', 18)}</div>` : `<span data-user="${esc(msg.authorId)}">${avatarHtml(msg.authorId, 40)}</span>`}</div>
     <div class="msg-body">${ref}${head}${content}
-      ${(msg.attachments || []).length ? `<div class="atts">${msg.attachments.map(attachmentHtml).join('')}</div>` : ''}
-      ${msg.poll ? pollHtml(msg) : ''}${msg.content ? extractEmbeds(msg.content) : ''}
+      ${(msg.attachments || []).length ? attachmentsHtml(msg.attachments) : ''}
+      ${msg.poll ? pollHtml(msg) : ''}${cartao}${msg.content && !cartao ? extractEmbeds(msg.content) : ''}
       ${reactions ? `<div class="reactions">${reactions}<button class="react add" data-mact="react-pick" title="Reagir">${icon('smile-plus', 15)}</button></div>` : ''}${thread}
     </div>
     <div class="msg-tools">
       ${chat.quickEmojis.map(em => `<button data-mact="react" data-emoji="${esc(em)}">${esc(em)}</button>`).join('')}
       <button data-mact="react-pick" title="Reagir">${icon('smile-plus', 17)}</button>
       <button data-mact="reply" title="Responder">${icon('reply', 17)}</button>
-      ${own ? `<button data-mact="edit" title="Editar">${icon('pencil', 16)}</button>` : ''}
+      ${own && !figurinha && !cartao ? `<button data-mact="edit" title="Editar">${icon('pencil', 16)}</button>` : ''}
       <button data-mact="more" title="Mais">${icon('ellipsis', 17)}</button>
     </div>
   </div>`;
@@ -247,7 +278,7 @@ function messageHtml(msg, prev, info) {
 
 function mdCtx() {
   const info = channelContextInfo();
-  return { profiles: S.profiles, channels: info?.srv?.channels || [], myId: S.me.id };
+  return { profiles: S.profiles, pedir: pedirPerfil, channels: info?.srv?.channels || [], myId: S.me.id };
 }
 
 // Troca só o que mudou. Recriar a conversa inteira a cada mensagem ou mudança de status
@@ -257,6 +288,7 @@ function paintRows(box, rows) {
   for (const node of Array.from(box.children)) {
     if (node._key && !old.has(node._key)) old.set(node._key, node); else node.remove();
   }
+  const foco = document.activeElement?.closest?.('[data-foco]'), linha = foco && box.contains(foco) && foco.closest('[data-mid]')?.dataset.mid;
   const fresh = [], nodes = rows.map(([key, html]) => {
     const node = old.get(key);
     if (node && (node._html === html || node.classList.contains('editing'))) { old.delete(key); return node; }
@@ -274,6 +306,8 @@ function paintRows(box, rows) {
     if (node === at) at = at.nextElementSibling;
     else box.insertBefore(node, at);
   }
+  // o cartão foi redesenhado com o teclado nele: o foco continua no mesmo botão
+  if (linha && !foco.isConnected) box.querySelector(`[data-mid="${CSS.escape(linha)}"] [data-foco="${foco.dataset.foco}"]`)?.focus({ preventScroll: true });
   return fresh;
 }
 
@@ -292,11 +326,13 @@ function renderMessages({ toBottom = false, keepAnchor = null } = {}) {
     if (m.id === chat.newMarkerId) rows.push(['novas', '<div class="new-sep"><span>Novas</span></div>']);
     rows.push([m.id, messageHtml(m, m.id === chat.newMarkerId ? null : prev, info)]);
     prev = m;
+    if (cache.lacunas?.has(m.id) && m !== cache.list[cache.list.length - 1]) { rows.push(['lacuna ' + m.id, `<div class="load-older lacuna" data-depois="${esc(m.id)}">${icon('loader-circle', 18, 'spin')}</div>`]); prev = null; }
     prevDay = day;
   }
   const anchorTop = keepAnchor ? box.scrollHeight - box.scrollTop : null;
   const fresh = paintRows(box, rows);
   if (keepAnchor) box.scrollTop = box.scrollHeight - anchorTop;
+  else if (toBottom && box.querySelector('.sup-pagina')) box.scrollTop = 0; // boas-vindas e regras se leem do começo
   else if (toBottom || nearBottom) box.scrollTop = box.scrollHeight;
   // imagens carregando depois empurram o scroll; mantém no fim
   if (toBottom || nearBottom) for (const row of fresh) row.querySelectorAll('img').forEach(img => { if (!img.complete) img.addEventListener('load', () => { if (box.scrollHeight - box.scrollTop - box.clientHeight < 400) box.scrollTop = box.scrollHeight; }, { once: true }); });
@@ -309,14 +345,68 @@ function channelIntroHtml(info) {
     const p = prof(info.other);
     return `<div class="chan-intro">${avatarHtml(info.other, 72)}<h2>${esc(p.displayName)}</h2><p class="muted">Início da sua conversa com ${esc(p.displayName)} <span class="id-chip">#${esc(info.other)}</span></p></div>`;
   }
+  const suporte = introSuporte(info);
+  if (suporte) return suporte;
   if (info.kind === 'group') return `<div class="chan-intro"><div class="intro-ico">${icon('users', 30)}</div><h2>${esc(info.group?.name || 'Grupo')}</h2><p class="muted">Começo do grupo.</p></div>`;
   return `<div class="chan-intro"><div class="intro-ico">${icon(channelIcon(info.ch), 30)}</div><h2>${esc(info.ch.name)}</h2><p class="muted">${esc(info.ch.topic || 'O canal começa aqui. Puxa uma cadeira.')}</p></div>`;
 }
 
 function updateJumpButton() {
-  const box = $('#messages');
-  $('#jump-latest').classList.toggle('hidden', box.scrollHeight - box.scrollTop - box.clientHeight < 300);
+  const box = $('#messages'), btn = $('#jump-latest');
+  const falta = box.scrollHeight - box.scrollTop - box.clientHeight;
+  if (falta < 60 && chat.abaixo) { chat.abaixo = 0; marcarLeitura(); }
+  btn.classList.toggle('hidden', falta < 300 && !chat.abaixo);
+  if (btn._abaixo !== chat.abaixo) {
+    btn._abaixo = chat.abaixo;
+    btn.classList.toggle('tem-novas', chat.abaixo > 0);
+    btn.innerHTML = icon('arrow-down', 14) + (!chat.abaixo ? '<span>Ir para o fim</span>' : chat.abaixo === 1 ? '<span>1 mensagem nova</span>' : `<span>${chat.abaixo} mensagens novas</span>`);
+  }
+  // o aviso do topo some quando a faixa "Novas" aparece na tela
+  if (chat.novas) {
+    const faixa = box.querySelector('.new-sep');
+    if (faixa && faixa.getBoundingClientRect().bottom > box.getBoundingClientRect().top) chat.novas = null;
+  }
+  const topo = $('#jump-unread'), novas = chat.novas;
+  topo.classList.toggle('hidden', !novas);
+  if (topo._novas === novas) return;
+  topo._novas = novas;
+  topo.innerHTML = !novas ? '' : `<button type="button" data-ir>${icon('arrow-up', 14)}<b>${novas.count === 1 ? '1 mensagem nova' : `${novas.count > 499 ? '500+' : novas.count} mensagens novas`}</b><span>Ir para a primeira</span></button><button type="button" data-dispensar title="Dispensar">${icon('x', 15)}</button>`;
+  if (!novas) return;
+  topo.querySelector('[data-ir]').onclick = () => { chat.novas = null; updateJumpButton(); scrollToMessage(novas.id); };
+  topo.querySelector('[data-dispensar]').onclick = () => { chat.novas = null; updateJumpButton(); };
 }
+
+// ---------- até onde a pessoa leu (o servidor guarda, e vale para todos os aparelhos) ----------
+// no celular a tela visível já basta: dentro do app o iPhone nem sempre diz que a página tem foco
+const lendoAgora = () => !document.hidden && (document.hasFocus() || matchMedia('(pointer: coarse)').matches);
+function marcarLeitura() {
+  const ultima = currentList().at(-1);
+  if (!ultima || !lendoAgora()) return;
+  const channelId = S.activeChannelId;
+  if (chat.leitura && chat.leitura.channelId !== channelId) enviarLeitura();
+  chat.leitura ||= { channelId, timer: setTimeout(enviarLeitura, 1500) }; // numa conversa rápida vai um aviso só
+  chat.leitura.ate = ultima.id;
+  chat.marcaVista = true;
+}
+function enviarLeitura() {
+  const l = chat.leitura;
+  if (!l) return;
+  clearTimeout(l.timer);
+  chat.leitura = null;
+  rpc('channel:read', { channelId: l.channelId, ate: l.ate }, { silent: true });
+}
+function onChannelRead({ channelIds }) { // leu em outro aparelho
+  for (const id of channelIds) S.unread.delete(id);
+  if (channelIds.includes(S.activeChannelId)) foraDaTela = 0;
+  pintarTitulo();
+  queueRender(renderLists);
+}
+function aoVoltarParaTela() {
+  const box = $('#messages');
+  if (S.ready && S.activeChannelId && box.scrollHeight - box.scrollTop - box.clientHeight < 200) marcarLeitura();
+}
+window.addEventListener('focus', aoVoltarParaTela);
+document.addEventListener('visibilitychange', aoVoltarParaTela);
 
 async function loadOlder() {
   const cache = S.channelCache.get(S.activeChannelId);
@@ -325,10 +415,45 @@ async function loadOlder() {
   const channelId = S.activeChannelId;
   const res = await rpc('channel:history', { channelId, before: cache.list[0].id }, { silent: true });
   chat.loadingOlder = false;
-  if (!res.ok || S.activeChannelId !== channelId) return;
+  if (S.activeChannelId !== channelId) return;
+  if (!res.ok) return void setTimeout(() => { if ($('#messages').scrollTop < 120) loadOlder(); }, 2000); // parado no topo não há outra rolagem para tentar de novo
   cache.list = [...res.messages, ...cache.list];
   cache.hasMore = res.hasMore;
   renderMessages({ keepAnchor: true });
+}
+
+// Junta no canal um trecho vindo do servidor. "lacunas" guarda depois de quais mensagens ainda falta
+// um pedaço da conversa (acontece ao pular para uma mensagem antiga).
+function juntarTrecho(cache, trecho, temDepois) {
+  if (!trecho.length) return;
+  const byId = new Map(cache.list.map(m => [m.id, m]));
+  const ultima = trecho[trecho.length - 1].id, falta = temDepois && !byId.has(ultima);
+  for (const m of trecho) byId.set(m.id, m);
+  cache.list = [...byId.values()].sort((a, b) =>
+    (a.createdAt || 0) - (b.createdAt || 0) || String(a.id).localeCompare(String(b.id)));
+  cache.lacunas ||= new Set();
+  for (const m of trecho) if (m.id !== ultima) cache.lacunas.delete(m.id);
+  if (falta) cache.lacunas.add(ultima);
+}
+// Chegando perto de uma lacuna, busca o que falta pelo lado de onde a pessoa vem.
+async function preencherLacunas() {
+  const channelId = S.activeChannelId, cache = S.channelCache.get(channelId);
+  if (!cache?.lacunas?.size || chat.enchendo) return;
+  const caixa = $('#messages').getBoundingClientRect();
+  const el = $$('#messages .lacuna').find(x => { const r = x.getBoundingClientRect(); return r.bottom > caixa.top - 150 && r.top < caixa.bottom + 150; });
+  if (!el) return;
+  const depois = el.dataset.depois, deBaixo = chat.subindo;
+  const proxima = cache.list[cache.list.findIndex(m => m.id === depois) + 1];
+  if (!proxima) return;
+  chat.enchendo = true;
+  const res = await rpc('channel:history', deBaixo ? { channelId, before: proxima.id } : { channelId, after: depois }, { silent: true });
+  chat.enchendo = false;
+  if (S.activeChannelId !== channelId) return;
+  if (!res.ok) return void setTimeout(preencherLacunas, 2000); // rolou rápido demais ou caiu a conexão
+  if (!deBaixo || !res.messages.length) cache.lacunas.delete(depois);
+  juntarTrecho(cache, res.messages, !deBaixo && res.hasMore);
+  // segura a posição só se a lacuna ainda está acima do que a pessoa vê (ela pode ter passado enquanto carregava)
+  renderMessages({ keepAnchor: deBaixo && el.isConnected && el.getBoundingClientRect().top < caixa.bottom });
 }
 
 async function scrollToMessage(id) {
@@ -341,18 +466,20 @@ async function scrollToMessage(id) {
     if (res.ok) {
       const cache = S.channelCache.get(channelId);
       if (cache) {
-        const byId = new Map(cache.list.map(m => [m.id, m]));
-        for (const m of res.messages) byId.set(m.id, m);
-        cache.list = [...byId.values()].sort((a, b) =>
-          (a.createdAt || 0) - (b.createdAt || 0) || String(a.id).localeCompare(String(b.id)));
-        cache.hasMore = !!cache.hasMore || !!res.hasBefore;
+        const primeira = cache.list[0]?.id;
+        juntarTrecho(cache, res.messages, res.hasAfter);
+        if (cache.list[0]?.id !== primeira) cache.hasMore = !!res.hasBefore;
       }
       renderMessages();
       el = $(`#messages [data-mid="${CSS.escape(id)}"]`);
     }
   }
   if (!el) return toast('Não foi possível abrir essa mensagem.', 'error');
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  // longe demais a rolagem suave erra o lugar: as mensagens do caminho ainda não têm altura medida
+  const box = $('#messages');
+  const longe = Math.abs(el.getBoundingClientRect().top - box.getBoundingClientRect().top) > box.clientHeight * 2;
+  el.scrollIntoView({ behavior: longe ? 'auto' : 'smooth', block: 'center' });
+  if (longe) requestAnimationFrame(() => el.scrollIntoView({ block: 'center' }));
   el.classList.add('flash');
   setTimeout(() => el.classList.remove('flash'), 1800);
 }
@@ -361,15 +488,23 @@ async function scrollToMessage(id) {
 function onMessageNew({ channelId, serverId, message }) {
   const mine = message.authorId === S.me?.id && !message.isBot && !message.isSystem;
   const isActive = channelId === S.activeChannelId;
+  for (const a of abrindo) if (a.channelId === channelId) a.list.push(message);
   if (isActive) {
     const cache = S.channelCache.get(channelId);
     if (cache && !cache.list.some(m => m.id === message.id)) {
       cache.list.push(message);
       const box = $('#messages');
       const near = box.scrollHeight - box.scrollTop - box.clientHeight < 200;
+      if (mine) { chat.newMarkerId = null; chat.novas = null; chat.abaixo = 0; }
+      else {
+        const vendo = near && lendoAgora();
+        if (!vendo && !chat.novas && (!chat.newMarkerId || chat.marcaVista)) { chat.newMarkerId = message.id; chat.marcaVista = false; }
+        if (!near) chat.abaixo++;
+      }
       // lendo o final, o começo da lista não precisa continuar na tela: ele volta ao rolar para cima
       if ((mine || near) && cache.list.length > OPEN_LIMIT) trimCache(cache, OPEN_LIMIT - 50);
       renderMessages({ toBottom: mine || near });
+      if (mine || near) marcarLeitura();
     }
     // remove o "digitando" de quem acabou de mandar
     stopTypingOf(message.authorId);
@@ -378,19 +513,24 @@ function onMessageNew({ channelId, serverId, message }) {
   const blocked = (S.me.blocked || []).includes(message.authorId);
   if (blocked) return;
   const isDM = channelId.startsWith('dm:') || channelId.startsWith('gdm-');
+  const mudo = canalSilenciado(channelId, serverId), direta = !!message.content?.includes(`<@${S.me.id}>`);
   const mention = mentionsMe(message) || channelId.startsWith('dm:');
   if (!isActive || !document.hasFocus()) {
     if (!isActive) {
-      const u = S.unread.get(channelId) || { count: 0, mention: 0, serverId: serverId || null };
+      const u = S.unread.get(channelId) || { count: 0, mention: 0, direta: 0, serverId: serverId || null };
       u.count++;
       if (mention) u.mention++;
+      if (direta) u.direta = (u.direta || 0) + 1;
       S.unread.set(channelId, u);
       queueRender(renderLists);
-    }
-    if ((mention || isDM) && S.me.status !== 'dnd' && !message.isSystem) {
+      pintarTitulo(); // com a janela escondida o redesenho espera, o título não
+    } else if ((mudo ? direta : mention) && !lendoAgora()) contarForaDaTela();
+    if (!mudo && (mention || isDM) && S.me.status !== 'dnd' && !message.isSystem) {
       audioEngine.playTone('mention');
-      const name = message.isBot ? message.botName : prof(message.authorId).displayName;
-      desktopNotify(name, (message.content || 'Enviou um anexo').replace(/<@(\d+)>/g, (_, id) => '@' + prof(id).displayName).slice(0, 140), () => (channelId.startsWith('dm:') || channelId.startsWith('gdm-') || findChannel(channelId)) && openChannel(channelId));
+      comPerfil(message.authorId).then(() => {
+        const name = message.isBot ? message.botName : prof(message.authorId).displayName;
+        desktopNotify(name, (semMarca(message.content) || 'Enviou um anexo').replace(/<@(\d+)>/g, (_, id) => '@' + prof(id).displayName).slice(0, 140), () => (channelId.startsWith('dm:') || channelId.startsWith('gdm-') || findChannel(channelId)) && openChannel(channelId));
+      });
     }
   }
 }
@@ -443,8 +583,10 @@ function composerLockReason() {
     const srv = info.srv;
     if ((srv.timeouts?.[S.me.id] || 0) > Date.now()) return `Você está de castigo até ${fmtTime(srv.timeouts[S.me.id])}.`;
     if (!canI('SEND_MESSAGES', srv)) return 'Você não tem permissão para enviar mensagens neste canal.';
+    if (faltaAceitarRegras(srv) && info.ch.type !== 'announcement') return 'Leia e aceite as regras para escrever aqui.';
     if (info.ch.type === 'announcement' && !canI('MANAGE_CHANNELS', srv)) return 'Só a moderação publica neste canal de anúncios.';
   }
+  if (info.kind === 'dm' && prof(info.other).apagada) return 'Esta conta foi apagada. Você ainda pode ler a conversa.';
   if (info.kind === 'dm' && (S.me.blocked || []).includes(info.other)) return 'Você bloqueou esta pessoa.';
   return '';
 }
@@ -457,7 +599,7 @@ function renderComposerState() {
   const lock = composerLockReason();
   $('#composer').classList.toggle('hidden', !!lock);
   $('#composer-lock').classList.toggle('hidden', !lock);
-  $('#composer-lock').innerHTML = lock ? `${icon('lock', 16)}<span>${esc(lock)}</span>` : '';
+  $('#composer-lock').innerHTML = lock ? `${icon('lock', 16)}<span>${esc(lock)}</span>${info.kind === 'server' && info.ch.type !== 'announcement' && faltaAceitarRegras(info.srv) ? '<button type="button" class="btn primary sm" data-act="read-rules">Ler as regras</button>' : ''}` : '';
 }
 
 function autoGrow() {
@@ -533,6 +675,7 @@ async function sendComposer() {
   if (res.ok) {
     delete chat.outbox[nonce]; saveOutbox(); renderOutboxBar();
     prevUploads.forEach(dropPreview);
+    pedirAvisos();
     return;
   }
   // Sem conexão: fica na fila com o MESMO nonce (o servidor ignora repetição) e sai quando voltar.
@@ -549,7 +692,26 @@ async function sendComposer() {
     renderReplyBar(); renderAttachBar();
   }
   if (S.activeChannelId !== channelId || inp.value === text) saveDraft(channelId, text);
+  if (res.precisaAmizade) return oferecerAmizade(dmOther(channelId));
   toast(res.error || 'A mensagem não foi enviada.', 'error');
+}
+
+// Vai na hora, sem passar pelo campo de texto: o que estava sendo escrito continua lá.
+async function enviarFigurinha(id) {
+  if (composerLockReason()) return toast(composerLockReason(), 'error');
+  const nonce = newNonce(), channelId = S.activeChannelId, content = `[figurinha:${id}]`;
+  const item = { nonce, uid: S.me.id, channelId, content, attachments: [], replyToId: chat.replyTo?.id, status: 'sending', createdAt: Date.now() };
+  chat.outbox[nonce] = item; chat.sending.add(nonce);
+  saveOutbox(); renderOutboxBar();
+  chat.replyTo = null;
+  renderReplyBar();
+  const res = await rpc('message:send', { channelId, content, attachments: [], replyToId: item.replyToId, clientNonce: nonce }, { silent: true });
+  chat.sending.delete(nonce);
+  if (res.ok || !isTransient(res.error)) delete chat.outbox[nonce];
+  else { item.status = 'failed'; item.error = 'sem resposta do servidor'; }
+  saveOutbox(); renderOutboxBar();
+  if (res.precisaAmizade) return oferecerAmizade(dmOther(channelId));
+  if (!res.ok) toast(chat.outbox[nonce] ? 'Sem resposta do servidor. A mensagem ficou na fila e será enviada quando a conexão voltar.' : res.error || 'A mensagem não foi enviada.', 'error');
 }
 
 let typingSentAt = 0;
@@ -581,7 +743,7 @@ function initComposer() {
     }
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendComposer(); }
     if (e.key === 'ArrowUp' && !inp.value) {
-      const last = [...currentList()].reverse().find(m => m.authorId === S.me.id && !m.isSystem && !m.isBot);
+      const last = [...currentList()].reverse().find(m => m.authorId === S.me.id && !m.isSystem && !m.isBot && !figurinhaDe(m.content) && !ehCartao(m));
       if (last) { e.preventDefault(); startEdit(last.id); }
     }
     if (e.key === 'Escape' && chat.replyTo) { chat.replyTo = null; renderReplyBar(); }
@@ -595,13 +757,19 @@ function initComposer() {
   chatView.addEventListener('dragover', (e) => { e.preventDefault(); chatView.classList.add('drop'); });
   chatView.addEventListener('dragleave', (e) => { if (!chatView.contains(e.relatedTarget)) chatView.classList.remove('drop'); });
   chatView.addEventListener('drop', (e) => { e.preventDefault(); chatView.classList.remove('drop'); if (e.dataTransfer?.files?.length) addFiles(Array.from(e.dataTransfer.files)); });
-  $('#btn-emoji').onclick = (e) => openEmojiPicker(e.currentTarget.getBoundingClientRect(), (em) => insertAtCursor(em));
-  $('#btn-poll').onclick = () => pollDialog();
+  $('#btn-emoji').onclick = (e) => openEmojiPicker(e.currentTarget.getBoundingClientRect(), (em) => insertAtCursor(em), { aoFigurinha: enviarFigurinha });
   $('#btn-record').onclick = () => toggleVoiceRecording();
   $('#jump-latest').onclick = () => { const b = $('#messages'); b.scrollTop = b.scrollHeight; };
 
   const box = $('#messages');
-  box.addEventListener('scroll', () => { updateJumpButton(); if (box.scrollTop < 120) loadOlder(); });
+  let antes = 0;
+  box.addEventListener('scroll', () => {
+    if (box.scrollTop !== antes) chat.subindo = box.scrollTop < antes;
+    antes = box.scrollTop;
+    updateJumpButton();
+    if (box.scrollTop < 120) loadOlder();
+    preencherLacunas();
+  });
   box.addEventListener('click', onMessagesClick);
   box.addEventListener('contextmenu', (e) => {
     const row = e.target.closest('.msg[data-mid]');
@@ -773,6 +941,7 @@ async function toggleVoiceRecording() {
     chat.recorder = null;
     btn.classList.remove('recording');
     delete btn.dataset.time;
+    if (rec.descartar) return; // cancelada no iPhone
     if (Date.now() - started < 700) return toast('A gravação ficou curta demais.', 'error');
     const blob = new Blob(chunks, { type: mime });
     if (blob.size > (S.me.fileLimitMB || 500) * 1024 * 1024) return toast('A gravação ficou grande demais.', 'error');
@@ -785,7 +954,7 @@ async function toggleVoiceRecording() {
     rpc('message:send', { channelId, content: '', attachments: [{ id: up.id, isVoice: true }] });
   };
   rec.start(250);
-  toast('Gravando… clique de novo no microfone para enviar.');
+  if (!document.documentElement.classList.contains('iphone')) toast('Gravando… clique de novo no microfone para enviar.');
 }
 
 function pollDialog() {
@@ -832,42 +1001,61 @@ function onMessagesClick(e) {
   if (act === 'more') { const r = btn.getBoundingClientRect(); return messageMenu(msg.id, r.left - 200, r.bottom + 4); }
   if (act === 'thread') return openThread(msg.id);
   if (act === 'vote') return rpc('poll:vote', { channelId: S.activeChannelId, messageId: msg.id, optionId: btn.dataset.opt });
+  if (act.startsWith('comb-')) return acaoDoCombinado(act, btn, msg);
+  if (act.startsWith('jogo-')) return acaoDoJogo(act, btn, msg);
   if (act === 'unhide') { chat.revealed.add(msg.id); renderMessages(); }
 }
 
 function reactTo(msg, emoji) {
-  const recents = safeArray('dgr_recent_emojis', []);
-  safeJsonSet('dgr_recent_emojis', [emoji, ...recents.filter(x => x !== emoji)].slice(0, 16));
+  lembrarEmoji(emoji);
   rpc('message:react', { channelId: S.activeChannelId, messageId: msg.id, emoji });
 }
 
 function startEdit(id) {
   const msg = msgById(id);
   const row = $(`#messages [data-mid="${CSS.escape(id)}"]`);
-  if (!msg || !row) return;
+  if (!msg || !row || row.classList.contains('editing')) return;
   row.classList.add('editing');
   row._html = null; // ao terminar, a linha é redesenhada mesmo que o texto não tenha mudado
   let content = row.querySelector('.msg-content');
-  if (!content) { row.querySelector('.msg-body').insertAdjacentHTML('beforeend', '<div class="msg-content"></div>'); content = row.querySelector('.msg-content'); }
-  content.innerHTML = `<textarea class="edit-box" rows="1"></textarea><div class="edit-hint muted small">Enter para salvar · Esc para cancelar</div>`;
-  const ta = content.querySelector('textarea');
+  if (!content) { row.querySelector('.atts, .poll, .msg-body > :last-child').insertAdjacentHTML('beforebegin', '<div class="msg-content"></div>'); content = row.querySelector('.msg-content'); }
+  content.className = 'msg-content';
+  content.innerHTML = '<textarea class="edit-box" rows="1" enterkeyhint="done"></textarea>';
+  content.insertAdjacentHTML('afterend', `<div class="edit-acoes"><button type="button" class="btn sm primary">Salvar</button><button type="button" class="btn sm">Cancelar</button><span class="edit-hint muted small">Enter para salvar · Esc para cancelar</span></div>`);
+  const ta = content.querySelector('textarea'), [btnSalvar, btnCancelar] = content.nextElementSibling.querySelectorAll('button');
   ta.value = msg.content;
   const grow = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
   grow();
   ta.focus();
   ta.selectionStart = ta.selectionEnd = ta.value.length;
+  content.nextElementSibling.scrollIntoView({ block: 'nearest' }); // na última mensagem os botões nasciam fora da tela
   ta.oninput = grow;
-  ta.onkeydown = async (e) => {
-    if (e.key === 'Escape') { e.stopPropagation(); row.classList.remove('editing'); renderMessages(); }
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      const v = ta.value.trim();
-      row.classList.remove('editing');
-      if (v && v !== msg.content) await rpc('message:edit', { channelId: S.activeChannelId, messageId: msg.id, content: v });
-      else if (!v) { if (await confirmDialog('Apagar mensagem', 'A mensagem ficou vazia. Quer apagá-la?', { ok: 'Apagar', danger: true })) rpc('message:delete', { channelId: S.activeChannelId, messageId: msg.id }); }
-      renderMessages();
-      $('#composer-input').focus();
+  const channelId = S.activeChannelId;
+  const sair = () => {
+    row.classList.remove('editing');
+    renderMessages();
+    if (!matchMedia('(pointer: coarse)').matches) $('#composer-input').focus();
+  };
+  // só sai da edição quando deu certo: se o servidor recusar, o texto continua no campo
+  const salvar = async () => {
+    const v = ta.value.trim(), limite = S.me.limits.messageLength;
+    if (v === msg.content) return sair();
+    if (v.length > limite) return toast(`Sua mensagem tem ${v.length} caracteres; o limite é ${limite}.`, 'error');
+    if (!v && !msg.attachments?.length) {
+      if (!await confirmDialog('Apagar mensagem', 'A mensagem ficou vazia. Quer apagá-la?', { ok: 'Apagar', danger: true })) return ta.focus();
+      rpc('message:delete', { channelId, messageId: msg.id });
+      return sair();
     }
+    btnSalvar.disabled = true;
+    const r = await rpc('message:edit', { channelId, messageId: msg.id, content: v });
+    btnSalvar.disabled = false;
+    if (r.ok) sair();
+  };
+  btnSalvar.onclick = salvar;
+  btnCancelar.onclick = sair;
+  ta.onkeydown = (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); sair(); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!btnSalvar.disabled) salvar(); }
   };
 }
 
@@ -882,17 +1070,18 @@ function messageMenu(id, x, y) {
   const info = channelContextInfo();
   const mine = msg.authorId === S.me.id && !msg.isBot && !msg.isSystem;
   const canManage = info?.kind === 'server' ? canI('MANAGE_MESSAGES', info.srv) : true;
+  const texto = msg.content && !figurinhaDe(msg.content);
   openMenu(x, y, [
     { label: 'Reagir', icon: 'smile-plus', fn: () => openEmojiPicker({ left: x, right: x, top: y, bottom: y }, (em) => reactTo(msg, em)) },
     !msg.isSystem && { label: 'Responder', icon: 'reply', fn: () => startReply(msg) },
     !msg.isSystem && { label: 'Abrir tópico', icon: 'messages-square', fn: () => openThread(msg.id) },
     !msg.isSystem && { label: 'Encaminhar', icon: 'forward', fn: () => forwardDialog(msg) },
     canManage && !msg.isSystem && { label: msg.pinned ? 'Desafixar' : 'Fixar', icon: 'pin', fn: () => rpc('message:pin', { channelId: S.activeChannelId, messageId: msg.id }) },
-    mine && { label: 'Editar', icon: 'pencil', fn: () => startEdit(msg.id) },
+    mine && (texto || !msg.content) && !ehCartao(msg) && { label: 'Editar', icon: 'pencil', fn: () => startEdit(msg.id) },
+    ...menuDoCartao(msg),
     '-',
-    msg.content && { label: 'Copiar texto', icon: 'copy', fn: () => copyText(msg.content, 'Texto copiado.') },
-    msg.content && { label: 'Ler em voz alta', icon: 'volume-2', fn: () => { const u = new SpeechSynthesisUtterance(msg.content.replace(/<@(\d+)>/g, (_, i) => prof(i).displayName)); u.lang = 'pt-BR'; speechSynthesis.speak(u); } },
-    { label: 'Copiar ID da mensagem', icon: 'hash', fn: () => copyText(msg.id, 'ID copiado.') },
+    texto && { label: 'Copiar texto', icon: 'copy', fn: () => copyText(msg.content, 'Texto copiado.') },
+    texto && { label: 'Ler em voz alta', icon: 'volume-2', fn: () => { const u = new SpeechSynthesisUtterance(msg.content.replace(/<@(\d+)>/g, (_, i) => prof(i).displayName)); u.lang = 'pt-BR'; speechSynthesis.speak(u); } },
     !mine && !msg.isSystem && !msg.isBot && { label: 'Denunciar', icon: 'flag', danger: true, fn: () => reportDialog(msg.authorId, msg) },
     (mine || (canManage && info?.kind === 'server')) && !msg.isSystem && { label: 'Apagar', icon: 'trash-2', danger: true, hint: 'Shift', fn: (e) => deleteMessage(msg, e?.shiftKey) }
   ]);
@@ -924,7 +1113,7 @@ function forwardDialog(msg) {
 function reportDialog(targetId, msg = null) {
   openModal({
     title: `Denunciar ${prof(targetId).displayName}`, size: 'sm',
-    body: `${msg ? `<blockquote class="quote-box">${esc((msg.content || 'anexo').slice(0, 200))}</blockquote>` : ''}
+    body: `${msg ? `<blockquote class="quote-box">${esc((semMarca(msg.content) || 'anexo').slice(0, 200))}</blockquote>` : ''}
       <label class="field"><span>Motivo</span><select id="rep-cat"><option>Assédio ou ofensa</option><option>Spam ou golpe</option><option>Conteúdo impróprio</option><option>Trapaça em jogo</option><option>Outro</option></select></label>
       <label class="field"><span>Detalhes (opcional)</span><textarea id="rep-reason" rows="3" maxlength="500"></textarea></label>`,
     actions: [{ label: 'Cancelar' }, {
@@ -944,7 +1133,7 @@ function renderThreadPanel(panel) {
   if (!msg) { S.panel = null; panel.classList.add('hidden'); return; }
   const name = msg.isBot ? msg.botName : prof(msg.authorId).displayName;
   const field = keepField('thread-input', msg.id);
-  panel.innerHTML = `<header class="panel-head">${icon('messages-square', 18)}<h3>Tópico</h3><button class="ghost-icon" id="thread-close">${icon('x', 18)}</button></header>
+  panel.innerHTML = `<header class="panel-head">${icon('messages-square', 18)}<h3>Tópico</h3><button class="ghost-icon" id="thread-close" title="Fechar">${icon('x', 18)}</button></header>
     <div class="panel-scroll thread">
       <div class="thread-root"><b>${esc(name)}</b><div>${renderMarkdown(msg.content || '(anexo)', mdCtx())}</div></div>
       ${(msg.thread || []).map(t => `<div class="thread-msg">${avatarHtml(t.authorId, 28)}<div><div>${nameHtml(t.authorId, { withBadges: false })} <span class="msg-time">${esc(fmtStamp(t.createdAt))}</span></div><div>${renderMarkdown(t.content, mdCtx())}</div></div></div>`).join('') || '<p class="muted small pad">Nenhuma resposta ainda.</p>'}
@@ -983,10 +1172,10 @@ function renderPinsPanel(panel) {
   const channelId = S.activeChannelId;
   const known = chat.pins?.channelId === channelId;
   const pins = known ? chat.pins.list : currentList().filter(m => m.pinned).reverse();
-  panel.innerHTML = `<header class="panel-head">${icon('pin', 18)}<h3>Fixadas</h3><button class="ghost-icon" data-act="pins">${icon('x', 18)}</button></header>
+  panel.innerHTML = `<header class="panel-head">${icon('pin', 18)}<h3>Fixadas</h3><button class="ghost-icon" data-act="pins" title="Fechar">${icon('x', 18)}</button></header>
     <div class="panel-scroll">${pins.length ? pins.map(m => `<button class="result" data-jump-to="${esc(m.id)}">${avatarHtml(m.authorId, 28)}<div><div><b>${esc(m.isBot ? m.botName : prof(m.authorId).displayName)}</b> <span class="msg-time">${esc(fmtStamp(m.createdAt))}</span></div><div class="result-text">${renderMarkdown((m.content || '(anexo)').slice(0, 300), mdCtx())}</div></div></button>`).join('')
-      : known ? emptyState('pin', 'Nada fixado', 'Clique com o botão direito numa mensagem e escolha Fixar.') : `<div class="msg-loading">${icon('loader-circle', 22, 'spin')}</div>`}</div>`;
-  panel.querySelectorAll('[data-jump-to]').forEach(b => b.onclick = () => scrollToMessage(b.dataset.jumpTo));
+      : known ? emptyState('pin', 'Nada fixado', document.documentElement.classList.contains('iphone') ? 'Segure uma mensagem e escolha Fixar.' : 'Clique com o botão direito numa mensagem e escolha Fixar.') : `<div class="msg-loading">${icon('loader-circle', 22, 'spin')}</div>`}</div>`;
+  panel.querySelectorAll('[data-jump-to]').forEach(b => b.onclick = () => irDoPainel(b.dataset.jumpTo));
   // a tela só tem as mensagens recentes: a lista completa vem do servidor
   if (!known && !chat.pinsLoading) {
     chat.pinsLoading = true;
@@ -998,33 +1187,65 @@ function renderPinsPanel(panel) {
   }
 }
 
+// Buscar: texto, pessoa e tipo se combinam. Com um filtro escolhido o texto pode ficar vazio.
+function pessoasDoCanal() {
+  const info = channelContextInfo();
+  const ids = info?.kind === 'server' ? Object.keys(info.srv.members) : info?.kind === 'dm' ? [S.me.id, info.other] : info?.group?.members || [];
+  return ids.map(id => [id, prof(id).displayName]).sort((a, b) => a[1].localeCompare(b[1]));
+}
 function renderSearchPanel(panel) {
   const field = keepField('search-input', S.activeChannelId);
-  panel.innerHTML = `<header class="panel-head">${icon('search', 18)}<h3>Buscar</h3><button class="ghost-icon" data-act="search">${icon('x', 18)}</button></header>
-    <form id="search-form" class="panel-search"><input id="search-input" placeholder="Buscar neste canal" value="${esc(chat.searchQuery)}" /></form>
-    <div class="panel-scroll" id="search-results">${chat.searchQuery ? searchResultsHtml() : '<p class="muted small pad">Digite pelo menos 2 letras e aperte Enter.</p>'}</div>`;
-  $('#search-form').onsubmit = async (e) => {
-    e.preventDefault();
-    chat.searchQuery = $('#search-input').value.trim();
-    const res = await rpc('message:search', { channelId: S.activeChannelId, query: chat.searchQuery });
-    chat.searchResults = res.ok ? res.results : [];
-    $('#search-results').innerHTML = searchResultsHtml();
-    bindSearchResults();
-  };
+  panel.innerHTML = `<header class="panel-head">${icon('search', 18)}<h3>Buscar</h3><button class="ghost-icon" data-act="search" title="Fechar">${icon('x', 18)}</button></header>
+    <form id="search-form" class="panel-search"><input id="search-input" placeholder="Buscar neste canal" value="${esc(chat.searchQuery)}" enterkeyhint="search" />
+      <select id="search-de" aria-label="Quem enviou"><option value="">De qualquer pessoa</option>${pessoasDoCanal().map(([id, nome]) => `<option data-nt value="${esc(id)}" ${id === chat.searchDe ? 'selected' : ''}>${esc(nome)}</option>`).join('')}</select>
+      <div class="search-tipos">${[['image', 'image', 'Foto'], ['link', 'link', 'Link'], ['file', 'file', 'Arquivo']].map(([id, ic, nome]) => `<button type="button" class="chip ${chat.searchTem === id ? 'active' : ''}" aria-pressed="${chat.searchTem === id}" data-tem="${id}">${icon(ic, 14)}${nome}</button>`).join('')}</div></form>
+    <div class="panel-scroll" id="search-results">${searchResultsHtml()}</div>`;
+  $('#search-form').onsubmit = (e) => { e.preventDefault(); buscarMensagens(); };
+  $('#search-de').onchange = (e) => { chat.searchDe = e.target.value; buscarMensagens(); };
+  panel.querySelectorAll('[data-tem]').forEach(b => b.onclick = () => {
+    chat.searchTem = chat.searchTem === b.dataset.tem ? '' : b.dataset.tem;
+    panel.querySelectorAll('[data-tem]').forEach(x => { x.classList.toggle('active', x.dataset.tem === chat.searchTem); x.setAttribute('aria-pressed', x.dataset.tem === chat.searchTem); });
+    buscarMensagens();
+  });
   bindSearchResults();
   field();
 }
+async function buscarMensagens() {
+  const channelId = S.activeChannelId, pedido = ++chat.searchPedido;
+  const texto = $('#search-input').value.trim();
+  chat.searchQuery = texto;
+  chat.searchFeita = texto.length > 1 || (!texto && !!(chat.searchDe || chat.searchTem));
+  const res = chat.searchFeita ? await rpc('message:search', { channelId, query: texto, authorId: chat.searchDe || null, has: chat.searchTem || null }) : { ok: true, results: [] };
+  if (pedido !== chat.searchPedido || channelId !== S.activeChannelId) return; // já fez outra busca ou trocou de canal
+  chat.searchResults = res.ok ? res.results : [];
+  if (!$('#search-results')) return;
+  $('#search-results').innerHTML = searchResultsHtml();
+  bindSearchResults();
+}
 function searchResultsHtml() {
+  if (!chat.searchFeita) return `<p class="muted small pad">${document.documentElement.classList.contains('iphone') ? 'Digite pelo menos 2 letras ou escolha um filtro.' : 'Digite pelo menos 2 letras e aperte Enter, ou escolha um filtro.'}</p>`;
   if (!chat.searchResults.length) return '<p class="muted small pad">Nenhuma mensagem encontrada.</p>';
-  const pattern = new RegExp(chat.searchQuery.trim().split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi');
+  const termos = semAcento(chat.searchQuery).split(/\s+/).filter(Boolean).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const pattern = termos.length ? new RegExp(termos.join('|'), 'gi') : null;
   return `<p class="muted small pad">${chat.searchResults.length} resultado(s)</p>` + chat.searchResults.map(m => {
     // corta antes de escapar e marcar, para nunca partir uma tag no meio
-    const at = Math.max(0, m.content.search(pattern) - 80);
-    const raw = (at ? '…' : '') + m.content.slice(at, at + 300) + (m.content.length > at + 300 ? '…' : '');
+    const inteiro = semMarca(m.content).normalize('NFC');
+    // o servidor ignora acentos, então o destaque também: "numero" marca "número"
+    const plano = (t) => { const s = semAcento(t); return s.length === t.length ? s : t; };
+    const at = pattern ? Math.max(0, plano(inteiro).search(pattern) - 80) : 0;
+    const raw = (at ? '…' : '') + inteiro.slice(at, at + 300) + (inteiro.length > at + 300 ? '…' : '');
     let text = '', last = 0;
-    for (const hit of raw.matchAll(pattern)) { text += esc(raw.slice(last, hit.index)) + `<mark>${esc(hit[0])}</mark>`; last = hit.index + hit[0].length; }
+    for (const hit of pattern ? plano(raw).matchAll(pattern) : []) { const fim = hit.index + hit[0].length; text += esc(raw.slice(last, hit.index)) + `<mark>${esc(raw.slice(hit.index, fim))}</mark>`; last = fim; }
     text += esc(raw.slice(last));
-    return `<button class="result" data-jump-to="${esc(m.id)}">${avatarHtml(m.authorId, 28)}<div><div><b>${esc(m.isBot ? m.botName : prof(m.authorId).displayName)}</b> <span class="msg-time">${esc(fmtStamp(m.createdAt))}</span></div><div class="result-text">${text}</div></div></button>`;
+    const fotos = (m.attachments || []).filter(ehFoto), outros = (m.attachments || []).filter(a => !ehFoto(a));
+    const anexos = fotos.slice(0, 4).map(a => a.isSpoiler ? `<span class="result-foto">${icon('eye-off', 18)}</span>` : `<img class="result-foto" src="${esc(uploadUrl(a.id))}" alt="" loading="lazy" decoding="async" />`).join('')
+      + outros.map(a => `<span class="result-arq">${icon('file', 14)}<span>${esc(a.name)}</span></span>`).join('');
+    return `<button class="result" data-jump-to="${esc(m.id)}">${avatarHtml(m.authorId, 28)}<div><div><b data-nt>${esc(m.isBot ? m.botName : prof(m.authorId).displayName)}</b> <span class="msg-time">${esc(fmtStamp(m.createdAt))}</span></div>${text ? `<div class="result-text" ${figurinhaDe(m.content) ? '' : 'data-nt'}>${text}</div>` : ''}${anexos ? `<div class="result-anexos">${anexos}</div>` : ''}</div></button>`;
   }).join('');
 }
-function bindSearchResults() { $$('#search-results [data-jump-to]').forEach(b => b.onclick = () => scrollToMessage(b.dataset.jumpTo)); }
+function bindSearchResults() { $$('#search-results [data-jump-to]').forEach(b => b.onclick = () => irDoPainel(b.dataset.jumpTo)); }
+// em tela estreita o painel cobre a conversa: fecha antes de mostrar a mensagem
+function irDoPainel(id) {
+  if (narrowScreen() && S.panel) togglePanel(S.panel);
+  return scrollToMessage(id);
+}
