@@ -3,8 +3,14 @@
 function bootApp(data) {
   const firstBoot = !S.ready;
   S.me = data.me;
+  agendarSilencio();
   rememberLastId(data.me.id);
-  S.profiles = data.profiles;
+  // reconexão: quem tinha sido buscado à parte continua na tela enquanto a versão nova não chega
+  const buscados = Object.keys(S.profiles).filter(id => !data.profiles[id]);
+  const ficam = buscados.length <= 200 ? buscados : [];
+  S.profiles = { ...Object.fromEntries(ficam.map(id => [id, S.profiles[id]])), ...data.profiles };
+  perfis.semConta.clear();
+  if (ficam.length) { ficam.forEach(id => perfis.fila.add(id)); perfis.timer ||= setTimeout(buscarPerfis, 300); }
   S.servers = data.servers;
   S.groups = data.groups;
   S.shop = data.shop;
@@ -22,11 +28,14 @@ function bootApp(data) {
   S.announcement = data.announcement;
   renderAnnouncement();
   lembrarBackup(data.lembreteBackup);
+  S.pendencias = data.pendencias || null;
   (data.notices || []).forEach(showNotice);
   S.voiceStates = data.voiceStates || {};
+  S.muralNovo = !!data.muralNovo;
   if (data.naoLidas) S.unread = new Map(data.naoLidas.map(({ channelId, ...u }) => [channelId, u]));
   S.iceServers = data.voice?.iceServers || null;
   refreshIceServers();
+  buscarProximos();
   S.ready = true;
   $('#auth').classList.add('hidden');
   document.documentElement.classList.remove('abrindo');
@@ -56,6 +65,8 @@ function bootApp(data) {
 function maybeWelcome() {
   if (safeGet(`dgr_welcomed_${S.me.id}`)) return;
   safeSet(`dgr_welcomed_${S.me.id}`, '1');
+  // quem chegou por um link já tem com quem falar: perguntar "por onde começar" só atrapalha
+  if (S.me.friends.length || S.me.outgoing.length || S.servers.some(s => s.id !== 'srv-geral')) return;
   const m = openModal({
     title: `Boas-vindas, ${S.me.displayName}`,
     body: `<div class="welcome">
@@ -75,9 +86,19 @@ function maybeWelcome() {
   m.el.querySelectorAll('[data-ir]').forEach(b => b.onclick = () => { m.close(); ir[b.dataset.ir](); });
 }
 
-// Só pede para mandar avisos quando a pessoa já tem de quem receber, e nunca na primeira tela.
+// Depois da primeira mensagem ou do primeiro amigo, explica para que servem os avisos. A pergunta
+// do navegador só vem se a pessoa quiser: recusada uma vez, ele não deixa perguntar de novo.
 function pedirAvisos() {
-  try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {}); } catch {}
+  // no celular o navegador só avisa por service worker, que o app não tem: não prometer o que não chega
+  if (matchMedia('(pointer: coarse)').matches || !('Notification' in window) || Notification.permission !== 'default' || !notifyOn() || safeGet('dgr_avisos_pedidos') || $('#avisos-bar')) return;
+  const bar = document.createElement('div');
+  bar.id = 'avisos-bar';
+  bar.className = 'announce-bar';
+  bar.innerHTML = `${icon('bell', 16)}<span>Quer um aviso na tela quando te responderem?</span><button class="btn sm primary" id="avisos-sim">Quero</button><button class="ghost-icon xs" id="avisos-nao" title="Agora não">${icon('x', 14)}</button>`;
+  $('.main').prepend(bar);
+  const fim = () => { safeSet('dgr_avisos_pedidos', '1'); bar.remove(); };
+  $('#avisos-nao').onclick = fim;
+  $('#avisos-sim').onclick = () => { fim(); Promise.resolve(Notification.requestPermission()).catch(() => {}); };
 }
 
 // ---------------- links de convite (/?convite=código) e de amizade (/?amigo=número) ----------------
@@ -85,6 +106,8 @@ function lerLink(url) {
   try {
     const u = new URL(url, location.href);
     if (u.origin !== new URL(S.serverUrl).origin && u.origin !== location.origin) return null;
+    const [, tipo, valor] = u.pathname.match(/^\/(convite|amigo)\/([\w-]+)\/?$/) || [];
+    if (tipo) u.searchParams.set(tipo, valor);
     const convite = (u.searchParams.get('convite') || '').replace(/[^\w-]/g, '').slice(0, 40);
     const amigo = (u.searchParams.get('amigo') || '').replace(/\D/g, '').slice(0, 9);
     return convite ? { convite } : amigo ? { amigo } : null;
@@ -105,8 +128,14 @@ function usarLinkRecebido() {
   abrirLink(link);
   return true;
 }
-function abrirLink({ convite, amigo }) {
-  if (convite) return joinServerDialog(convite);
+async function abrirLink({ convite, amigo }) {
+  if (convite) {
+    // quem já é membro vai direto para o servidor
+    const r = await rpc('invite:info', { code: convite }, { silent: true });
+    if (!r.ok || !r.joined) return joinServerDialog(convite);
+    toast('Você já está neste servidor.');
+    return openServer(r.serverId);
+  }
   if (amigo === S.me.id) return toast('Esse link é seu. Mande para um amigo.');
   addFriendDialog(amigo);
 }
@@ -182,12 +211,12 @@ function emptyState(ic, title, text, action = '') {
 // ---------------- barra de servidores ----------------
 function serverUnread(serverId) {
   let count = 0, mention = 0;
-  for (const u of S.unread.values()) if (u.serverId === serverId) { count += u.count; mention += u.mention; }
+  for (const [cid, { serverId: srv }] of S.unread) if (srv === serverId) { const u = novidades(cid); count += u.count; mention += u.mention; }
   return { count, mention };
 }
 function homeBadge() {
   let n = (S.me?.incoming || []).length;
-  for (const [cid, u] of S.unread) if (!u.serverId) n += u.count;
+  for (const [cid, u] of S.unread) if (!u.serverId) n += novidades(cid).count;
   return n;
 }
 
@@ -197,15 +226,19 @@ function renderRail() {
   $('#rail-gr').classList.toggle('active', S.view === 'gr');
   $('#rail-admin').classList.toggle('hidden', !S.me.isPlatformAdmin);
   $('#rail-admin').classList.toggle('active', S.view === 'admin');
+  pintarTitulo();
+  $('#rail-admin').querySelector('.pill-badge')?.remove();
+  $('#rail-admin').insertAdjacentHTML('beforeend', seloAdm());
   const hb = homeBadge();
   $('#rail-home').querySelector('.pill-badge')?.remove();
   if (hb) $('#rail-home').insertAdjacentHTML('beforeend', `<span class="pill-badge">${hb > 99 ? '99+' : hb}</span>`);
   pintar($('#rail-servers'), S.servers.map(s => {
     const u = serverUnread(s.id);
     const inVoice = voice.channelId && s.channels.some(c => c.id === voice.channelId);
-    return `<button class="rail-srv ${S.activeServerId === s.id ? 'active' : ''} ${u.count ? 'unread' : ''}" data-server="${esc(s.id)}" title="${esc(s.name)}" ${S.activeServerId === s.id ? 'aria-current="true"' : ''}>
+    return `<button class="rail-srv ${S.activeServerId === s.id ? 'active' : ''} ${u.count ? 'unread' : ''} ${silencioDe(s.id) ? 'silenciado' : ''}" data-server="${esc(s.id)}" title="${esc(s.name)}" ${S.activeServerId === s.id ? 'aria-current="true"' : ''}>
       ${s.icon ? `<img src="${esc(asset(s.icon))}" alt="" loading="lazy" decoding="async" />` : `<span class="rail-ini">${esc(initials(s.name))}</span>`}
       <span class="rail-name">${esc(s.name)}</span>
+      ${silencioDe(s.id) ? icon('bell-off', 13, 'mudo') : ''}
       ${u.mention ? `<span class="pill-badge">${u.mention}</span>` : ''}
       ${inVoice ? `<span class="rail-voice">${icon('volume-2', 11)}</span>` : ''}
     </button>`;
@@ -218,27 +251,30 @@ function renderSidebar() {
   const head = $('#side-head');
   head.className = 'side-head';
   pintar(head, `<button class="search-fake" data-act="quick-switch" title="Buscar conversa, servidor ou ação">${icon('search', 15)}<span>Encontrar conversa</span><kbd>Ctrl K</kbd></button>`);
-  const dmRows = (S.me.dms || []).filter(id => S.profiles[id]).map(id => {
+  const dmRows = (S.me.dms || []).filter(conhece).map(id => {
     const cid = dmChannelId(id);
-    const u = S.unread.get(cid);
-    return `<div class="side-item dm ${S.activeChannelId === cid ? 'active' : ''} ${u?.count ? 'unread' : ''} ${nameplateClass(id)}" data-open-dm="${esc(id)}">
+    const u = novidades(cid), mudo = silencioDe(cid);
+    return `<div class="side-item dm ${S.activeChannelId === cid ? 'active' : ''} ${u.count ? 'unread' : ''} ${mudo ? 'silenciado' : ''} ${nameplateClass(id)}" data-open-dm="${esc(id)}">
       ${avatarHtml(id, 32, { status: true })}
       <div class="side-item-text"><span class="side-name">${esc(prof(id).displayName)}</span>${prof(id).customStatus ? `<span class="side-sub">${esc(prof(id).customStatus)}</span>` : ''}</div>
-      ${u?.count ? `<span class="pill-badge">${u.count}</span>` : `<button class="ghost-icon xs hover-only" data-close-dm="${esc(id)}" title="Fechar conversa">${icon('x', 14)}</button>`}
+      ${mudo ? icon('bell-off', 14, 'mudo') : ''}
+      ${u.count ? `<span class="pill-badge">${u.count}</span>` : `<button class="ghost-icon xs hover-only" data-close-dm="${esc(id)}" title="Fechar conversa">${icon('x', 14)}</button>`}
     </div>`;
   }).join('');
   const groupRows = S.groups.map(g => {
-    const u = S.unread.get(g.id);
-    return `<div class="side-item dm ${S.activeChannelId === g.id ? 'active' : ''} ${u?.count ? 'unread' : ''}" data-open-group="${esc(g.id)}">
+    const u = novidades(g.id), mudo = silencioDe(g.id);
+    return `<div class="side-item dm ${S.activeChannelId === g.id ? 'active' : ''} ${u.count ? 'unread' : ''} ${mudo ? 'silenciado' : ''}" data-open-group="${esc(g.id)}">
       <div class="avatar group" style="--s:32px;--tint:${tintFor(g.id)}">${icon('users', 16)}</div>
       <div class="side-item-text"><span class="side-name">${esc(g.name)}</span><span class="side-sub">${g.members.length} pessoas</span></div>
-      ${u?.count ? `<span class="pill-badge">${u.count}</span>` : ''}
+      ${mudo ? icon('bell-off', 14, 'mudo') : ''}
+      ${u.count ? `<span class="pill-badge">${u.count}</span>` : ''}
     </div>`;
   }).join('');
   const incoming = (S.me.incoming || []).length;
   const pode = S.me.friends.length > 0;
   pintar($('#side-body'), `
     <div class="side-item nav ${S.view === 'home' && !S.activeChannelId ? 'active' : ''}" data-act="home">${icon('users', 19)}<span>Amigos</span>${incoming ? `<span class="pill-badge">${incoming}</span>` : ''}</div>
+    ${document.documentElement.classList.contains('iphone') ? proximosHtml() : ''}
     <div class="side-section"><span>Papos</span>${pode ? `<button class="ghost-icon xs" data-act="new-group" title="Criar grupo">${icon('plus', 15)}</button>` : ''}</div>
     ${dmRows || groupRows ? groupRows + dmRows : `<p class="side-empty">${pode ? 'Suas conversas aparecem aqui. Escolha um amigo na lista e mande um oi.' : 'Suas conversas aparecem aqui assim que você adicionar alguém.'}</p>`}`);
   tornarTeclavel($('#side-body'));
@@ -279,14 +315,15 @@ function renderServerSidebar() {
   const text = srv.channels.filter(c => c.type !== 'voice');
   const voiceCh = srv.channels.filter(c => c.type === 'voice');
   const row = (ch) => {
-    const u = S.unread.get(ch.id);
+    const u = novidades(ch.id), mudo = silencioDe(ch.id);
     const isVoice = ch.type === 'voice';
     const active = isVoice ? voice.channelId === ch.id : S.activeChannelId === ch.id;
     const users = isVoice ? (S.voiceStates[ch.id] || []) : [];
-    return `<div class="side-item ch ${active ? 'active' : ''} ${u?.count ? 'unread' : ''}" data-channel-open="${esc(ch.id)}">
+    return `<div class="side-item ch ${active ? 'active' : ''} ${u.count ? 'unread' : ''} ${mudo ? 'silenciado' : ''}" data-channel-open="${esc(ch.id)}">
         ${icon(channelIcon(ch), 17)}<span class="side-name">${esc(ch.name)}</span>
         ${ch.isPrivate && ch.type !== 'text' ? icon('lock', 12, 'dim') : ''}
-        ${u?.mention ? `<span class="pill-badge">${u.mention}</span>` : ''}
+        ${mudo ? icon('bell-off', 14, 'mudo') : ''}
+        ${u.mention ? `<span class="pill-badge">${u.mention}</span>` : ''}
         ${manage ? `<button class="ghost-icon xs hover-only" data-edit-channel="${esc(ch.id)}" title="Editar canal">${icon('settings', 14)}</button>` : ''}
       </div>
       ${users.length ? `<div class="voice-users">${users.map(v => `
@@ -297,7 +334,7 @@ function renderServerSidebar() {
         </div>`).join('')}</div>` : ''}`;
   };
   const section = (title, list, type) => `<div class="side-section"><span>${title}</span>${manage ? `<button class="ghost-icon xs" data-create-channel="${type}" title="Criar canal">${icon('plus', 15)}</button>` : ''}</div>${list.map(row).join('')}`;
-  const equipe = srv.id === 'srv-geral' ? `<button class="side-equipe" data-act="support">${icon('hand', 19)}<span><b>Falar com a equipe</b><small>Só você e a equipe veem</small></span></button>` : '';
+  const equipe = srv.id === 'srv-geral' ? `<button class="side-equipe" data-act="support">${icon('hand', 19)}<span><b>Falar com a equipe</b><small>Só você e a equipe veem</small></span></button>${muralBotao()}` : '';
   pintar($('#side-body'), equipe + section('Canais de texto', text, 'text') + section('Salas de voz', voiceCh, 'voice'));
   tornarTeclavel($('#side-body'));
 }
@@ -307,6 +344,7 @@ function renderTopbar() {
   const bar = $('#topbar');
   const btn = (act, ic, title, active = false) => `<button class="ghost-icon ${active ? 'on' : ''}" data-act="${act}" title="${title}" aria-label="${title}">${icon(ic, 19)}</button>`;
   const mobileBtn = '<button id="btn-mobile-menu" data-act="mobile-menu" aria-label="Abrir canais" title="Canais">☰</button>';
+  const sino = () => { const mudo = canalSilenciado(S.activeChannelId, findChannel(S.activeChannelId)?.srv.id); return btn('sino', mudo ? 'bell-off' : 'bell', mudo ? 'Silenciado' : 'Silenciar', mudo); };
   const withMenu = (html) => mobileBtn + html;
   if (S.view === 'shop') { pintar(bar, withMenu(`<div class="tb-title">${icon('shopping-bag', 20)}<h1>Loja</h1></div><div class="tb-actions"><span class="wallet">${icon('gem', 15)}${fmtNum(S.me.points)}</span></div>`)); return; }
   if (S.view === 'admin') { pintar(bar, withMenu(`<div class="tb-title">${icon('diamond', 20)}<h1>Painel ADM</h1><span class="tb-topic">Só a equipe ADM do NiteGR vê esta área</span></div>`)); return; }
@@ -325,19 +363,19 @@ function renderTopbar() {
   if (cid.startsWith('dm:')) {
     const other = dmOther(cid);
     pintar(bar, withMenu(`<div class="tb-title">${avatarHtml(other, 26, { status: true })}<h1 data-user="${esc(other)}">${esc(prof(other).displayName)}</h1><span class="tb-id">#${esc(other)}</span></div>
-      <div class="tb-actions">${S.me.friends.includes(other) ? btn('call', 'phone', 'Ligar') : ''}${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('dm-profile', 'circle-user-round', 'Perfil', S.panel === 'profile')}</div>`));
+      <div class="tb-actions">${S.me.friends.includes(other) ? btn('call', 'phone', 'Ligar') : ''}${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${sino()}${btn('dm-profile', 'circle-user-round', 'Perfil', S.panel === 'profile')}</div>`));
     return;
   }
   if (cid.startsWith('gdm-')) {
     const g = S.groups.find(x => x.id === cid);
     pintar(bar, withMenu(`<div class="tb-title">${icon('users', 20)}<h1>${esc(g?.name || 'Grupo')}</h1></div>
-      <div class="tb-actions">${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('group-menu', 'ellipsis', 'Opções do grupo')}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`));
+      <div class="tb-actions">${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${sino()}${btn('group-menu', 'ellipsis', 'Opções do grupo')}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`));
     return;
   }
   const found = findChannel(cid);
   if (!found) { pintar(bar, mobileBtn); return; }
   pintar(bar, withMenu(`<div class="tb-title">${icon(channelIcon(found.ch), 20)}<h1>${esc(found.ch.name)}</h1>${found.ch.topic ? `<span class="tb-topic">${esc(found.ch.topic)}</span>` : ''}${found.ch.slowmode ? `<span class="tb-chip" title="Modo lento">${icon('timer', 13)} ${found.ch.slowmode}s</span>` : ''}</div>
-    <div class="tb-actions">${btn('invite', 'user-plus', 'Convidar pessoas')}${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`));
+    <div class="tb-actions">${found.srv.id === 'srv-geral' ? '' : btn('invite', 'user-plus', 'Convidar pessoas')}${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${sino()}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`));
 }
 
 // ---------------- barra do usuário ----------------
@@ -411,6 +449,13 @@ const renderPresence = () => { renderLists(); renderTopbar(); renderMeBar(); ren
 const renderProfiles = () => { renderPresence(); if (S.activeChannelId) renderMessages(); };
 // o que a conversa mostra de uma pessoa: entrar, sair e mudar de status não a redesenham
 const naConversa = (p) => p && JSON.stringify([p.displayName, p.avatar, p.equipped, p.gr, p.isCreator, p.isAdmin, p.level]);
+const renderPerfisNovos = () => {
+  renderBackground();
+  if (S.activeChannelId) renderMessages();
+  if (['members', 'bans', 'reports', 'audit'].includes(srvSettings?.tab)) refreshServerSettings(srvSettings.serverId);
+  const campo = $('#composer-input');
+  if (document.activeElement === campo && /(^|\s)@\S*$/.test(campo.value.slice(0, campo.selectionStart))) handleAutocomplete();
+};
 const renderVoiceLists = () => { renderLists(); if (S.view === 'home' && !S.activeChannelId) renderHome(); };
 const renderCatalog = () => { if (S.view === 'shop') renderShop(); if (S.view === 'gr') renderGR(); if (S.activeChannelId) renderMessages(); renderSidePanel(); };
 const renderQueue = new Set();
@@ -452,13 +497,16 @@ function bindSocketEvents(sock) {
   sock.on('me:update', (me) => {
     const prev = S.me;
     S.me = me;
+    agendarSilencio();
     if (!me.isPlatformAdmin && S.view === 'admin') { S.view = 'home'; renderAll(); }
     if (prev && prev.points !== me.points) $$('.wallet-amount').forEach(el => { el.textContent = fmtNum(me.points); });
     queueRender();
   });
   sock.on('profile:update', (p) => {
     const antes = naConversa(S.profiles[p.id]);
+    const novo = !S.profiles[p.id];
     S.profiles[p.id] = p;
+    if (novo) return; // ninguém na tela está esperando por esta pessoa
     queueRender(antes === naConversa(p) ? renderPresence : renderProfiles);
   });
   sock.on('wallet:update', ({ points, added, reason }) => {
@@ -492,9 +540,12 @@ function bindSocketEvents(sock) {
   sock.on('message:new', onMessageNew);
   sock.on('message:updated', onMessageUpdated);
   sock.on('message:deleted', onMessageDeleted);
+  ouvirCombinados(sock);
+  sock.on('jogo:vez', onJogoVez);
   sock.on('typing', onTyping);
   sock.on('channel:read', onChannelRead);
-  sock.on('friends:incoming', ({ fromId }) => {
+  sock.on('friends:incoming', async ({ fromId }) => {
+    await comPerfil(fromId);
     const p = prof(fromId);
     toast(`${p.displayName} #${fromId} quer ser seu amigo.`);
     if (S.me.status !== 'dnd') audioEngine.playTone('mention');
@@ -506,11 +557,14 @@ function bindSocketEvents(sock) {
   });
   sock.on('app:version', ({ version, force }) => { if (force || version !== S.loadedVersion) updateAvailable(force); });
   sock.on('support:changed', onSupportChanged);
+  sock.on('ideias:novidade', onMuralNovidade);
   sock.on('app:announcement', (a) => { S.announcement = a; renderAnnouncement(); });
   sock.on('app:notice', showNotice);
   sock.on('app:backup', lembrarBackup);
   sock.on('app:ligacao', receberLigacao);
   sock.on('auth:banned', (ban) => { S.authTerminated = true; voiceHardReset(); showBanScreen(ban); });
+  sock.on('admin:pendencias', aoMudarPendencias);
+  sock.on('admin:novidade', aoChegarNovidade);
   sock.on('admin:flag', ({ text }) => { if (S.me?.isPlatformAdmin) toast(text, 'error'); });
   sock.on('shop:catalog', (shop) => {
     S.shop = shop;
@@ -548,15 +602,22 @@ const ACTIONS = {
   'add-friend': () => addFriendDialog(),
   'new-group': () => createGroupDialog(),
   'group-menu': (el) => groupMenu(el),
+  sino: (el) => menuDoSino(el),
   'quick-switch': () => quickSwitcher(),
   support: () => openSupport(),
   'new-server': (el) => createServerDialog(el.dataset.modelo),
   'join-server': () => joinServerDialog(),
-  'copy-friend-link': () => copyText(linkDeAmigo(), 'Link copiado. Quem abrir já pode te adicionar.'),
+  'copy-friend-link': () => copyText(linkDeAmigo(), avisoDoEndereco() ? `Link copiado. ${avisoDoEndereco()}` : 'Link copiado. Quem abrir já pode te adicionar.'),
+  'share-friend-link': () => compartilharLink(`Me adiciona no NiteGR, meu número é #${S.me.id}:`, linkDeAmigo()),
   'edit-profile': () => openSettings('profile'),
-  'hide-steps': () => { safeSet(`dgr_passos_${S.me.id}`, '1'); renderHome(); },
+  'hide-steps': () => { safeSet(`dgr_passos_${S.me.id}`, '1'); renderHome(); renderSidebar(); },
+  'jogar': () => desafiarDialog(),
+  'combinar': () => combinarDialog(),
+  'ver-combinado': (el) => verCombinado(el),
+  'mais-composer': (el) => maisDoCompositor(el),
   'support-server': () => openServer('srv-geral'),
-  'read-rules': () => openChannel('ch-regras'),
+  'read-rules': () => lerRegras(),
+  'mural': () => openMural(),
   'accept-rules': (el) => aceitarRegras(el),
   'support-kind': (el) => openSupport({ kind: el.dataset.kind }),
   'mobile-menu': () => document.querySelector('.app')?.classList.toggle('sidebar-open')
@@ -598,6 +659,8 @@ function bindGlobalClicks() {
     if (user && !t.closest('.popover') && !t.closest('[data-no-profile]')) return openProfilePopover(user.dataset.user, user.getBoundingClientRect());
     const sp = t.closest('[data-spoiler]');
     if (sp && !sp.classList.contains('revealed')) return sp.classList.add('revealed');
+    const deFora = t.closest('[data-de-fora]');
+    if (deFora) { deForaLiberados.add(deFora.dataset.deFora); return renderMessages(); }
     const zoom = t.closest('[data-zoom]');
     if (zoom) return abrirFoto(zoom);
     const copyCode = t.closest('[data-copy-code]');
@@ -606,6 +669,7 @@ function bindGlobalClicks() {
   document.addEventListener('contextmenu', (e) => {
     const user = e.target.closest('[data-user]');
     if (user && !e.target.closest('.msg')) { e.preventDefault(); userContextMenu(user.dataset.user, e.clientX, e.clientY, !!e.target.closest('[data-voice-user]')); }
+    if (S.ready && e.target.closest('#side-body') && menuDaLinha(e.target, e.clientX, e.clientY)) e.preventDefault();
     const srvBtn = e.target.closest('[data-server]');
     if (srvBtn) { e.preventDefault(); const s = S.servers.find(x => x.id === srvBtn.dataset.server); if (s) serverMenu(srvBtn, s, e.clientX, e.clientY); }
   });
@@ -620,9 +684,9 @@ function bindGlobalClicks() {
 // Busca geral (Ctrl+K): conversas, servidores, canais e as ações mais usadas.
 function quickSwitcher() {
   if ($('#qs-input')) return;
-  const naoLidas = (cid) => S.unread.get(cid)?.count || 0;
+  const naoLidas = (cid) => novidades(cid).count;
   const items = [];
-  const dms = [...new Set([...(S.me.dms || []), ...S.me.friends])].filter(id => S.profiles[id]);
+  const dms = [...new Set([...(S.me.dms || []), ...S.me.friends])].filter(conhece);
   for (const id of dms) items.push({ label: prof(id).displayName, sub: `#${id}`, av: id, novas: naoLidas(dmChannelId(id)), go: () => openDM(id) });
   for (const g of S.groups) items.push({ label: g.name, sub: 'grupo', ic: 'users', novas: naoLidas(g.id), go: () => { S.view = 'home'; S.activeServerId = null; openChannel(g.id); } });
   for (const s of S.servers) items.push({ label: s.name, sub: 'servidor', ic: 'server', novas: 0, go: () => openServer(s.id) });
@@ -630,7 +694,7 @@ function quickSwitcher() {
   const acoes = [
     ['Adicionar amigo', 'user-plus', () => addFriendDialog()], ['Criar servidor', 'plus', () => createServerDialog()], ['Entrar com convite', 'link', () => joinServerDialog()],
     ['Mudar o tema', 'palette', () => openSettings('appearance')], ['Editar perfil', 'pencil', () => openSettings('profile')], ['Testar o microfone', 'mic', () => openSettings('voice')],
-    ['Falar com a equipe', 'hand', () => openSupport()], ['Loja', 'shopping-bag', () => openShop()], ['Planos GR', 'gem', () => openGR()], ['Configurações', 'settings', () => openSettings()]
+    ['Falar com a equipe', 'hand', () => openSupport()], ['Mural de ideias', 'sparkles', () => openMural()], ['Loja', 'shopping-bag', () => openShop()], ['Planos GR', 'gem', () => openGR()], ['Configurações', 'settings', () => openSettings()]
   ].map(([label, ic, go]) => ({ acao: true, label: traduzir(label), sub: traduzir('ação'), ic, novas: 0, go }));
   // sem nada digitado: o que tem mensagem nova, as últimas conversas e algumas ações
   const inicio = [...items.filter(i => i.novas), ...items.filter(i => !i.novas && !i.canal).slice(0, 5), ...acoes.slice(0, 4)].slice(0, 10);

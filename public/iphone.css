@@ -28,7 +28,7 @@ html.iphone *::-webkit-scrollbar { display: none; }
 html.iphone kbd { display: none; }
 
 /* ----- telas ----- */
-html.iphone .app { display: block; position: fixed; inset: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); height: auto; padding: 0; overflow: hidden; background: var(--bg1); }
+html.iphone .app { display: block; position: fixed; inset: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); height: auto; padding: 0; overflow: hidden; overflow: clip; background: var(--bg1); } /* clip: nem o foco num campo fora de vista empurra a tela para o lado */
 html.iphone .rail { position: absolute; inset: 0 0 auto; z-index: 2; height: calc(62px + var(--cima)); padding: var(--cima) 8px 0; gap: 4px; }
 html.iphone :is(#rail-busca, #rail-shop, #rail-gr, #rail-admin, #rail-help, .rail-sep, .rail-grow) { display: none; }
 html.iphone .rail-list { flex: 1; min-width: 0; padding: 8px 0; gap: 6px; }
@@ -62,6 +62,7 @@ html.iphone .side-item .pill-badge { min-width: 24px; height: 24px; border-radiu
 html.iphone .side-item.ch .pill-badge { margin-inline-end: 8px; }
 html.iphone .side-item.unread:not(.active):not(:has(.pill-badge))::after { width: 11px; height: 11px; margin-inline-end: 10px; }
 html.iphone .side-body .empty { padding-top: 24px; }
+html.iphone .side-body .passos { margin: 0 0 14px; padding: 12px 12px 14px 16px; background: var(--bg2); }
 html.iphone .voice-users { gap: 0; padding-inline-start: 40px; }
 html.iphone .voice-user { min-height: 44px; font-size: 1rem; }
 html.iphone .voice-user .avatar { --s: 28px !important; }
@@ -126,7 +127,7 @@ html.iphone .messages .msg.own:has(.edit-box):not(.system) .msg-body { width: 10
 html.iphone .composer-area { padding: 0 8px calc(6px + var(--baixo)); }
 html.iphone.teclado .composer-area { padding-bottom: 6px; }
 html.iphone .composer { gap: 0; padding: 5px; }
-html.iphone .composer > :is(label.tool, #btn-poll) { display: none; }
+html.iphone .composer > :is(label.tool, #btn-poll, #btn-combinar, #btn-jogar, #btn-mais) { display: none; }
 html.iphone .composer .tool { width: 44px; height: 44px; }
 html.iphone .composer :is(#btn-record, .send) { order: 1; }
 html.iphone .composer .tool.send { margin-inline-start: 2px; }
@@ -209,14 +210,12 @@ html.iphone[dir=rtl] .id-banner .id-number { text-align: right; }
 html.iphone .id-banner p { order: 0; flex: none; }
 html.iphone .id-banner .row { flex: none; margin-top: 6px; }
 html.iphone .id-banner .row .btn { flex: 1; }
-html.iphone .side-body .passos { margin: 26px 2px 0; background: var(--bg2); }
 /* cinco modelos: três em cima e dois embaixo, sem buraco */
 html.iphone .novo-servidor .modelos { grid-template-columns: repeat(6, 1fr); gap: 8px; }
 html.iphone .novo-servidor .modelo { grid-column: span 2; padding: 12px; }
 html.iphone .novo-servidor .modelo:nth-child(n+4) { grid-column: span 3; }
 html.iphone .sticky-foot { bottom: calc(-28px - var(--baixo)); flex-wrap: wrap; padding-bottom: calc(14px + var(--baixo)); }
 html.iphone .sticky-foot > .btn { flex: 1 0 auto; }
-html.iphone .compartilhar { margin: 10px 0 14px; }
 
 /* membros do servidor: nome e "…" na mesma linha, cargos embaixo */
 html.iphone .mm-row { grid-template-columns: minmax(0, 1fr) 44px; }
@@ -279,6 +278,8 @@ html.iphone .settings-nav .set-busca { display: block; margin-bottom: 10px; }
 html.iphone .set-achados:not(.hidden) { display: grid; gap: 4px; }
 html.iphone.sem-avisos :is(.switch-row:has(> span.muted.small), [data-ajuste="Avisos na área de trabalho"]) { display: none; }
 html.iphone .settings-nav .settings-user { display: flex; }
+html.iphone .settings-nav .set-busca { display: block; }
+html.iphone .settings-nav .set-achados:not(.hidden) { display: flex; }
 html.iphone .settings-nav .settings-user b { max-width: 60vw; }
 html.iphone .settings-nav .settings-tab { width: 100%; min-height: 54px; padding: 0 16px; gap: 16px; background: var(--bg3); color: var(--text); font-size: 1.08rem; }
 html.iphone .settings-nav .settings-tab.danger { margin-top: 14px; color: var(--danger); }
@@ -344,7 +345,9 @@ html.iphone .ch-volume input { height: 44px; }
 /* ----- avisos ----- */
 html.iphone .toasts { top: calc(var(--cima) + 8px); bottom: auto; left: 12px; right: 12px; }
 html.iphone .toast.out { transform: translateY(-6px); }
-html.iphone .conn-banner { top: calc(var(--cima) + 4px); width: max-content; border-radius: var(--r-pill); }
+/* abaixo da barra de cima: ali ficam voltar, buscar e ligar. Nas listas, logo acima das abas */
+html.iphone .conn-banner { top: calc(var(--topo) + var(--cima) + 60px + var(--barra)); width: max-content; border-radius: var(--r-pill); }
+html.iphone:not([data-tela="conversa"], .teclado) .conn-banner { top: auto; bottom: calc(var(--abas) + var(--barra) + 8px); }
 html.iphone .conn-banner button { min-height: 32px; }
 html.iphone .update-bar { top: calc(var(--cima) + 6px); left: 10px; right: 10px; max-width: none; transform: none; flex-wrap: wrap; }
 html.iphone .update-bar > span { flex: 1; min-width: 60%; }
@@ -401,3 +404,7 @@ html.iphone .auth .ghost-icon { width: 44px; height: 44px; }
 @media (max-height: 700px) {
   html.iphone .auth-art { height: calc(var(--cima) + 16.67vw); }
 }
+
+/* painel Hoje: o botão fica na mesma linha do título, e o menu Eu mostra quantas coisas esperam */
+html.iphone .hoje-espera > header h3 { flex: 1 1 40%; }
+html.iphone .menu:has(.folha-eu) kbd { display: inline-block; }

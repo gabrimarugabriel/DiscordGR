@@ -154,8 +154,12 @@ function upload(token, name, type, body, { chunked = false, hold = false } = {})
     const particular = [];
     for (const ch of [staff.id, 'dm:1:5']) for (const [e, d] of [['channel:open', {}], ['channel:history', { before: seg.id }], ['message:search', { query: 'conversa' }], ['message:pins', {}], ['message:context', { id: seg.id }],
       ['message:react', { messageId: seg.id, emoji: '👍' }], ['thread:send', { messageId: seg.id, content: 'oi' }], ['message:send', { content: 'oi' }]]) particular.push((await insist(m, e, { channelId: ch, ...d })).ok);
-    particular.push((await insist(m, 'message:forward', { fromChannelId: staff.id, messageId: seg.id, toChannelId: dm })).ok);
-    checks.canalPrivadoEDmAlheiaFechados = seg.ok && particular.every(x => !x);
+    // o destino é um canal do próprio Mau: só a origem fechada pode barrar
+    const { serverId: meuId } = await call(m, 'server:create', { name: 'Do Mau' });
+    const meu = (await call(m, 'auth:resume', { token: mau.token })).servers.find(s => s.id === meuId).channels.find(c => c.type === 'text').id;
+    const meuPode = (await call(m, 'message:send', { channelId: meu, content: 'aqui pode' })).ok;
+    particular.push((await insist(m, 'message:forward', { fromChannelId: staff.id, messageId: seg.id, toChannelId: meu })).ok);
+    checks.canalPrivadoEDmAlheiaFechados = seg.ok && meuPode && particular.every(x => !x);
     checks.canalPrivadoNaoAparece = !JSON.stringify(mau.servers).includes(staff.id);
 
     // ---------- suporte ----------
@@ -256,10 +260,23 @@ function upload(token, name, type, body, { chunked = false, hold = false } = {})
 
     // ---------- conversas em massa ----------
     const spam = await account('Vendedor');
-    for (let i = 0; i < 9; i++) await account('Gente' + i);
-    let abertas = 0;
-    for (let i = 1; i < Number(spam.id) + 10; i++) if (String(i) !== spam.id && (await insist(spam.s, 'message:send', { channelId: 'dm:' + [i, Number(spam.id)].sort((x, y) => x - y).join(':'), content: 'compre' })).ok) abertas++;
-    checks.conversaNovaTemLimite = abertas === 10;
+    const gente = [];
+    for (let i = 0; i < 12; i++) gente.push(await account('Gente' + i));
+    const espalhar = async () => {
+      let abertas = 0;
+      for (let i = 1; i < Number(spam.id) + 13; i++) if (String(i) !== spam.id && (await insist(spam.s, 'message:send', { channelId: 'dm:' + [i, Number(spam.id)].sort((x, y) => x - y).join(':'), content: 'compre' })).ok) abertas++;
+      return abertas;
+    };
+    checks.estranhoNaoAlcancaNinguem = await espalhar() === 0;
+    // num servidor com as 12 pessoas a mensagem passa, mas só para 10 conversas novas por hora
+    const feira = (await call(spam.s, 'server:create', { name: 'Feira' })).serverId;
+    const entrada = (await call(spam.s, 'invite:create', { serverId: feira })).code;
+    for (const g of gente) await call(g.s, 'server:join', { code: entrada });
+    checks.conversaNovaTemLimite = await espalhar() === 10;
+    for (let i = 0; i < 9; i++) gente.push(await account('Mais' + i));
+    let pedidos = 0, resposta;
+    for (const g of gente) { resposta = await insist(spam.s, 'friends:request', { id: g.id }); if (resposta.ok) pedidos++; }
+    checks.pedidosDeAmizadeTemLimite = gente.length === 21 && pedidos === 20 && !resposta.ok;
 
     checks.cabecalhos = await fetch(URL + '/').then(r => /script-src 'self'(;|$)/.test(r.headers.get('content-security-policy')) && r.headers.get('x-frame-options') === 'DENY' && !!r.headers.get('strict-transport-security'));
     checks.origemEstranhaSemCors = !(await fetch(URL + '/api/health', { headers: { Origin: 'https://malvado.example' } })).headers.get('access-control-allow-origin');

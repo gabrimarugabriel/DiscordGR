@@ -16,8 +16,8 @@ const SETTINGS_TABS = [
 // O que cada aba tem dentro, para a busca. O texto é o mesmo que aparece na tela.
 const AJUSTES = [
   ['profile', 'Trocar avatar', 'foto imagem'], ['profile', 'Trocar banner', 'capa'], ['profile', 'Nome de exibição', 'apelido'], ['profile', 'Sobre mim', 'bio'], ['profile', 'Status personalizado', ''], ['profile', 'Cores do cartão', ''],
-  ['security', 'Senha', 'trocar password'], ['security', 'Códigos de recuperação', 'esqueci'], ['security', 'Verificação em duas etapas', '2fa totp'], ['security', 'Aparelhos conectados', 'sessões sair'],
-  ['privacy', 'Quem pode te mandar pedido de amizade', ''], ['privacy', 'Bloqueados', ''],
+  ['security', 'Senha', 'trocar password'], ['security', 'Códigos de recuperação', 'esqueci'], ['security', 'Verificação em duas etapas', '2fa totp'], ['security', 'Aparelhos conectados', 'sessões sair'], ['security', 'Levar meus dados', 'baixar exportar cópia lgpd'], ['security', 'Apagar minha conta', 'excluir deletar encerrar lgpd'],
+  ['privacy', 'Quem pode te mandar mensagem', 'estranho conversa particular dm'], ['privacy', 'Quem pode te mandar pedido de amizade', ''], ['privacy', 'Imagens de outros sites', 'carregar link ip vídeo'], ['privacy', 'Bloqueados', ''],
   ['voice', 'Microfone', 'mic'], ['voice', 'Saída de áudio', 'fone caixa som'], ['voice', 'Teste do microfone', ''], ['voice', 'Supressão de ruído', 'barulho'], ['voice', 'Apertar para falar', 'ptt'], ['voice', 'Volume geral', ''], ['voice', 'Equalizador', ''], ['voice', 'Radar de áudio 3D', ''],
   ['appearance', 'Idioma', 'language lingua inglês espanhol'], ['appearance', 'Tema', 'claro escuro cor modo'], ['appearance', 'Cor de destaque', ''], ['appearance', 'Fonte', 'letra'], ['appearance', 'Tamanho do texto', 'letra grande zoom'], ['appearance', 'Fundo do chat', 'papel de parede'], ['appearance', 'Densidade das mensagens', 'compacto'], ['appearance', 'Estilo das mensagens', 'balões lista'], ['appearance', 'Cantos', ''], ['appearance', 'Efeitos', 'animação movimento'], ['appearance', 'Modo leve', 'lento travando pc fraco'],
   ['notifications', 'Avisos na área de trabalho', ''], ['notifications', 'Som de menção e mensagem direta', 'barulho'], ['notifications', 'Sons da chamada', 'call'], ['notifications', 'Volume dos avisos', ''],
@@ -209,7 +209,19 @@ function settingsSecurity(box) {
     <section class="set-sec">
       <div class="row between"><h3>Aparelhos conectados</h3><button class="btn sm danger" id="sec-revoke-all">Desconectar todos os outros</button></div>
       <div id="sec-sessions" class="sessions"><p class="muted small">Carregando…</p></div>
+    </section>
+    <section class="set-sec">
+      <h3>Levar meus dados</h3>
+      <p class="muted">Baixa um arquivo com seu perfil, seus ajustes, sua lista de amigos, as mensagens que você escreveu e seus pedidos de ajuda. O que as outras pessoas escreveram não vai junto. Dá para baixar uma vez por hora.</p>
+      <button class="btn" id="sec-dados">${icon('download', 16)} Baixar meus dados</button>
+    </section>
+    <section class="set-sec">
+      <h3>Apagar minha conta</h3>
+      ${me.isPlatformAdmin ? '<p class="muted">Contas da equipe do NiteGR não podem ser apagadas.</p>' : `<p class="muted">Você tem 7 dias para mudar de ideia. Depois disso não dá para recuperar a conta.</p>
+      <button class="btn danger" id="sec-apagar">${icon('trash-2', 16)} Apagar minha conta</button>`}
     </section>`;
+  $('#sec-dados').onclick = (e) => baixarMeusDados(e.currentTarget);
+  if ($('#sec-apagar')) $('#sec-apagar').onclick = apagarContaDialogo;
   let mode = 'fixed';
   $('#sec-copy').onclick = () => copyText(`#${me.id}`, 'ID copiado.');
   $$('#sec-mode .seg').forEach(b => b.onclick = () => { mode = b.dataset.mode; $$('#sec-mode .seg').forEach(x => x.classList.toggle('active', x === b)); $('#sec-new-field').classList.toggle('hidden', mode === 'temp'); });
@@ -226,8 +238,8 @@ function settingsSecurity(box) {
     const res = await rpc('security:recovery-codes', { current: $('#sec-codes-pw').value });
     if (!res.ok) return;
     $('#sec-codes-pw').value = '';
-    $('#sec-codes-out').innerHTML = `<div class="codes"><div class="code-grid">${res.codes.map(c => `<code>${esc(c)}</code>`).join('')}</div><button class="btn sm" id="sec-codes-dl">${icon('download', 15)} Baixar .txt</button></div>`;
-    $('#sec-codes-dl').onclick = () => download(`nitegr-codigos-${me.id}.txt`, `NiteGR — códigos de recuperação da conta #${me.id}\n\n${res.codes.join('\n')}`);
+    $('#sec-codes-out').innerHTML = `<div class="codes"><div class="code-grid">${res.codes.map(c => `<code>${esc(c)}</code>`).join('')}</div>${guardarCodigosHtml()}</div>`;
+    ligarGuardarCodigos($('#sec-codes-out'), `nitegr-codigos-${me.id}.txt`, `NiteGR — códigos de recuperação da conta #${me.id}\n\n${res.codes.join('\n')}`);
   };
   if (me.totpEnabled) {
     $('#totp-newcodes').onclick = async () => {
@@ -269,13 +281,20 @@ function settingsSecurity(box) {
   loadSessions();
 }
 
+// Copiar vem primeiro: no aplicativo do iPhone o arquivo baixado pode não aparecer em lugar nenhum.
+const guardarCodigosHtml = () => `<div class="row gap wrap"><button class="btn sm" data-codigos="copiar">${icon('copy', 15)} Copiar tudo</button><button class="btn sm" data-codigos="baixar">${icon('download', 15)} Baixar .txt</button></div>`;
+function ligarGuardarCodigos(raiz, arquivo, texto) {
+  $('[data-codigos="copiar"]', raiz).onclick = () => copyText(texto, 'Tudo copiado. Cole nas suas notas e guarde.');
+  $('[data-codigos="baixar"]', raiz).onclick = () => download(arquivo, texto);
+}
+
 function showTotpCodes(codes) {
   openModal({
     title: 'Códigos de recuperação 2FA', size: 'sm', dismissable: false,
     body: `<p class="muted">Guarde estes códigos em lugar seguro. Cada um funciona uma vez, no lugar do código do app.</p>
       <div class="codes"><div class="code-grid">${codes.map(c => `<code>${esc(c)}</code>`).join('')}</div>
-      <button class="btn sm" id="totp-dl">${icon('download', 15)} Baixar .txt</button></div>`,
-    onMount: (m) => m.el.querySelector('#totp-dl').onclick = () => download(`nitegr-2fa-${S.me.id}.txt`, `NiteGR — códigos 2FA da conta #${S.me.id}\n\n${codes.join('\n')}`),
+      ${guardarCodigosHtml()}</div>`,
+    onMount: (m) => ligarGuardarCodigos(m.el, `nitegr-2fa-${S.me.id}.txt`, `NiteGR — códigos 2FA da conta #${S.me.id}\n\n${codes.join('\n')}`),
     actions: [{ label: 'Guardei', kind: 'primary' }]
   });
 }
@@ -294,16 +313,76 @@ async function loadSessions() {
   box.querySelectorAll('[data-revoke]').forEach(b => b.onclick = async () => { await rpc('security:revoke', { id: b.dataset.revoke }); loadSessions(); });
 }
 
+async function baixarMeusDados(botao) {
+  botao.disabled = true;
+  try {
+    const r = await fetch(`${S.serverUrl}/api/minha-conta`, { headers: { Authorization: `Bearer ${S.token}` }, cache: 'no-store' });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Não foi possível baixar seus dados.');
+    if (await entregarArquivo(await r.blob(), `nitegr-meus-dados-${S.me.id}.json`, 'Seus dados estão prontos')) toast('Seus dados foram baixados.');
+  } catch (e) {
+    toast(e.name === 'TypeError' ? 'O download parou no meio. Tente de novo.' : e.message, 'error');
+  } finally { botao.disabled = false; }
+}
+
+function apagarContaDialogo() {
+  const me = S.me;
+  const meus = S.servers.filter(s => s.ownerId === me.id);
+  if (meus.length) return openModal({ title: 'Apagar minha conta', size: 'sm', body: `<p>Você é dono de servidores. Passe cada um para outra pessoa ou apague antes de continuar.</p><ul class="apagar-lista" data-nt>${meus.map(s => `<li>${esc(s.name)}</li>`).join('')}</ul>`, actions: [{ label: 'Entendi', kind: 'primary' }] });
+  openModal({
+    title: 'Apagar minha conta', cls: 'apagar-conta',
+    body: `<h3>O que é apagado</h3>
+      <ul class="apagar-lista"><li>Seu perfil, avatar, banner, ajustes e a sua entrada na conta</li><li>Amizades, pedidos, bloqueios e anotações</li><li>Sua participação em servidores e grupos, suas reações e seus votos</li><li>Cristais, itens e o plano GR, sem devolução</li><li>Seus pedidos de ajuda</li></ul>
+      <h3>O que fica</h3>
+      <ul class="apagar-lista"><li>Suas mensagens, com o nome Conta apagada, a não ser que você marque a opção abaixo</li><li>O que as outras pessoas escreveram ou repassaram, inclusive avisos antigos que citam seu nome</li><li>Pagamentos Pix, denúncias, registros da equipe e banimentos que ainda valem</li><li>Cópias de segurança antigas, até serem trocadas</li></ul>
+      <label class="check"><input type="checkbox" id="ap-msgs" /> Apagar também todas as mensagens e fotos que eu enviei</label>
+      <label class="field"><span>Senha</span><input type="password" id="ap-senha" autocomplete="current-password" maxlength="200" /></label>
+      ${me.totpEnabled ? '<label class="field"><span>Código 2FA</span><input id="ap-totp" autocomplete="one-time-code" maxlength="20" /></label>' : ''}
+      <label class="field"><span>Digite o número da sua conta (${esc(me.id)}) para confirmar</span><input id="ap-numero" inputmode="numeric" autocomplete="off" maxlength="12" /></label>
+      <p class="muted small">A conta é apagada daqui a 7 dias. Se você entrar de novo antes disso, o pedido é cancelado.</p>`,
+    actions: [{ label: 'Voltar' }, {
+      label: 'Apagar minha conta', kind: 'danger',
+      fn: async (m) => {
+        const v = (id) => m.el.querySelector(id)?.value.trim() || '';
+        if (v('#ap-numero').replace(/^#/, '') !== me.id) { toast('O número não é o da sua conta.', 'error'); return false; }
+        const res = await rpc('account:delete', { password: m.el.querySelector('#ap-senha').value, totp: v('#ap-totp'), apagarMensagens: m.el.querySelector('#ap-msgs').checked });
+        if (!res.ok) return false;
+        S.authTerminated = true;
+        leaveVoice({ silent: true });
+        clearToken();
+        chat.drafts = {}; saveDrafts();
+        openModal({ title: 'Pedido recebido', size: 'sm', dismissable: false, body: `<p>Sua conta será apagada em ${esc(new Date(res.apagarEm).toLocaleDateString(LOCAL))}. Se mudar de ideia, é só entrar de novo antes disso.</p>`, actions: [{ label: 'Entendi', kind: 'primary', fn: () => location.reload() }] });
+      }
+    }]
+  });
+}
+
 // ---------------- privacidade ----------------
 function settingsPrivacy(box) {
   const fr = S.me.settings?.friendRequests || 'everyone';
+  const fala = S.me.settings?.quemFala || 'servidores';
   box.innerHTML = `<h2>Privacidade</h2>
+    <section class="set-sec"><h3>Quem pode te mandar mensagem</h3>
+      <div class="radio-list">
+        ${[['amigos', 'Só amigos'], ['servidores', 'Amigos e quem está em um servidor comigo']].map(([v, l]) => `<label class="radio"><input type="radio" name="pv-fala" value="${v}" ${fala === v ? 'checked' : ''} /> ${l}</label>`).join('')}
+      </div>
+      <p class="muted small">O servidor de suporte não conta, porque todo mundo está nele. Quem você já respondeu continua podendo falar com você.</p></section>
     <section class="set-sec"><h3>Quem pode te mandar pedido de amizade</h3>
       <div class="radio-list">
         ${[['everyone', 'Qualquer pessoa com seu ID'], ['mutual', 'Só quem está em um servidor em comum'], ['none', 'Ninguém']].map(([v, l]) => `<label class="radio"><input type="radio" name="pv-fr" value="${v}" ${fr === v ? 'checked' : ''} /> ${l}</label>`).join('')}
       </div></section>
+    <section class="set-sec"><h3>Imagens de outros sites</h3>
+      <label class="switch-row"><span><b>Carregar imagens de outros sites</b><small class="muted">Quando alguém manda o link de uma imagem ou de um vídeo, o site de onde ela vem pode ver o endereço IP do seu aparelho. Desligado, só carrega quando você tocar.</small></span><input type="checkbox" class="switch" id="pv-fora" ${S.me.settings?.imagensDeFora !== false ? 'checked' : ''} /></label></section>
     <section class="set-sec"><h3>Bloqueados</h3><p class="muted">${S.me.blocked.length ? `Pessoas bloqueadas: ${S.me.blocked.length}.` : 'Você não bloqueou ninguém.'} <button class="link" id="pv-blocked">Ver lista</button></p></section>`;
   $$('input[name=pv-fr]').forEach(r => r.onchange = () => rpc('profile:update', { friendRequests: r.value }).then(x => x.ok && toast('Preferência salva.')));
+  $$('input[name=pv-fala]').forEach(r => r.onchange = () => rpc('profile:update', { quemFala: r.value }).then(x => x.ok && toast('Preferência salva.')));
+  $('#pv-fora').onchange = async (e) => {
+    const quer = e.target.checked, res = await rpc('profile:update', { imagensDeFora: quer });
+    if (!res.ok) { e.target.checked = !quer; return; }
+    S.me.settings = { ...S.me.settings, imagensDeFora: quer };
+    deForaLiberados.clear();
+    if (S.activeChannelId) renderMessages();
+    toast('Preferência salva.');
+  };
   $('#pv-blocked').onclick = () => { settingsModal?.close(); goHome('blocked'); };
 }
 
@@ -481,7 +560,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
 
 const THEMES = [['nite', 'Casa'], ['light', 'Azulejo'], ['ocean', 'Litoral'], ['sunset', 'Goiaba'], ['forest', 'Abacate'], ['rose', 'Açaí'], ['aurora', 'Piscina'], ['midnight', 'Breu']];
 const ACCENTS = ['#f5b82e', '#f0704a', '#f7b9b0', '#ee4f7b', '#c3da62', '#6cc4b4', '#7db5e3', '#cfaede'];
-const FONTS = [['inter', 'Hanken', 'Padrão'], ['grotesk', 'Gabarito', 'Redondinha e forte'], ['system', 'Do sistema', 'A mesma do Windows'], ['rounded', 'Arredondada', 'Mais suave'], ['mono', 'Monoespaçada', 'Letras de mesma largura'], ['readable', 'Leitura fácil', 'Letras bem distintas']];
+const FONTS = [['inter', 'Hanken', 'Padrão'], ['grotesk', 'Gabarito', 'Redondinha e forte'], ['system', 'Do sistema', 'A do seu aparelho'], ['rounded', 'Arredondada', 'Mais suave'], ['mono', 'Monoespaçada', 'Letras de mesma largura'], ['readable', 'Leitura fácil', 'Letras bem distintas']];
 const WALLPAPERS = [['none', 'Nenhum'], ['stars', 'Azulejo'], ['aurora', 'Calçadão'], ['grid', 'Caderno'], ['dots', 'Bolinhas']];
 const APPEARANCE_SEGS = {
   density: ['Densidade das mensagens', [['cozy', 'Confortável', 'Avatares e espaço'], ['compact', 'Compacta', 'Mais mensagens na tela']]],
@@ -512,7 +591,7 @@ function settingsAppearance(box) {
     ${Object.entries(APPEARANCE_SEGS).map(([name, [title, opts]]) => `<section class="set-sec"><h3>${title}</h3>
       <div class="segmented">${opts.map(([k, l, d]) => `<button class="seg ${a[name] === k ? 'active' : ''}" data-ap="${name}" data-v="${k}" aria-pressed="${a[name] === k}"><strong>${l}</strong><small>${d}</small></button>`).join('')}</div></section>`).join('')}
     <section class="set-sec">
-      <label class="switch-row"><span><b>Modo leve</b><small class="muted">Para PC mais fraco: desliga efeitos e fundo do chat de uma vez.</small></span><input type="checkbox" class="switch" id="ap-light" ${light ? 'checked' : ''} /></label>
+      <label class="switch-row"><span><b>Modo leve</b><small class="muted">Para aparelho mais lento: desliga efeitos e fundo do chat de uma vez.</small></span><input type="checkbox" class="switch" id="ap-light" ${light ? 'checked' : ''} /></label>
       <div class="row end"><button class="btn" id="ap-reset">${icon('undo-2', 15)} Restaurar padrão</button></div>
     </section>`;
   const change = (name, value) => {

@@ -1,6 +1,6 @@
 // Painel ADM da plataforma (IDs 1, 2 e 3 fixos + quem eles promoverem).
 const A = {
-  tab: 'users',
+  tab: 'hoje',
   query: '',
   users: [],
   inspectId: null,
@@ -19,6 +19,7 @@ const A = {
 let healthTimer = null; // monitor do banco no painel Plataforma
 
 const ADMIN_TABS = [
+  ['hoje', 'Hoje', 'sun'],
   ['support', 'Pedidos', 'message-circle'],
   ['users', 'Usuários', 'user-search'],
   ['bans', 'Banimentos', 'gavel'],
@@ -42,11 +43,22 @@ function renderAdmin() {
   </div>`;
   view.querySelectorAll('[data-atab]').forEach(b => b.onclick = () => { clearInterval(healthTimer); healthTimer = null; A.tab = b.dataset.atab; renderAdmin(); });
   const body = $('#adm-body');
-  ({ support: admSupport, users: admUsers, bans: admBans, shop: admShop, pix: admPix, team: admTeam, platform: admPlatform, log: admLog })[A.tab](body);
+  ({ hoje: admHoje, support: admSupport, users: admUsers, bans: admBans, shop: admShop, pix: admPix, team: admTeam, platform: admPlatform, log: admLog })[A.tab](body);
   hydrateIcons(view);
 }
 
-const admEvidenceUrl = (flagId) => `${S.serverUrl}/api/admin/evidence/${encodeURIComponent(flagId)}?t=${encodeURIComponent(S.token)}`;
+// A prova é pedida com a sessão no cabeçalho: no endereço ela ficaria no histórico e nos registros do servidor.
+function admCarregarProvas(box) {
+  box.querySelectorAll('img[data-prova]').forEach(async (img) => {
+    try {
+      const r = await fetch(`${S.serverUrl}/api/admin/evidence/${encodeURIComponent(img.dataset.prova)}`, { headers: { Authorization: `Bearer ${S.token}` }, cache: 'no-store' });
+      if (!r.ok) return;
+      const url = URL.createObjectURL(await r.blob());
+      img.onload = img.onerror = () => URL.revokeObjectURL(url); // depois de desenhada, a imagem não precisa mais do endereço
+      img.src = url;
+    } catch {}
+  });
+}
 const verdictLabel = (v) => (v === 'sexual' ? 'Conteúdo sexual' : v === 'gore' ? 'Gore / violência' : v);
 
 // ======================= USUÁRIOS =======================
@@ -231,6 +243,7 @@ function admActionsHtml(u) {
         <button class="btn sm" id="ac-resetpw">${icon('key-round', 14)} Gerar senha temporária</button>
         <button class="btn sm" id="ac-logout">${icon('log-out', 14)} Desconectar de todos os aparelhos</button>
       </div>
+      <p class="muted small">Pediram uma senha nova para esta conta? Só gere se tiver certeza de que é a pessoa.</p>
     </article>
     <article class="adm-card">
       <header>${icon('package', 17)}<h3>Itens</h3><span class="muted small">${u.inventory.length} no inventário</span></header>
@@ -395,11 +408,12 @@ async function admBans(body) {
         <div class="row gap wrap">${b.auto ? `<span class="pill red">${icon('shield-alert', 11)} automático</span>` : ''}<span class="pill">${esc(admBanScope(b))}</span><span class="pill">${b.expiresAt ? 'até ' + esc(fmtStamp(b.expiresAt)) : 'permanente'}</span>${b.activeNow ? '' : '<span class="pill">encerrado</span>'}</div>
         <p>${esc(b.reason)}</p>
         <small class="muted">por ${esc(b.byName)} · ${esc(fmtStamp(b.createdAt))}${b.liftedAt ? ` · removido ${esc(fmtStamp(b.liftedAt))}` : ''}</small>
-        ${b.flag ? `<div class="evidence"><button class="evid" data-evid="${esc(b.flag.id)}" title="Clique para ver"><img src="${esc(admEvidenceUrl(b.flag.id))}" alt="" /><span>${icon('eye', 14)} Ver prova</span></button>
+        ${b.flag ? `<div class="evidence"><button class="evid" data-evid="${esc(b.flag.id)}" title="Clique para ver"><img data-prova="${esc(b.flag.id)}" alt="" /><span>${icon('eye', 14)} Ver prova</span></button>
           <small class="muted">${esc(verdictLabel(b.flag.verdict))} · sexual ${b.flag.scores.sexual != null ? Math.round(b.flag.scores.sexual * 100) + '%' : '—'} · gore ${b.flag.scores.gore != null ? Math.round(b.flag.scores.gore * 100) + '%' : '—'}</small></div>` : ''}
       </div>
       <div class="ban-acts">${b.uid ? `<button class="btn sm" data-insp="${esc(b.uid)}">Inspecionar</button>` : ''}${b.activeNow ? `<button class="btn sm primary" data-unban="${esc(b.id)}">Remover ban</button>` : ''}</div>
     </article>`).join('');
+  admCarregarProvas(box);
   box.querySelectorAll('[data-evid]').forEach(b => b.onclick = () => b.classList.toggle('show'));
   box.querySelectorAll('[data-unban]').forEach(b => b.onclick = async () => {
     if (!(await confirmDialog('Remover banimento', 'A pessoa poderá entrar de novo na hora.', { ok: 'Remover ban' }))) return;
@@ -615,7 +629,7 @@ async function admPlatform(body) {
       <article class="adm-card">
         <header>${icon('shield-alert', 17)}<h3>Imagens bloqueadas recentemente</h3></header>
         <div class="flag-list">${res.flags.length ? res.flags.map(f => `<div class="flag-row">
-          <button class="evid sm" data-evid title="Clique para ver"><img src="${esc(admEvidenceUrl(f.id))}" alt="" /><span>${icon('eye', 13)}</span></button>
+          <button class="evid sm" data-evid title="Clique para ver"><img data-prova="${esc(f.id)}" alt="" /><span>${icon('eye', 13)}</span></button>
           <div><b>${esc(f.userName)}</b> <small class="muted">#${esc(f.uid)}</small><br><small class="muted">${esc(verdictLabel(f.verdict))} · ${esc(f.kind)} · ${esc(fmtStamp(f.createdAt))}${f.banActive ? ' · banido' : ''}</small></div>
           <button class="btn sm" data-insp="${esc(f.uid)}">Inspecionar</button></div>`).join('') : '<p class="muted small">Nada bloqueado até agora.</p>'}</div>
       </article>
@@ -641,6 +655,7 @@ async function admPlatform(body) {
     $(id).onclick = async () => { if (await baixarBackup($(id), completo) && A.tab === 'platform') renderAdmin(); };
   }
   if ($('#db-restaurar')) $('#db-restaurar').onclick = () => abrirRestauracao();
+  admCarregarProvas(body);
   body.querySelectorAll('[data-evid]').forEach(b => b.onclick = () => b.classList.toggle('show'));
   body.querySelectorAll('[data-insp]').forEach(b => b.onclick = () => admInspect(b.dataset.insp));
   watchDatabaseHealth();
@@ -680,6 +695,7 @@ async function admTeam(body) {
     const run = async () => {
       const id = input.value.replace(/\D/g, '');
       if (!id) return toast('Coloque o ID do usuário.', 'error');
+      await comPerfil(id);
       const known = S.profiles[id]?.displayName;
       if (await admPromote(id, known)) renderAdmin();
     };

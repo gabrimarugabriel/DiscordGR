@@ -136,6 +136,51 @@ async function account(name) {
     await call(b, 'member:kick', { serverId: srv, targetId: rui.id });
     checks.expulsoNaoVoltaPeloId = !(await call(r, 'server:join', { code: srv })).ok;
 
+    // ---------- quem pode começar uma conversa ----------
+    const dmDe = (x, y) => 'dm:' + [x.id, y.id].sort((p, q) => p - q).join(':');
+    const falar = (x, y, content = 'oi') => call(x.s, 'message:send', { channelId: dmDe(x, y), content });
+    const barrou = (x) => x.ok === false && x.precisaAmizade === true;
+    // Bia e Rui só têm em comum o servidor de suporte
+    checks.estranhoNaoCaiNoPapo = barrou(await falar(rui, bia)) && barrou(await call(r, 'dm:open', { id: bia.id }));
+    const doRui = (await call(r, 'server:create', { name: 'Do Rui' })).serverId;
+    const canalDoRui = (await call(r, 'auth:resume', { token: rui.token })).servers.find(x => x.id === doRui).channels.find(c => c.type === 'text').id;
+    const levar = await call(r, 'message:send', { channelId: canalDoRui, content: 'para levar' });
+    checks.encaminharSegueARegra = levar.ok && barrou(await call(r, 'message:forward', { fromChannelId: canalDoRui, messageId: levar.id, toChannelId: dmDe(rui, bia) }));
+    await call(b, 'profile:update', { friendRequests: 'mutual' });
+    checks.suporteNaoContaNoPedido = !(await call(r, 'friends:request', { id: bia.id })).ok;
+    await call(b, 'profile:update', { friendRequests: 'everyone', quemFala: 'qualquer coisa' });
+    // um servidor de verdade em comum abre a porta, até a Bia escolher "só amigos"
+    const nova = (await call(b, 'invite:create', { serverId: srv })).code;
+    await call(r, 'server:join', { code: nova });
+    const primeira = await falar(rui, bia, 'vi você no servidor');
+    checks.servidorEmComumPassa = primeira.ok && (await call(r, 'dm:open', { id: bia.id })).ok;
+    await call(b, 'profile:update', { quemFala: 'amigos' });
+    checks.escolhaFicaGuardada = (await call(b, 'auth:resume', { token: bia.token })).me.settings.quemFala === 'amigos';
+    checks.soAmigosBarra = barrou(await falar(rui, bia)) && barrou(await call(r, 'message:edit', { channelId: dmDe(rui, bia), messageId: primeira.id, content: 'mudei' }))
+      && barrou(await call(r, 'thread:send', { channelId: dmDe(rui, bia), messageId: primeira.id, content: 'no tópico' }));
+    checks.conversaAntigaContinuaLegivel = (await call(r, 'dm:open', { id: bia.id })).ok && (await call(r, 'channel:open', { channelId: dmDe(rui, bia) })).messages.some(m => m.id === primeira.id);
+    checks.respostaAbreAPorta = (await falar(bia, rui, 'oi, Rui')).ok && (await falar(rui, bia, 'que bom')).ok;
+    checks.ligacaoContinuaSoParaAmigos = !(await call(r, 'call:start', { id: bia.id })).ok;
+    // ADM fala com qualquer pessoa, e quem recebeu pode responder
+    checks.admSempreFala = (await falar(adm, bia, 'aviso da equipe')).ok && (await falar(bia, adm, 'entendi')).ok;
+    // amigos conversam mesmo com "só amigos" e sem servidor em comum
+    const leo = await account('Leo');
+    await call(leo.s, 'profile:update', { quemFala: 'amigos' });
+    checks.antesDaAmizade = barrou(await falar(bia, leo));
+    await call(b, 'friends:request', { id: leo.id });
+    await call(leo.s, 'friends:accept', { id: bia.id });
+    checks.amigosConversam = (await falar(bia, leo)).ok && (await falar(leo, bia)).ok;
+
+    // ---------- perfis: ao entrar chegam só as pessoas próximas ----------
+    const entrar = (x, extra) => call(x.s, 'auth:resume', { token: x.token, ...extra });
+    const todosPerfis = Object.keys((await entrar(leo)).profiles), perto = Object.keys((await entrar(leo, { perfis: 'aos-poucos' })).profiles);
+    checks.appAntigoRecebeTodos = [adm, ana, bia, rui, leo].every(x => todosPerfis.includes(x.id));
+    checks.appNovoRecebeSoOsProximos = perto.includes(bia.id) && perto.includes(leo.id) && perto.includes(adm.id) && !perto.includes(rui.id);
+    const buscado = await call(leo.s, 'profiles:get', { ids: [rui.id, '99999', '__proto__', { a: 1 }, null] });
+    checks.perfilBuscadoNaHora = buscado.ok && Object.keys(buscado.profiles).join() === rui.id && buscado.profiles[rui.id].displayName === 'Rui' && !('ips' in buscado.profiles[rui.id]);
+    checks.perfisTortosNaoQuebram = (await call(leo.s, 'profiles:get', { ids: 'x' })).ok && (await call(leo.s, 'profiles:get')).ok;
+    leo.s.close();
+
     // ---------- entrada ----------
     const bad = await connect('3.2.0');
     let locked = 0;

@@ -24,11 +24,12 @@ if (document.documentElement.classList.contains('iphone')) (() => {
       b.querySelector('.pill-badge')?.remove();
     });
     let novas = 0;
-    for (const [canal, u] of S.unread) if (canal !== S.activeChannelId) novas += Number(u?.count ?? u) || 0;
+    for (const canal of S.unread.keys()) if (canal !== S.activeChannelId) novas += novidades(canal).count;
     const pedidos = (S.me?.incoming || []).length;
     const selo = (aba, n) => { if (n) abas.querySelector(`[data-aba="${aba}"]`).insertAdjacentHTML('beforeend', `<span class="pill-badge">${n > 99 ? '99+' : n}</span>`); };
     selo('conversas', novas);
     selo('amigos', pedidos);
+    selo('eu', numeroAdm());
   }
   function irPara(tela) {
     clearTimeout(saindo);
@@ -95,15 +96,12 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     const secao = corpo.querySelector('.side-section');
     if (secao) secao.after(...corpo.querySelectorAll('.side-item.dm.unread'));
     const vazio = corpo.querySelector('.side-empty');
-    if (vazio) vazio.outerHTML = emptyState('users', 'Nenhuma conversa ainda', S.me.friends.length ? 'Escolha um amigo e mande um oi.' : 'Adicione um amigo pelo número dele ou entre num servidor.',
-      S.me.friends.length ? `<button class="btn primary" data-act="home">${icon('users', 16)} Ver todos os amigos</button>` : `<button class="btn primary" data-act="add-friend">${icon('user-plus', 16)} Adicionar amigo</button>`);
-    // quem chegou agora cai nesta tela: os primeiros passos não podem ficar só na aba Amigos
+    if (vazio) vazio.outerHTML = emptyState('users', 'Nenhuma conversa ainda', 'Mande o seu link para alguém ou adicione um amigo pelo número.', `<button class="btn primary" data-act="${podeCompartilhar() ? 'share-friend-link' : 'copy-friend-link'}">${icon('link', 16)} Mandar meu link</button><button class="btn" data-act="add-friend">${icon('user-plus', 16)} Adicionar amigo</button>`);
+    // esta é a primeira tela no iPhone: os primeiros passos só na aba Amigos passariam em branco
     corpo.querySelector('.passos')?.remove();
-    if (corpo.querySelector('.empty')) corpo.insertAdjacentHTML('beforeend', primeirosPassos());
+    secao?.insertAdjacentHTML('beforebegin', primeirosPassos());
     return r;
   };
-  const esconderPassos = ACTIONS['hide-steps'];
-  ACTIONS['hide-steps'] = (...a) => { esconderPassos(...a); renderSidebar(); };
   // No topo da conversa só cabem dois botões sem espremer o nome: o resto vai para uma folha.
   renderTopbar = function (...a) {
     const r = topo(...a), acoes = S.activeChannelId && $('#topbar .tb-actions');
@@ -118,7 +116,8 @@ if (document.documentElement.classList.contains('iphone')) (() => {
       assunto && { html: `<p class="folha-assunto">${esc(assunto)}</p>` },
       info.kind === 'dm' ? { label: 'Ver perfil', icon: 'circle-user-round', fn: () => togglePanel('profile') } : { label: 'Membros', icon: 'users', fn: () => togglePanel('members') },
       { label: 'Mensagens fixadas', icon: 'pin', fn: () => togglePanel('pins') },
-      info.kind === 'server' && { label: 'Convidar pessoas', icon: 'user-plus', fn: () => inviteDialog(info.srv) },
+      info.kind !== 'group' && itemDeSilencio(S.activeChannelId),
+      info.kind === 'server' && info.srv.id !== 'srv-geral' && { label: 'Convidar pessoas', icon: 'user-plus', fn: () => inviteDialog(info.srv) },
       info.kind === 'group' && { label: 'Opções do grupo', icon: 'settings', fn: () => groupMenu(el) }
     ]);
   };
@@ -188,7 +187,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
       { label: 'Editar perfil', icon: 'pencil', fn: () => openSettings('profile') },
       { label: 'Copiar meu ID', icon: 'copy', fn: () => copyText(`#${S.me.id}`, 'ID copiado.') },
       { label: 'Falar com a equipe', icon: 'hand', fn: () => openSupport() },
-      S.me.isPlatformAdmin && { label: 'Painel ADM', icon: 'diamond', fn: () => openAdmin() },
+      S.me.isPlatformAdmin && { label: 'Painel ADM', icon: 'diamond', hint: numeroAdm() || '', fn: () => openAdmin() },
       { label: 'Configurações', icon: 'settings', fn: () => openSettings() }
     ]);
   }
@@ -247,21 +246,6 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     linha.onclick = (e) => { const b = e.target.closest('button'); if (b) { closeMenu(); reactTo(msg, b.textContent); } };
     openMenuEl.querySelector('.puxador').after(linha);
   };
-  // segurar uma conversa ou um canal abre o que no PC fica nos botões que aparecem com o mouse
-  document.addEventListener('contextmenu', (e) => {
-    const lido = (id) => S.unread.has(id) && { label: 'Marcar como lida', icon: 'check', fn: () => { S.unread.delete(id); renderLists(); } };
-    const dm = e.target.closest('[data-open-dm]')?.dataset.openDm;
-    const grupo = e.target.closest('[data-open-group]')?.dataset.openGroup;
-    const canal = e.target.closest('[data-channel-open]')?.dataset.channelOpen;
-    let itens = null;
-    if (dm) itens = [lido(dmChannelId(dm)), { label: 'Ver perfil', icon: 'circle-user-round', fn: () => openProfilePopover(dm, app.getBoundingClientRect()) }, { label: 'Fechar conversa', icon: 'x', fn: () => rpc('dm:close', { id: dm }) }];
-    else if (grupo) itens = [lido(grupo), { label: 'Abrir', icon: 'messages-square', fn: () => { S.view = 'home'; S.activeServerId = null; openChannel(grupo); } }];
-    else if (canal) itens = [lido(canal), canI('MANAGE_CHANNELS') && { label: 'Editar canal', icon: 'settings', fn: () => channelDialog(activeServer(), canal) }];
-    itens = itens?.filter(Boolean);
-    if (!itens?.length) return;
-    e.preventDefault();
-    openMenu(0, 0, itens);
-  });
 
   // ---------- janelas ----------
   // Configurações: primeiro a lista de assuntos, depois o assunto em tela cheia, com voltar.
@@ -319,15 +303,6 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     }, { passive: false });
     palco.addEventListener('touchend', () => { pinca = null; });
   };
-  // convite: a folha de compartilhar do iPhone manda direto para qualquer app de conversa
-  const convidar = inviteDialog;
-  inviteDialog = async function (...a) {
-    await convidar(...a);
-    const link = $('#inv-link');
-    if (!link || !navigator.share) return;
-    link.closest('.link-row').insertAdjacentHTML('afterend', `<button type="button" class="btn wide compartilhar">${icon('forward', 16)} Compartilhar</button>`);
-    $('.compartilhar').onclick = () => navigator.share({ url: link.value }).catch(() => {});
-  };
   // dentro do app o iPhone não tem avisos de página: a opção morta some das configurações
   html.classList.toggle('sem-avisos', !('Notification' in window));
   // fora da página o iPhone às vezes esquece de avisar que o arquivo foi escolhido
@@ -357,6 +332,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     { label: 'Foto ou vídeo', icon: 'image', fn: () => escolher('image/*,video/*') },
     { label: 'Arquivo', icon: 'file', fn: () => escolher('') },
     { label: 'Enquete', icon: 'chart-column', fn: () => pollDialog() },
+    ...opcoesDoCompositor(),
     { label: 'Mensagem de voz', icon: 'mic', fn: () => toggleVoiceRecording() }
   ]);
   // tocar nos botões do compositor não fecha o teclado

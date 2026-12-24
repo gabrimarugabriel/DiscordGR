@@ -14,6 +14,7 @@
   <!-- antes do CSS: aplica tema, fonte e fundo salvos sem piscar -->
   <script src="js/boot-guard.js?v=4000"></script>
   <link rel="stylesheet" href="style.css?v=4000" />
+  <link rel="stylesheet" href="cartoes.css?v=4000" />
   <link rel="stylesheet" href="iphone.css?v=4000" />
 </head>
 <body>
@@ -46,7 +47,7 @@
         <label class="check"><input id="login-remember" type="checkbox" checked /> Manter conectado neste aparelho</label>
         <p class="auth-erro" role="alert"></p>
         <button class="btn primary wide" type="submit">Entrar</button>
-        <div class="auth-links"><button type="button" class="link" data-auth-go="recover">Esqueci a senha</button></div>
+        <div class="auth-links"><button type="button" class="link" data-auth-go="recover">Esqueci a senha</button><button type="button" class="link" data-ajuda>Não consigo entrar</button><button type="button" class="link hidden" id="ver-ajuda">Ver resposta da equipe</button></div>
         <div class="auth-novo"><span>Primeira vez aqui?</span><button type="button" class="btn wide" data-auth-go="register">Criar conta</button></div>
       </form>
 
@@ -81,6 +82,7 @@
         </div>
         <label class="field" id="rec-pw-field"><span>Senha nova</span><input id="rec-password" type="password" autocomplete="new-password" /></label>
         <button class="btn primary wide" type="submit">Trocar senha e entrar</button>
+        <div class="auth-links"><button type="button" class="link" data-ajuda>Não tenho os códigos</button></div>
         <div class="auth-links"><button type="button" class="link" data-auth-go="login">Voltar</button></div>
       </form>
 
@@ -146,9 +148,12 @@
             <div id="outbox-bar" class="outbox-bar hidden" role="status" aria-live="polite"></div>
             <div id="autocomplete" class="autocomplete hidden"></div>
             <form id="composer" class="composer">
-              <label class="tool" title="Anexar arquivo (até 10 MB)"><span data-icon="paperclip" data-size="19"></span><input id="file-input" type="file" multiple hidden /></label>
+              <label class="tool" title="Anexar arquivo (até 10 MB)"><span data-icon="paperclip" data-size="19"></span><input id="file-input" type="file" multiple aria-label="Anexar arquivo" /></label>
               <textarea id="composer-input" rows="1" placeholder="Mensagem" autocomplete="off"></textarea>
               <button type="button" class="tool" id="btn-poll" title="Enquete" data-icon="chart-column" data-size="19"></button>
+              <button type="button" class="tool" id="btn-combinar" data-act="combinar" title="Combinar dia e hora" data-icon="calendar" data-size="19"></button>
+              <button type="button" class="tool" id="btn-jogar" data-act="jogar" title="Jogar Ligue Quatro" data-icon="gamepad-2" data-size="19"></button>
+              <button type="button" class="tool" id="btn-mais" data-act="mais-composer" title="Mais opções" data-icon="plus" data-size="20"></button>
               <button type="button" class="tool" id="btn-record" title="Mensagem de voz" data-icon="audio-lines" data-size="19"></button>
               <button type="button" class="tool" id="btn-emoji" title="Emojis e figurinhas" data-icon="smile" data-size="19"></button>
               <button type="submit" class="tool send" title="Enviar" data-icon="send" data-size="18"></button>
@@ -182,7 +187,10 @@
   <script src="js/audio-engine.js?v=4000"></script>
   <script src="js/auth.js?v=4000"></script>
   <script src="js/chat.js?v=4000"></script>
+  <script src="js/combinados.js?v=4000"></script>
+  <script src="js/jogos.js?v=4000"></script>
   <script src="js/social.js?v=4000"></script>
+  <script src="js/avisos.js?v=4000"></script>
   <script src="js/voice.js?v=4000"></script>
   <script src="js/chamada.js?v=4000"></script>
   <script src="js/shop.js?v=4000"></script>
@@ -190,7 +198,10 @@
   <script src="js/admin.js?v=4000"></script>
   <script src="js/platform-admin.js?v=4000"></script>
   <script src="js/restaurar.js?v=4000"></script>
+  <script src="js/hoje.js?v=4000"></script>
+  <script src="js/visitante.js?v=4000"></script>
   <script src="js/suporte.js?v=4000"></script>
+  <script src="js/mural.js?v=4000"></script>
   <script src="js/main.js?v=4000"></script>
   <script src="js/iphone.js?v=4000"></script>
 </body>

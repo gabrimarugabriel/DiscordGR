@@ -37,6 +37,7 @@ function createServerDialog(modelo = 'amigos') {
   openModal({
     title: 'Criar servidor', size: 'md', cls: 'novo-servidor',
     body: `<p class="muted">Um lugar seu, com salas de texto e de voz. Escolha o jeito dele e mude o que quiser depois.</p>
+      <button type="button" class="link small tenho-convite" id="ns-convite">${icon('link', 15)} Tenho um convite</button>
       <div class="modelos" role="radiogroup" aria-label="Modelo do servidor">${Object.entries(MODELOS_DE_SERVIDOR).map(([k, [nome, ic, desc]]) =>
         `<button type="button" class="modelo m-${k}" role="radio" data-modelo="${k}">${icon(ic, 22)}<b>${nome}</b><small>${desc}</small></button>`).join('')}</div>
       <div class="modelo-salas" id="ns-salas" aria-live="polite"></div>
@@ -48,6 +49,7 @@ function createServerDialog(modelo = 'amigos') {
         m.el.querySelector('#ns-salas').innerHTML = `<span class="muted small">Já vem com</span>${MODELOS_DE_SERVIDOR[k][3].map(([type, nome]) => `<span class="sala">${icon(channelIcon({ type }), 14)}<span>${nome}</span></span>`).join('')}`;
       };
       m.el.querySelectorAll('[data-modelo]').forEach(b => b.onclick = () => escolher(b.dataset.modelo));
+      m.el.querySelector('#ns-convite').onclick = () => { m.close(); joinServerDialog(); };
       m.el.querySelector('#ns-name').onkeydown = (e) => { if (e.key === 'Enter') m.el.querySelector('[data-modal-action="1"]').click(); };
       escolher(MODELOS_DE_SERVIDOR[modelo] ? modelo : 'amigos');
     },
@@ -62,8 +64,22 @@ function createServerDialog(modelo = 'amigos') {
 }
 
 // ---------------- convites ----------------
-const linkDoConvite = (code) => `${S.serverUrl}/?convite=${code}`;
-const linkDeAmigo = () => `${S.serverUrl}/?amigo=${S.me.id}`;
+const linkDoConvite = (code) => `${S.serverUrl}/convite/${code}`;
+const linkDeAmigo = () => `${S.serverUrl}/amigo/${S.me.id}`;
+// Quem roda o servidor no próprio PC mandaria um link que não abre para mais ninguém.
+function avisoDoEndereco() {
+  const h = new URL(S.serverUrl).hostname;
+  if (/^(localhost|.*\.localhost|127\..*|\[::1\])$/.test(h)) return 'Este endereço só abre neste computador.';
+  if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)) return 'Este endereço só abre para quem está na mesma rede que você.';
+  return '';
+}
+const avisoDoEnderecoHtml = () => (avisoDoEndereco() ? `<p class="aviso-endereco">${icon('triangle-alert', 16)}<span>${avisoDoEndereco()}</span></p>` : '');
+// A folha de compartilhar do aparelho; onde ela não existe, o botão nem aparece.
+const podeCompartilhar = () => typeof navigator.share === 'function';
+async function compartilharLink(text, url) {
+  try { await navigator.share({ title: 'NiteGR', text: traduzir(text), url }); }
+  catch (e) { if (e.name !== 'AbortError') copyText(url, 'Link copiado. Agora é só colar na conversa.'); }
+}
 
 function conviteHtml(i) {
   return `<div class="convite-card"><div class="avatar" style="--s:52px;--tint:${tintFor(i.serverId)}">${i.icon ? `<img src="${esc(asset(i.icon))}" alt="" />` : `<span>${esc(initials(i.name))}</span>`}</div>
@@ -109,12 +125,16 @@ async function inviteDialog(srv, { novo = false } = {}) {
     title: novo ? 'Servidor pronto. Chame a galera' : `Convidar para ${srv.name}`, size: 'sm',
     body: `<p class="muted">Quem abrir este link entra com um clique. Se a pessoa não tiver conta, ela cria na hora.</p>
       <div class="link-row"><input id="inv-link" readonly data-nt value="${esc(link)}" aria-label="Link do convite" /><button class="btn primary" id="inv-copy">${icon('copy', 16)} Copiar link</button></div>
+      ${podeCompartilhar() ? `<button class="btn wide" id="inv-share">${icon('send', 16)} Compartilhar</button>` : ''}
+      ${avisoDoEnderecoHtml()}
       <p class="muted small convite-codigo"><span>Ou passe só o código:</span> <button class="id-chip" id="inv-code" title="Copiar código" data-nt>${esc(res.code)} ${icon('copy', 12)}</button></p>
       ${S.me.friends.length ? `<div class="field"><span>Mandar para um amigo</span><div class="pick-list">${fora.map(f => `<div class="pick-item">${avatarHtml(f, 30, { status: true })}<span class="uname">${esc(prof(f).displayName)}</span><button class="btn sm" data-inv-to="${esc(f)}">Enviar</button></div>`).join('') || '<p class="muted small">Todos os seus amigos já estão aqui.</p>'}</div></div>` : ''}`,
     onMount: (m) => {
       const campo = m.el.querySelector('#inv-link'), copiar = m.el.querySelector('#inv-copy');
       campo.onclick = () => campo.select();
       copiar.onclick = () => copyText(link, 'Link copiado. Agora é só colar na conversa.');
+      const mandar = m.el.querySelector('#inv-share');
+      if (mandar) mandar.onclick = () => compartilharLink(`Entra no ${srv.name} comigo no NiteGR:`, link);
       setTimeout(() => copiar.focus(), 60);
       m.el.querySelector('#inv-code').onclick = () => copyText(res.code, 'Código copiado.');
       m.el.querySelectorAll('[data-inv-to]').forEach(b => b.onclick = async () => {
@@ -132,10 +152,11 @@ function serverMenu(el, srv = activeServer(), x, y) {
   const r = el.getBoundingClientRect();
   const owner = srv.ownerId === S.me.id;
   const items = [
-    { label: 'Convidar pessoas', icon: 'user-plus', fn: () => inviteDialog(srv) },
+    srv.id !== 'srv-geral' && { label: 'Convidar pessoas', icon: 'user-plus', fn: () => inviteDialog(srv) }, // no suporte todo mundo já está
     (canI('MANAGE_SERVER', srv) || canI('MANAGE_ROLES', srv) || canI('BAN_MEMBERS', srv) || canI('KICK_MEMBERS', srv)) && { label: 'Configurações do servidor', icon: 'settings', fn: () => openServerSettings(srv.id) },
     canI('MANAGE_CHANNELS', srv) && { label: 'Criar canal', icon: 'plus', fn: () => channelDialog(srv, null, 'text') },
     { label: 'Marcar tudo como lido', icon: 'check', fn: () => { for (const [cid, u] of S.unread) if (u.serverId === srv.id) S.unread.delete(cid); rpc('channel:read', { serverId: srv.id }, { silent: true }); renderAll(); } },
+    itemDeSilencio(srv.id, x ?? r.left + 8, y ?? r.bottom + 6),
     !owner && srv.id !== 'srv-geral' && '-',
     !owner && srv.id !== 'srv-geral' && { label: 'Sair do servidor', icon: 'log-out', danger: true, fn: async () => { if (await confirmDialog('Sair do servidor', `Sair de "${srv.name}"? Você só volta com um convite.`, { ok: 'Sair', danger: true })) rpc('server:leave', { serverId: srv.id }); } }
   ];
@@ -392,5 +413,5 @@ function ssReports(box, srv) {
 }
 
 function ssAudit(box, srv) {
-  box.innerHTML = `<h2>Registro de ações</h2><div class="audit">${srv.auditLog.length ? srv.auditLog.map(a => `<div class="audit-row">${a.actorId && S.profiles[a.actorId] ? avatarHtml(a.actorId, 26) : `<div class="avatar" style="--s:26px">${icon('sparkle', 13)}</div>`}<span><b>${esc(a.actorId ? prof(a.actorId).displayName : a.actorName)}</b> ${esc(a.action.charAt(0).toLowerCase() + a.action.slice(1))}</span><small class="muted">${esc(fmtStamp(a.createdAt))}</small></div>`).join('') : '<p class="muted">Nada registrado ainda.</p>'}</div>`;
+  box.innerHTML = `<h2>Registro de ações</h2><div class="audit">${srv.auditLog.length ? srv.auditLog.map(a => `<div class="audit-row">${a.actorId && conhece(a.actorId) ? avatarHtml(a.actorId, 26) : `<div class="avatar" style="--s:26px">${icon('sparkle', 13)}</div>`}<span><b>${esc(a.actorId ? prof(a.actorId).displayName : a.actorName)}</b> ${esc(a.action.charAt(0).toLowerCase() + a.action.slice(1))}</span><small class="muted">${esc(fmtStamp(a.createdAt))}</small></div>`).join('') : '<p class="muted">Nada registrado ainda.</p>'}</div>`;
 }

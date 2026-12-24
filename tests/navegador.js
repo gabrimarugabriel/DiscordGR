@@ -57,7 +57,9 @@ async function abrirNavegador() {
   const perfil = fs.mkdtempSync(path.join(os.tmpdir(), 'nitegr-edge-'));
   const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${perfil}`, '--no-first-run', '--no-default-browser-check',
     // sem isto o Edge entra sozinho na conta Microsoft de quem usa o Windows e sincroniza
-    '--inprivate', '--disable-sync', '--disable-features=msImplicitSignin,msEdgeSyncConsent', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-default-apps', '--mute-audio', '--hide-scrollbars',
+    '--inprivate', '--disable-sync', '--disable-features=msImplicitSignin,msEdgeSyncConsent', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-default-apps', '--mute-audio',
+    '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', // microfone de mentira, para entrar numa call
+    '--hide-scrollbars',
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
     '--lang=pt-BR', '--accept-lang=pt-BR', 'about:blank'], { stdio: 'ignore' });
   const arquivo = path.join(perfil, 'DevToolsActivePort');
@@ -115,7 +117,7 @@ async function abrirNavegador() {
       if (metodo === 'Network.responseReceived' && d.response.status >= 400) anotar(`pedido: ${d.response.status} em ${d.response.url}`);
       if (metodo === 'Network.loadingFailed' && !d.canceled) anotar(`pedido: ${d.errorText} em ${p.pedidos.get(d.requestId)}`);
       if (metodo === 'Page.javascriptDialogOpening') { anotar('janela do navegador: ' + d.message); cdp('Page.handleJavaScriptDialog', { accept: true }).catch(() => {}); }
-      if (metodo === 'Page.fileChooserOpened') cdp('DOM.setFileInputFiles', { files: [p.arquivo], backendNodeId: d.backendNodeId }).catch(e => anotar(e.message));
+      if (metodo === 'Page.fileChooserOpened') cdp('DOM.setFileInputFiles', { files: [].concat(p.arquivo), backendNodeId: d.backendNodeId }).catch(e => anotar(e.message));
     });
     for (const m of ['Page', 'Runtime', 'Network', 'Log', 'DOM', 'Accessibility']) await cdp(`${m}.enable`);
     await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
@@ -177,9 +179,9 @@ async function abrirNavegador() {
       for (let i = 1; i <= 8; i++) await cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx * i / 8, y: y + dy * i / 8 }] });
       await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     };
-    p.tecla = async (key, code = key, vk = { Enter: 13, Escape: 27 }[key]) => {
-      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk, text: key === 'Enter' ? '\r' : undefined });
-      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk });
+    p.tecla = async (key, code = key, vk = { Enter: 13, Escape: 27 }[key], modifiers = 0) => {
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', modifiers, key, code, windowsVirtualKeyCode: vk, text: key === 'Enter' ? '\r' : undefined });
+      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', modifiers, key, code, windowsVirtualKeyCode: vk });
     };
     p.digitar = async (sel, texto) => {
       await p.tocar(sel);

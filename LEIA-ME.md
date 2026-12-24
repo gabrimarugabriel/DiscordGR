@@ -29,6 +29,7 @@ aparece na tela de entrada. No plano grátis do Render, siga [docs/ATUALIZAR-SEM
 |---|---|---|
 | `NITEGR_BACKUP_COMPLETO_MB` | tamanho máximo do backup com anexos, ao baixar e ao restaurar | 1024 |
 | `NITEGR_RESTAURAR_MB` | tamanho máximo do banco dentro do backup | 256 |
+| `NITEGR_LIMPEZA_DIAS` | sem ajuste, só sai do disco, depois de 7 dias, o anexo que alguém apagou de propósito; com um número, sai todo anexo sem uso depois desses dias; `0` nunca apaga | vazio |
 | `NITEGR_DISCO` | `volatil` ou `fixo`: liga ou desliga o aviso de disco que some | detectado sozinho |
 
 ## Pix
