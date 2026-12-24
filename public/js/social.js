@@ -54,7 +54,7 @@ function profileActionsHtml(p) {
   else if (inc) fbtn = `<button class="btn sm primary" data-pc="accept">${icon('user-check', 15)} Aceitar pedido</button>`;
   else if (out) fbtn = `<button class="btn sm" disabled>${icon('clock', 15)} Pedido enviado</button>`;
   else fbtn = `<button class="btn sm" data-pc="add">${icon('user-plus', 15)} Adicionar</button>`;
-  return `<div class="pc-actions">${!blocked ? `<button class="btn sm primary" data-pc="dm">${icon('message-circle', 15)} Mensagem</button>` : ''}${friend ? `<button class="btn sm" data-act="call" data-uid="${esc(p.id)}">${icon('phone', 15)} Ligar</button>` : ''}${fbtn}<button class="ghost-icon" data-pc="more" title="Mais">${icon('ellipsis', 18)}</button></div>`;
+  return `<div class="pc-actions">${!blocked ? `<button class="btn sm primary" data-pc="dm">${icon('message-circle', 15)} Mensagem</button>` : ''}${friend ? `<button class="ghost-icon" data-act="call" data-uid="${esc(p.id)}" title="Ligar">${icon('phone', 18)}</button>` : ''}${fbtn}<button class="ghost-icon" data-pc="more" title="Mais">${icon('ellipsis', 18)}</button></div>`;
 }
 
 function bindProfileCard(root, uid, onDone) {
