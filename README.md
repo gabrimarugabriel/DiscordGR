@@ -6,9 +6,9 @@
 
 **24 de dezembro de 2026** · [veja tudo o que mudou](NOVIDADES.md#11-beta)
 
-<a href="https://github.com/gabrimarugabriel/DiscordGR/releases/download/v1.1-beta/NiteGR.exe"><img src="docs/fotos/baixar-windows.png" width="270" alt="Baixar para PC, Windows 10 e 11"></a>
-<a href="https://github.com/gabrimarugabriel/DiscordGR/releases/download/v1.1-beta/NiteGR-Android.apk"><img src="docs/fotos/baixar-android.png" width="270" alt="Baixar para Android, direto no celular"></a>
-<a href="https://github.com/gabrimarugabriel/DiscordGR/releases/download/v1.1-beta/NiteGR-iPhone.ipa"><img src="docs/fotos/baixar-iphone.png" width="270" alt="Baixar para iPhone, pelo Sideloadly"></a>
+<a href="https://github.com/gabrimarugabriel/DiscordGR/raw/main/download/NiteGR.exe"><img src="docs/fotos/baixar-windows.png" width="270" alt="Baixar para PC, Windows 10 e 11"></a>
+<a href="https://github.com/gabrimarugabriel/DiscordGR/raw/main/download/NiteGR-Android.apk"><img src="docs/fotos/baixar-android.png" width="270" alt="Baixar para Android, direto no celular"></a>
+<a href="https://github.com/gabrimarugabriel/DiscordGR/raw/main/download/NiteGR-iPhone.ipa"><img src="docs/fotos/baixar-iphone.png" width="270" alt="Baixar para iPhone, pelo Sideloadly"></a>
 
 [Abrir no navegador](https://discordgr.onrender.com) · [Como instalar](#só-quero-usar) · [Montar o seu servidor](#monte-o-seu-servidor) · [Todas as versões](NOVIDADES.md)
 
@@ -147,9 +147,9 @@ Quer criar um bot? Comece pelo [`bot-example.js`](bot-example.js). O resto está
 
 ## Código-fonte
 
-<a href="https://github.com/gabrimarugabriel/DiscordGR/archive/refs/tags/v1.1-beta.zip"><img src="docs/fotos/baixar-codigo.png" width="300" alt="Baixar o código-fonte da 1.1 beta"></a>
+<a href="https://github.com/gabrimarugabriel/DiscordGR/archive/refs/heads/main.zip"><img src="docs/fotos/baixar-codigo.png" width="300" alt="Baixar o código-fonte da 1.1 beta"></a>
 
-Também em [`.tar.gz`](https://github.com/gabrimarugabriel/DiscordGR/archive/refs/tags/v1.1-beta.tar.gz), ou com `git clone`, como está em [Monte o seu servidor](#monte-o-seu-servidor).
+Também em [`.tar.gz`](https://github.com/gabrimarugabriel/DiscordGR/archive/refs/heads/main.tar.gz), ou com `git clone`, como está em [Monte o seu servidor](#monte-o-seu-servidor).
 
 ## Licença
 
