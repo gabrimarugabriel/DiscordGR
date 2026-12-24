@@ -2802,7 +2802,7 @@ io.on('connection', (socket) => {
     me.inventory.push(item.id);
     if (item.category !== 'sound') me.equipped[item.category] = item.id;
     scheduleSave(); pushMe(me.id); pushProfile(me.id);
-    return ok({ text: `${item.name} comprado${item.category !== 'sound' ? ' e equipado' : ''}.` });
+    return ok({ text: item.category !== 'sound' ? `${item.name} comprado e equipado.` : `${item.name} comprado.` });
   }, { limit: 10, flush: true });
 
   on('shop:equip', (data, me) => {
