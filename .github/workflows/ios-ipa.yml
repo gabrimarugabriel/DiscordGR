@@ -21,7 +21,8 @@ on:
 jobs:
   build-ipa:
     name: Build IPA sem assinatura
-    runs-on: macos-latest
+    # os Macs com chip Apple do GitHub às vezes ficam horas sem vaga; os Intel têm fila própria
+    runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - name: Baixar o código

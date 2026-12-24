@@ -13,6 +13,16 @@ A numeração recomeçou em 1.0 na primeira versão aberta para todo mundo. Por 
 
 ---
 
+# Em teste
+
+Ainda não faz parte de uma versão lançada.
+
+- **Transmitir a tela do iPhone:** entre em uma chamada e toque em **Tela**. Mostra qualquer aplicativo, com o som dele, em até 60 quadros por segundo na resolução do próprio iPhone. Esse é o máximo que a Apple permite.
+- Precisa do `NiteGR-iPhone.ipa` novo, da pasta [`download`](download), e do servidor atualizado.
+- Se as vozes da chamada entrarem no som da transmissão, o NiteGR desliga esse som e avisa, para ninguém ouvir a própria voz.
+
+---
+
 # 1.0 beta
 
 **24 de dezembro de 2026** · [Baixar](https://github.com/gabrimarugabriel/DiscordGR/releases/tag/v1.0-beta)
