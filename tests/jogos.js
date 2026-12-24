@@ -57,6 +57,11 @@ rodar('jogos', async () => {
   checks.vez = !(await jogar(dona, d.id, 0)).ok && (await jogar(ana, d.id, 0)).ok && !(await jogar(ana, d.id, 0)).ok;
   checks.colunaTorta = (await Promise.all([-1, 7, 1.5, '1', null, {}].map(c => jogar(dona, d.id, c)))).every(r => !r.ok);
   await espera(100);
+  checks.vezNaPrimeiraTela = await (async () => {
+    const [d1, a1] = await Promise.all([dona, ana].map(async q => (await q.pedir('combinado:proximos')).jogos));
+    const quem = d1.length ? [d1, ana] : [a1, dona];
+    return d1.length + a1.length === 1 && quem[0][0].messageId === d.id && quem[0][0].contra === quem[1].id && !quem[0][0].desafio && !(await rui.pedir('combinado:proximos')).jogos.length;
+  })();
   checks.avisaAVez = dona.c.vistos.filter(([e, x]) => e === 'jogo:vez' && x.contra === ana.id && !x.fim).length === 2;
   checks.naoSeEdita = !(await dona.pedir('message:edit', { channelId: dm, messageId: d.id, content: 'venci' })).ok;
 

@@ -151,7 +151,7 @@ async function percorrer(p, adm) {
     await p.digitar('#login-id', id);
     await p.digitar('#login-password', 'SenhaErrada9');
     await p.tocar('#form-login [type=submit]');
-    await p.ver('#form-login .auth-erro', 'ID ou senha incorretos');
+    await p.ver('#form-login .auth-erro', 'Número ou senha incorretos');
     await entrar(p, id, senha);
     await sair();
     await p.tocar('[data-auth-go="recover"]');
@@ -197,6 +197,21 @@ async function percorrer(p, adm) {
     await conferir(p, 'cartão de perfil');
     if (p.iphone) await p.rodar(() => closePop()); else await p.tecla('Escape');
     await voltar();
+  });
+
+  await passo(p, 'pergunta do dia', async () => {
+    await adm.rodar(() => rpc('pergunta:responder', { texto: 'resposta da equipe' }));
+    if (p.iphone) await aba('conversas'); else await p.tocar('#rail-home');
+    await p.tocar('.pergunta', 'Equipe já respondeu');
+    await p.ver('#pergunta-texto');
+    if (await p.rodar(() => document.body.innerText.includes('resposta da equipe'))) throw new Error('a resposta do amigo apareceu antes da hora');
+    await conferir(p, 'pergunta do dia');
+    await p.digitar('#pergunta-texto', `resposta de ${nome}`);
+    await p.tocar('.pergunta-janela [type=submit]');
+    await p.ver('.pergunta-resposta', 'resposta da equipe');
+    await conferir(p, 'respostas do dia');
+    await fecharJanela();
+    await p.ver('.pergunta.feita', 'Ver respostas');
   });
 
   const srv = `Casa de ${nome}`;
@@ -273,7 +288,7 @@ async function percorrer(p, adm) {
     await conferir(p, 'fixadas');
     await fecharPainel('pins');
 
-    if (p.iphone) { await p.tocar('.tool.mais'); await p.tocar('.menu-item', 'Enquete'); } else await p.tocar('#btn-poll');
+    if (p.iphone) { await p.tocar('.tool.mais'); await p.tocar('.menu-item', 'Enquete'); } else { await p.tocar('#btn-mais'); await p.tocar('.menu-item', 'Enquete'); }
     await p.digitar('#poll-q', 'Qual jogo hoje?');
     await p.digitar('.poll-o:nth-child(1)', 'Damas');
     await p.digitar('.poll-o:nth-child(2)', 'Xadrez');
@@ -464,15 +479,15 @@ async function percorrer(p, adm) {
     await escrever(p, `dúvida de ${nome}`);
     await voltar();
     await p.tocar('.side-equipe');
-    await p.tocar('[data-tipo="ideia"]');
-    await p.digitar('#sup-titulo', `Ideia de ${nome}`);
-    await p.digitar('#sup-texto', 'Quero um botão que faça café.');
+    await p.tocar('[data-tipo="ajuda"]');
+    await p.digitar('#sup-titulo', `Erro de ${nome}`);
+    await p.digitar('#sup-texto', 'A tela trava quando abro a loja.');
     await conferir(p, 'falar com a equipe');
     await p.tocar('#sup-enviar');
     await p.ver('.ped.aberto .ped-situacao', 'Recebido');
     await adm.tocar('#rail-admin');
     await adm.tocar('[data-atab="support"]');
-    await adm.tocar('.ped-topo', `Ideia de ${nome}`);
+    await adm.tocar('.ped-topo', `Erro de ${nome}`);
     await adm.digitar('.ped-resposta textarea', `Anotado, ${nome}`);
     await adm.tocar('.ped-resposta [data-responder]');
     await p.ver('.ped-fala.equipe', `Anotado, ${nome}`);
@@ -552,6 +567,8 @@ async function links(nova, adm, iphone) {
     await conferir(convidado, 'convite recebido');
     await convidado.tocar('.modal-foot .btn', 'Entrar');
     await convidado.ver('.srv-title', 'Clube do link');
+    await convidado.ver('#composer-input'); // cai direto na conversa, também no iPhone
+    await conferir(convidado, 'dentro do servidor');
   });
   const amigo = await nova({ nome: 'amigo', iphone });
   await passo(amigo, 'amizade', async () => {

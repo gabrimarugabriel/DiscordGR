@@ -43,12 +43,6 @@
 .prox-texto small { color: var(--text2); }
 .proximos .comb-falta { flex-shrink: 0; max-width: 40%; text-align: end; font-size: .9rem; }
 
-#btn-mais { display: none; }
-@media (max-width: 600px) {
-  .composer > :is(#btn-poll, #btn-combinar, #btn-jogar) { display: none; }
-  #btn-mais { display: grid; }
-}
-
 /* Ligue Quatro: o tabuleiro tem cores fixas, e cada lado tem cor e formato próprios */
 .jogo { --f-a: #f5b82e; --f-b: #7db5e3; width: min(330px, 100vw - 100px); }
 .jogo-topo { display: flex; align-items: center; gap: 8px; }
@@ -78,3 +72,25 @@ button.q-coluna:focus-visible { outline: 2px solid #f6efd9; outline-offset: -2px
   html:not([data-effects="off"]) .ficha.cai { animation: ficha-cai .34s cubic-bezier(.5, 0, .9, .6); }
   @keyframes ficha-cai { from { transform: translateY(calc(var(--de) * -115%)); } }
 }
+
+/* Pergunta do dia, na primeira tela */
+.pergunta { display: flex; flex-direction: column; gap: 6px; width: 100%; margin-bottom: 18px; padding: 16px 20px; border-radius: var(--r-xl) var(--r-xl) var(--r-xl) 0; background: var(--accent); color: var(--on-accent); text-align: start; }
+.pergunta small { font-weight: 600; }
+.pergunta > b { font-family: var(--display); font-size: 1.5rem; line-height: 1.15; overflow-wrap: anywhere; }
+.pergunta-pe { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.pergunta-pe > span:not(.pergunta-gente) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pergunta-gente { display: flex; flex-shrink: 0; }
+.pergunta-gente .avatar + .avatar { margin-inline-start: -7px; }
+.pergunta-pe i { flex-shrink: 0; padding: 8px 14px; border-radius: var(--r-sm); background: var(--on-accent); color: var(--accent); font-family: var(--display); font-style: normal; font-weight: 700; }
+.side-body .pergunta { padding: 14px 16px; }
+.pergunta-titulo { margin-bottom: 16px; font-size: 1.5rem; }
+.pergunta-minha { margin-bottom: 12px; padding: 12px 16px; border-radius: var(--r-lg) var(--r-lg) 0 var(--r-lg); background: var(--mine); color: var(--mine-ink); }
+.pergunta-minha .link { color: inherit; text-decoration: underline; }
+.pergunta-resposta { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+.pergunta-resposta > div { flex: 1; min-width: 0; }
+.pergunta-resposta small { color: var(--text2); }
+.pergunta-resposta p, .pergunta-minha p { overflow-wrap: anywhere; }
+.pergunta.feita { gap: 0; padding-block: 12px; }
+.pergunta.feita .pergunta-pe { margin-top: 2px; }
+.pergunta-nota { margin: 10px 0 16px; }
+@media (max-width: 600px) { .sup-cartoes > :last-child:nth-child(odd) { grid-column: 1 / -1; } }

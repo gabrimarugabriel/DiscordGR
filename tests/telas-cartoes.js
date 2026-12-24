@@ -41,7 +41,8 @@ rodar('telas dos cartões', async () => {
 
     await irPara(pc, texto);
     await conferir(pc, 'compositor');
-    await pc.tocar('#btn-combinar');
+    await pc.tocar('#btn-mais');
+    await pc.tocar('.menu-item', 'Combinar dia e hora');
     await pc.digitar('#comb-titulo', 'Noite de Minecraft com a turma toda <b>');
     await pc.escolher('#comb-sala', mesa);
     await conferir(pc, 'marcar');
@@ -101,7 +102,8 @@ rodar('telas dos cartões', async () => {
 
     // Ligue Quatro: desafio no PC, resposta no iPhone, quem está fora só assiste
     await irPara(pc, texto);
-    await pc.tocar('#btn-jogar');
+    await pc.tocar('#btn-mais');
+    await pc.tocar('.menu-item', 'Jogar Ligue Quatro');
     await pc.tocar('.modal-foot .btn', 'Desafiar');
     await pc.ver('.jogo', 'Esperando alguém topar');
     await fone.ver('.jogo', 'Quem topa jogar?');

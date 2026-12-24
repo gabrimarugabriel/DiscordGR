@@ -97,7 +97,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     if (vazio) vazio.outerHTML = emptyState('users', 'Nenhuma conversa ainda', 'Mande o seu link para alguém ou adicione um amigo pelo número.', `<button class="btn primary" data-act="${podeCompartilhar() ? 'share-friend-link' : 'copy-friend-link'}">${icon('link', 16)} Mandar meu link</button><button class="btn" data-act="add-friend">${icon('user-plus', 16)} Adicionar amigo</button>`);
     // esta é a primeira tela no iPhone: os primeiros passos só na aba Amigos passariam em branco
     corpo.querySelector('.passos')?.remove();
-    secao?.insertAdjacentHTML('beforebegin', primeirosPassos());
+    if (vazio) secao?.insertAdjacentHTML('beforebegin', primeirosPassos()); else corpo.insertAdjacentHTML('beforeend', primeirosPassos()); // quem já conversa vê as conversas antes
     return r;
   };
   // No topo da conversa só cabem dois botões sem espremer o nome: o resto vai para uma folha.
@@ -106,7 +106,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     if (acoes && !acoes.querySelector('.mais-conversa')) acoes.insertAdjacentHTML('beforeend', `<button class="ghost-icon mais-conversa" data-act="chat-more" title="Mais opções" aria-label="Mais opções">${icon('ellipsis', 22)}</button>`);
     return r;
   };
-  ACTIONS['chat-more'] = (el) => {
+  ACTIONS['chat-more'] = () => {
     const info = channelContextInfo();
     if (!info) return;
     const assunto = info.ch?.topic;
@@ -114,9 +114,9 @@ if (document.documentElement.classList.contains('iphone')) (() => {
       assunto && { html: `<p class="folha-assunto">${esc(assunto)}</p>` },
       info.kind === 'dm' ? { label: 'Ver perfil', icon: 'circle-user-round', fn: () => togglePanel('profile') } : { label: 'Membros', icon: 'users', fn: () => togglePanel('members') },
       { label: 'Mensagens fixadas', icon: 'pin', fn: () => togglePanel('pins') },
-      info.kind !== 'group' && itemDeSilencio(S.activeChannelId),
+      itemDeSilencio(S.activeChannelId),
       info.kind === 'server' && info.srv.id !== 'srv-geral' && { label: 'Convidar pessoas', icon: 'user-plus', fn: () => inviteDialog(info.srv) },
-      info.kind === 'group' && { label: 'Opções do grupo', icon: 'settings', fn: () => groupMenu(el) }
+      ...(info.kind === 'group' ? opcoesDoGrupo(info.group) : [])
     ]);
   };
   $('#topbar').addEventListener('click', (e) => {
@@ -172,7 +172,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
       { html: `<div class="folha-eu">${avatarHtml(S.me.id, 52, { status: true })}<div><b>${esc(S.me.displayName)}</b><small>#${esc(S.me.id)} · ${esc(STATUS_LABEL[S.me.status] || '')}</small></div></div>` },
       { label: 'Mudar status', icon: 'circle', fn: () => statusMenu({}) },
       { label: 'Editar perfil', icon: 'pencil', fn: () => openSettings('profile') },
-      { label: 'Copiar meu ID', icon: 'copy', fn: () => copyText(`#${S.me.id}`, 'ID copiado.') },
+      { label: 'Copiar meu número', icon: 'copy', fn: () => copyText(`#${S.me.id}`, 'Número copiado.') },
       { label: 'Falar com a equipe', icon: 'hand', fn: () => openSupport() },
       S.me.isPlatformAdmin && { label: 'Painel ADM', icon: 'diamond', hint: numeroAdm() || '', fn: () => openAdmin() },
       { label: 'Configurações', icon: 'settings', fn: () => openSettings() }

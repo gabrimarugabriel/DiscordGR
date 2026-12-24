@@ -20,11 +20,11 @@ let healthTimer = null; // monitor do banco no painel Plataforma
 
 const ADMIN_TABS = [
   ['hoje', 'Hoje', 'sun'],
-  ['support', 'Pedidos', 'message-circle'],
-  ['users', 'Usuários', 'user-search'],
+  ['support', 'Ajuda', 'message-circle'],
+  ['users', 'Contas', 'user-search'],
   ['bans', 'Banimentos', 'gavel'],
   ['shop', 'Loja', 'package'],
-  ['pix', 'Pedidos Pix', 'qr-code'],
+  ['pix', 'Pix', 'qr-code'],
   ['team', 'Equipe ADM', 'diamond'],
   ['platform', 'Plataforma', 'activity'],
   ['log', 'Registro', 'history']
@@ -64,12 +64,12 @@ const verdictLabel = (v) => (v === 'sexual' ? 'Conteúdo sexual' : v === 'gore' 
 // ======================= USUÁRIOS =======================
 async function admLoadUsers() {
   const res = await rpc('admin:users', { query: A.query }, { silent: true });
-  if (res.ok) A.users = res.users;
+  if (res.ok) { A.users = res.users; await Promise.all(A.users.map(u => comPerfil(u.id))); }
 }
 
 async function admInspect(id) {
   const clean = String(id || '').replace(/[^\d]/g, '');
-  if (!clean) return toast('Digite um ID.', 'error');
+  if (!clean) return toast('Digite um número.', 'error');
   const res = await rpc('admin:inspect', { id: clean });
   if (!res.ok) return;
   A.inspectId = clean;
@@ -105,7 +105,6 @@ async function admPix(body) {
   body.innerHTML = `<div class="admpix">
     <div class="admpix-top"><h2>Pedidos Pix</h2><span class="pix-pending-badge">${r.pending || 0} em conferência</span></div>
     <p class="muted small">O NiteGR não vê a conta do banco: ele só sabe que a pessoa clicou em “Já paguei”. Procure o valor e o código do pedido no extrato antes de aprovar. O GR entra sem debitar cristais.</p>
-    ${config ? pixConfigHtml(config) : ''}
     <div class="admpix-filters">${filters.map(([k, l]) => `<button class="btn sm ${A.pixFilter === k ? 'primary' : ''}" data-pix-filter="${k}">${l}</button>`).join('')}</div>
     <div class="admpix-list">${list.map(o => `<article class="pix-order ${esc(o.status)}">
       <header><div><span class="muted small">PEDIDO</span> <b>${esc(o.txid || '#' + o.id)}</b></div><span class="pix-status ${esc(o.status)}">${labels[o.status] || esc(o.status)}</span></header>
@@ -123,6 +122,7 @@ async function admPix(body) {
         ${o.status === 'under_review' ? `<button class="btn sm primary neon-hover" data-pix-approve="${esc(o.id)}">${icon('check', 14)} Aprovar e ativar GR</button><button class="btn sm" data-pix-reject="${esc(o.id)}">${icon('x', 14)} Recusar</button>` : ''}
       </div>
     </article>`).join('') || '<p class="muted pad">Nenhum pedido nesse filtro.</p>'}</div>
+    ${config ? pixConfigHtml(config) : ''}
   </div>`;
   if (config) bindPixConfig(body, config);
   body.querySelectorAll('[data-pix-filter]').forEach(b => b.onclick = () => { A.pixFilter = b.dataset.pixFilter; admPix(body); });
@@ -170,10 +170,10 @@ function admUsers(body) {
   const u = A.inspect;
   body.innerHTML = `<div class="adm-users">
     <aside class="adm-col adm-search">
-      <label class="field"><span>Coloque o ID do usuário</span>
-        <form class="id-input big" id="adm-id-form"><span>#</span><input id="adm-id" inputmode="numeric" maxlength="9" placeholder="ID" value="${esc(A.inspectId || '')}" autocomplete="off" /></form>
+      <label class="field"><span>Número da conta</span>
+        <form class="id-input big" id="adm-id-form"><span>#</span><input id="adm-id" inputmode="numeric" maxlength="9" placeholder="12" value="${esc(A.inspectId || '')}" autocomplete="off" /></form>
       </label>
-      <button class="btn primary wide" id="adm-inspect">${icon('user-search', 16)} Inspecionar</button>
+      <button class="btn primary wide" id="adm-inspect">${icon('user-search', 16)} Ver conta</button>
       <div class="adm-sub">
         <input id="adm-q" placeholder="Ou procure pelo nome" value="${esc(A.query)}" />
         <div class="adm-user-list">${A.users.map(x => `<button class="adm-user ${x.id === A.inspectId ? 'active' : ''}" data-insp="${esc(x.id)}">
@@ -181,7 +181,7 @@ function admUsers(body) {
           ${x.banned ? `<i class="pill red" title="Banido">${icon('gavel', 11)}</i>` : ''}${x.isAdmin ? `<i class="pill adm" title="ADM">${icon('diamond', 11)}</i>` : ''}</button>`).join('') || '<p class="muted small pad">Nenhum resultado.</p>'}</div>
       </div>
     </aside>
-    <section class="adm-col adm-actions">${u ? admActionsHtml(u) : emptyState('user-search', 'Inspecione alguém', 'Digite o ID ao lado. As ações aparecem aqui e o perfil completo à direita.')}</section>
+    <section class="adm-col adm-actions">${u ? admActionsHtml(u) : emptyState('user-search', 'Escolha uma conta', 'Digite o número ou procure pelo nome. O que dá para fazer com ela aparece aqui.')}</section>
     <aside class="adm-col adm-profile">${u ? admProfileHtml(u) : ''}</aside>
   </div>`;
   $('#adm-id-form').onsubmit = (e) => { e.preventDefault(); admInspect($('#adm-id').value); };
@@ -336,7 +336,7 @@ function bindAdmActions(body, u) {
     if (!(await confirmDialog('Gerar senha temporária', `A senha atual de ${u.profile.displayName} para de funcionar e todas as sessões dela são encerradas. Passe a senha nova para a pessoa.`, { ok: 'Gerar' }))) return;
     act('admin:reset-password', {}, (r) => openModal({
       title: 'Senha temporária gerada', size: 'sm',
-      body: `<p class="muted">Vale por 3 dias. Ao entrar, a pessoa escolhe uma senha nova.</p><div class="secret-row"><div><span class="muted small">ID #${esc(id)}</span><code class="secret">${esc(r.tempPassword)}</code></div><button class="btn sm" id="tp-copy">${icon('copy', 15)}</button></div>`,
+      body: `<p class="muted">Vale por 3 dias. Ao entrar, a pessoa escolhe uma senha nova.</p><div class="secret-row"><div><span class="muted small">Conta #${esc(id)}</span><code class="secret">${esc(r.tempPassword)}</code></div><button class="btn sm" id="tp-copy">${icon('copy', 15)}</button></div>`,
       onMount: (m) => m.el.querySelector('#tp-copy').onclick = () => copyText(r.tempPassword, 'Senha copiada.'),
       actions: [{ label: 'Pronto', kind: 'primary' }]
     }));
@@ -356,7 +356,7 @@ function admProfileHtml(u) {
   const list = (arr, fmt = (x) => esc(x)) => arr.length ? `<div class="kv-list">${arr.map(x => `<code>${fmt(x)}</code>`).join('')}</div>` : '<span class="muted small">—</span>';
   return `<div class="adm-pcard">${profileCardHtml(p, { preview: false })}</div>
     <div class="kv-box">
-      ${row('ID', `#${esc(p.id)}${u.isCreator ? ' · criador' : ''}${u.isAdmin ? ' · ADM' : ''}`)}
+      ${row('Número', `#${esc(p.id)}${u.isCreator ? ' · criador' : ''}${u.isAdmin ? ' · ADM' : ''}`)}
       ${row('Nome', esc(p.displayName))}
       ${u.legacyUsername ? row('Usuário antigo', '@' + esc(u.legacyUsername)) : ''}
       ${row('Conta criada', u.createdAt ? esc(new Date(u.createdAt).toLocaleString('pt-BR')) : '—')}
@@ -677,9 +677,9 @@ async function admTeam(body) {
   body.innerHTML = `<div class="adm-page adm-team">
     <article class="adm-card promote-card">
       <header>${icon('diamond', 17)}<h3>Promover para Admin do NiteGR</h3></header>
-      ${res.canPromote ? `<p class="muted small">Coloque o ID da pessoa. Ela ganha a aba ADM na hora.</p>
+      ${res.canPromote ? `<p class="muted small">Coloque o número da pessoa. Ela ganha a aba ADM na hora.</p>
       <div class="promote-row">
-        <label class="field grow"><span>Coloque o ID do usuário</span><div class="id-input"><span>#</span><input id="tm-id" inputmode="numeric" placeholder="6" /></div></label>
+        <label class="field grow"><span>Número da conta</span><div class="id-input"><span>#</span><input id="tm-id" inputmode="numeric" placeholder="6" /></div></label>
         <button class="btn primary" id="tm-promote">${icon('diamond', 15)} Promover para Admin do NiteGR</button>
       </div>` : '<p class="muted small">Só os ADMs fixos (#1, #2 e #3) podem promover alguém. Peça para um deles.</p>'}
       <p class="muted small">Os IDs fixos nunca perdem o cargo. Quem foi promovido só pode ser removido pelo criador (#1).</p>
@@ -694,7 +694,7 @@ async function admTeam(body) {
     const input = $('#tm-id');
     const run = async () => {
       const id = input.value.replace(/\D/g, '');
-      if (!id) return toast('Coloque o ID do usuário.', 'error');
+      if (!id) return toast('Coloque o número da pessoa.', 'error');
       await comPerfil(id);
       const known = S.profiles[id]?.displayName;
       if (await admPromote(id, known)) renderAdmin();

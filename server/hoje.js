@@ -51,6 +51,12 @@ module.exports = function criarHoje({ db, now, online, nomeDoPlano, emitir }) {
     return lista;
   }
 
+  // ideia não é urgente, então não entra no número do painel
+  function ideias() {
+    const abertas = db.ideias.filter(i => i.situacao === 'aberta');
+    return { abertas: abertas.length, topo: abertas.reduce((a, i) => (!a || i.votos.length > a.votos.length ? i : a), null)?.titulo || '' };
+  }
+
   function resumo() {
     return {
       pendencias: pendencias(),
@@ -62,6 +68,7 @@ module.exports = function criarHoje({ db, now, online, nomeDoPlano, emitir }) {
         abertas: db.reports.filter(x => x.targetId === r.targetId && x.id !== r.id).length, antes: historico(r.targetId)
       })),
       bloqueios: bloqueios().slice(0, 5).map(f => ({ id: f.id, uid: f.uid, name: nome(f.uid), verdict: f.verdict, createdAt: f.createdAt, banido: !!f.banId })),
+      ideias: ideias(),
       dias: dias()
     };
   }

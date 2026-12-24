@@ -1,5 +1,5 @@
 // Combinados: marcar dia e hora com a turma. O cartão vem dentro da mensagem (msg.combinado).
-const combinados = { proximos: [], em: 0, servidores: new Set() };
+const combinados = { proximos: [], jogos: [], em: 0, servidores: new Set() };
 const MINUTO = 60000;
 const fimDoCombinado = (c) => c.inicio + c.minutos * MINUTO;
 const combinadoVivo = (c) => !c.cancelado && fimDoCombinado(c) > Date.now();
@@ -116,7 +116,7 @@ function combinarDialog() {
     }]
   });
 }
-// em tela estreita os botões extras do compositor ficam atrás de um só (no iPhone, atrás do "+" dele)
+// enquete, combinado e jogo ficam atrás de um botão só (no iPhone, atrás do "+" dele)
 function maisDoCompositor(el) {
   const r = el.getBoundingClientRect();
   openMenu(r.left, r.top - 170, [
@@ -129,24 +129,43 @@ const opcoesDoCompositor = () => [
   { label: 'Jogar Ligue Quatro', icon: 'gamepad-2', fn: () => desafiarDialog() }
 ];
 
-// ---------- próximos combinados (Amigos no PC, Conversas no iPhone) ----------
+// ---------- partidas em que é a vez da pessoa ----------
+function linhasDeJogo() {
+  return combinados.jogos.filter(j => !S.me.blocked.includes(j.contra) && channelContextInfo(j.channelId)).map(j => `<button data-msg="${esc(j.messageId)}" data-act="ver-combinado" data-canal="${esc(j.channelId)}">${avatarHtml(j.contra, 38)}<span class="prox-texto"><b>Ligue Quatro</b><small data-nt>${esc(prof(j.contra).displayName)}</small></span><span class="comb-falta">${j.desafio ? 'Te desafiou' : 'Sua vez'}</span></button>`);
+}
+function jogoMudou({ channelId, message }) {
+  const j = message.jogo, eu = S.me?.id;
+  if (!j || !eu) return;
+  const antes = combinados.jogos.length;
+  combinados.jogos = combinados.jogos.filter(x => x.messageId !== message.id);
+  const minha = !j.fim && !jogoParado(j) && (j.b ? j[j.vez] : j.para) === eu;
+  if (minha) combinados.jogos.push({ channelId, messageId: message.id, contra: j.a === eu ? j.b : j.a, desafio: !j.b });
+  if (minha || combinados.jogos.length !== antes) queueRender(renderVoiceLists);
+}
+// o que está à espera da pessoa, na primeira tela: Amigos no PC, Conversas no iPhone
+function esperandoHtml() {
+  const linhas = [...linhasDeJogo().slice(0, 3), ...linhasDeCombinado()].slice(0, document.documentElement.classList.contains('iphone') ? 3 : 5); // no iPhone as conversas vêm logo abaixo
+  return perguntaHtml() + (linhas.length ? `<section class="proximos"><h3>Jogos e combinados</h3>${linhas.join('')}</section>` : '');
+}
+
+// ---------- próximos combinados ----------
 async function buscarProximos() {
   combinados.em = Date.now();
   combinados.servidores = new Set(S.servers.map(s => s.id));
   const res = await rpc('combinado:proximos', {}, { silent: true });
   if (!res.ok) return;
   combinados.proximos = res.proximos;
+  combinados.jogos = res.jogos || [];
   queueRender(renderVoiceLists);
 }
-function proximosHtml() {
+function linhasDeCombinado() {
   const lista = combinados.proximos.filter(p => combinadoVivo(p.combinado) && !S.me.blocked.includes(p.authorId) && channelContextInfo(p.channelId));
-  if (!lista.length) return '';
   const lugar = (id) => {
     const info = channelContextInfo(id);
     return info.kind === 'dm' ? prof(info.other).displayName : info.kind === 'group' ? info.group?.name || '' : `${info.srv.name} #${info.ch.name}`;
   };
-  return `<section class="proximos"><h3>Próximos combinados</h3>${lista.sort((a, b) => a.combinado.inicio - b.combinado.inicio).slice(0, 4).map(({ channelId, messageId, combinado: c }) =>
-    `<button data-msg="${esc(messageId)}" data-act="ver-combinado" data-canal="${esc(channelId)}">${folhinha(c)}<span class="prox-texto"><b data-nt>${esc(c.titulo)}</b><small data-nt>${esc(diaDoCombinado(c))}</small><small data-nt>${esc(lugar(channelId))}</small></span><span class="comb-falta">${esc(faltaPara(c))}</span></button>`).join('')}</section>`;
+  return lista.sort((a, b) => a.combinado.inicio - b.combinado.inicio).slice(0, 4).map(({ channelId, messageId, combinado: c }) =>
+    `<button data-msg="${esc(messageId)}" data-act="ver-combinado" data-canal="${esc(channelId)}">${folhinha(c)}<span class="prox-texto"><b data-nt>${esc(c.titulo)}</b><small data-nt>${esc(diaDoCombinado(c))}</small><small data-nt>${esc(lugar(channelId))}</small></span><span class="comb-falta">${esc(faltaPara(c))}</span></button>`);
 }
 async function verCombinado(el) {
   const { canal, msg } = el.dataset;
@@ -160,11 +179,10 @@ function ouvirCombinados(sock) {
     if (combinadoVivo(message.combinado)) combinados.proximos.push({ channelId, messageId: message.id, authorId: message.authorId, combinado: message.combinado });
     queueRender(renderVoiceLists);
   };
-  sock.on('message:new', mudou);
-  sock.on('message:updated', mudou);
+  for (const ev of ['message:new', 'message:updated']) { sock.on(ev, mudou); sock.on(ev, jogoMudou); }
   sock.on('message:deleted', ({ messageId }) => {
-    if (!combinados.proximos.some(p => p.messageId === messageId)) return;
-    combinados.proximos = combinados.proximos.filter(p => p.messageId !== messageId);
+    if (![...combinados.proximos, ...combinados.jogos].some(p => p.messageId === messageId)) return;
+    for (const l of ['proximos', 'jogos']) combinados[l] = combinados[l].filter(p => p.messageId !== messageId);
     queueRender(renderVoiceLists);
   });
   sock.on('server:update', (srv) => { if (S.ready && !combinados.servidores.has(srv.id)) buscarProximos(); });

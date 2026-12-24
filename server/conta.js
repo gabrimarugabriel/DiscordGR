@@ -89,6 +89,7 @@ function apagarDados(db, uid, { agora = Date.now(), marcar = () => {}, soltar = 
 
   for (const [k, s] of Object.entries(db.sessions)) if (s.uid === uid) delete db.sessions[k];
   db.tickets = db.tickets.filter(t => t.uid !== uid);
+  if (db.meta?.pergunta?.respostas) delete db.meta.pergunta.respostas[uid];
   // no mural a ideia em que outros votaram continua, sem o nome de quem escreveu
   for (const i of db.ideias || []) { i.votos = i.votos.filter(v => v !== uid); if (i.uid === uid) { i.uid = null; i.sair = apagar && !i.votos.length; } }
   if (db.ideias) db.ideias = db.ideias.filter(i => !i.sair).map(({ sair, ...i }) => i);

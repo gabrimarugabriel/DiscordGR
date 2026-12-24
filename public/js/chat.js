@@ -758,7 +758,6 @@ function initComposer() {
   chatView.addEventListener('dragleave', (e) => { if (!chatView.contains(e.relatedTarget)) chatView.classList.remove('drop'); });
   chatView.addEventListener('drop', (e) => { e.preventDefault(); chatView.classList.remove('drop'); if (e.dataTransfer?.files?.length) addFiles(Array.from(e.dataTransfer.files)); });
   $('#btn-emoji').onclick = (e) => openEmojiPicker(e.currentTarget.getBoundingClientRect(), (em) => insertAtCursor(em), { aoFigurinha: enviarFigurinha });
-  $('#btn-poll').onclick = () => pollDialog();
   $('#btn-record').onclick = () => toggleVoiceRecording();
   $('#jump-latest').onclick = () => { const b = $('#messages'); b.scrollTop = b.scrollHeight; };
 
@@ -1083,7 +1082,6 @@ function messageMenu(id, x, y) {
     '-',
     texto && { label: 'Copiar texto', icon: 'copy', fn: () => copyText(msg.content, 'Texto copiado.') },
     texto && { label: 'Ler em voz alta', icon: 'volume-2', fn: () => { const u = new SpeechSynthesisUtterance(msg.content.replace(/<@(\d+)>/g, (_, i) => prof(i).displayName)); u.lang = 'pt-BR'; speechSynthesis.speak(u); } },
-    { label: 'Copiar ID da mensagem', icon: 'hash', fn: () => copyText(msg.id, 'ID copiado.') },
     !mine && !msg.isSystem && !msg.isBot && { label: 'Denunciar', icon: 'flag', danger: true, fn: () => reportDialog(msg.authorId, msg) },
     (mine || (canManage && info?.kind === 'server')) && !msg.isSystem && { label: 'Apagar', icon: 'trash-2', danger: true, hint: 'Shift', fn: (e) => deleteMessage(msg, e?.shiftKey) }
   ]);
