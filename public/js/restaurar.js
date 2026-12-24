@@ -59,6 +59,11 @@ function haQuantoTempo(ts) {
 
 // cartão "Banco de dados" do painel
 function avisoDeBackup(d) {
+  const c = d.cofre;
+  if (c) return `<div class="note backup-aviso ${c.falhando ? 'atrasado' : 'guardado'}">${icon(c.falhando ? 'triangle-alert' : 'shield-check', 16)}<div>
+    <b>${c.falhando ? 'O cofre não está respondendo' : 'Cofre ligado'}</b>
+    <p>${c.falhando ? 'As últimas mudanças ainda não foram guardadas fora do servidor. O NiteGR continua tentando sozinho.' : 'Tudo é guardado fora do servidor em segundos. Atualizar ou reiniciar não apaga nada.'}</p>
+    <p>${(c.bytes / 1048576).toLocaleString(LOCAL, { maximumFractionDigits: 1 })} MB · ${fmtNum(c.arquivos)} arquivos</p></div></div>`;
   const tempo = d.baixadoEm ? haQuantoTempo(d.baixadoEm) : 'Nenhum backup foi baixado ainda.';
   if (!d.ephemeral) return `<p class="muted small">${tempo}</p>`;
   const atrasado = !d.baixadoEm || Date.now() - d.baixadoEm > 86400000;

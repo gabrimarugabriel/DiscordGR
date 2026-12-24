@@ -18,17 +18,17 @@ function bootApp(data) {
   S.permissions = data.permissions;
   S.games = data.games;
   S.fileLimitMB = data.me.fileLimitMB || data.fileLimitMB || 500;
-  S.installer = data.installer;
-  S.installerHash = data.installerHash;
-  S.iphoneApp = data.iphoneApp;
   S.release = data.release || '';
   // sistema de atualização: guarda a versão com que esta tela foi carregada
   if (!S.loadedVersion) S.loadedVersion = data.appVersion;
   else if (data.appVersion !== S.loadedVersion) updateAvailable();
-  checkShellVersion(data.minShell);
+  S.apps = data.apps;
+  desenharAtualizacao();
+  if (firstBoot) setTimeout(avisarNovidades, 1500);
   S.announcement = data.announcement;
   renderAnnouncement();
   lembrarBackup(data.lembreteBackup);
+  setTimeout(ligarIaDoPc, 1500); // só faz algo no NiteGR.exe de quem ligou a chave
   S.pendencias = data.pendencias || null;
   (data.notices || []).forEach(showNotice);
   S.voiceStates = data.voiceStates || {};
@@ -239,7 +239,7 @@ function renderRail() {
   pintar($('#rail-servers'), S.servers.map(s => {
     const u = serverUnread(s.id);
     const inVoice = voice.channelId && s.channels.some(c => c.id === voice.channelId);
-    return `<button class="rail-srv ${S.activeServerId === s.id ? 'active' : ''} ${u.count ? 'unread' : ''} ${silencioDe(s.id) ? 'silenciado' : ''}" data-server="${esc(s.id)}" title="${esc(s.name)}" ${S.activeServerId === s.id ? 'aria-current="true"' : ''}>
+    return `<button class="rail-srv ${S.activeServerId === s.id ? 'active' : ''} ${u.count ? 'unread' : ''} ${silencioDe(s.id) ? 'silenciado' : ''}" data-server="${esc(s.id)}" style="--tint:${tintFor(s.id)}" title="${esc(s.name)}" ${S.activeServerId === s.id ? 'aria-current="true"' : ''}>
       ${s.icon ? `<img src="${esc(asset(s.icon))}" alt="" loading="lazy" decoding="async" />` : `<span class="rail-ini">${esc(initials(s.name))}</span>`}
       <span class="rail-name">${esc(s.name)}</span>
       ${silencioDe(s.id) ? icon('bell-off', 13, 'mudo') : ''}
@@ -265,7 +265,7 @@ function renderSidebar() {
       ${u.count ? `<span class="pill-badge">${u.count}</span>` : `<button class="ghost-icon xs hover-only" data-close-dm="${esc(id)}" title="Fechar conversa">${icon('x', 14)}</button>`}
     </div>`;
   }).join('');
-  const groupRows = S.groups.map(g => {
+  const groupRows = S.groups.filter(g => !g.ia).map(g => {
     const u = novidades(g.id), mudo = silencioDe(g.id);
     return `<div class="side-item dm ${S.activeChannelId === g.id ? 'active' : ''} ${u.count ? 'unread' : ''} ${mudo ? 'silenciado' : ''}" data-open-group="${esc(g.id)}">
       <div class="avatar group" style="--s:32px;--tint:${tintFor(g.id)}">${icon('users', 16)}</div>
@@ -278,6 +278,7 @@ function renderSidebar() {
   const pode = S.me.friends.length > 0;
   pintar($('#side-body'), `
     <div class="side-item nav ${S.view === 'home' && !S.activeChannelId ? 'active' : ''}" data-act="home">${icon('users', 19)}<span>Amigos</span>${incoming ? `<span class="pill-badge">${incoming}</span>` : ''}</div>
+    ${linhaDoAssistente()}
     ${document.documentElement.classList.contains('iphone') ? esperandoHtml() : ''}
     <div class="side-section"><span>Conversas</span>${pode ? `<button class="ghost-icon xs" data-act="new-group" title="Criar grupo">${icon('plus', 15)}</button>` : ''}</div>
     ${dmRows || groupRows ? groupRows + dmRows : `<p class="side-empty">${pode ? 'Suas conversas aparecem aqui. Escolha um amigo na lista e mande um oi.' : 'Suas conversas aparecem aqui assim que você adicionar alguém.'}</p>`}`);
@@ -314,6 +315,7 @@ function renderServerSidebar() {
   const srv = activeServer();
   const head = $('#side-head');
   head.className = 'side-head server';
+  head.parentElement.style.setProperty('--srv', tintFor(srv.id));
   pintar(head, `<button class="srv-title" data-act="server-menu"><span>${esc(srv.name)}</span>${icon('chevron-down', 16)}</button>`);
   const manage = canI('MANAGE_CHANNELS', srv);
   const text = srv.channels.filter(c => c.type !== 'voice');
@@ -372,7 +374,8 @@ function renderTopbar() {
   }
   if (cid.startsWith('gdm-')) {
     const g = S.groups.find(x => x.id === cid);
-    pintar(bar, withMenu(`<div class="tb-title">${icon('users', 20)}<h1>${esc(g?.name || 'Grupo')}</h1></div>
+    pintar(bar, withMenu(g?.ia ? `<div class="tb-title">${icon('sparkles', 20)}<h1>Assistente</h1><span class="bot-tag">IA</span></div>
+      <div class="tb-actions">${btn('search', 'search', 'Buscar', S.panel === 'search')}${sino()}${btn('group-menu', 'ellipsis', 'Opções')}</div>` : `<div class="tb-title">${icon('users', 20)}<h1>${esc(g?.name || 'Grupo')}</h1></div>
       <div class="tb-actions">${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${sino()}${btn('group-menu', 'ellipsis', 'Opções do grupo')}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`));
     return;
   }
@@ -537,6 +540,7 @@ function bindSocketEvents(sock) {
     if (voice.serverId === serverId) leaveVoice();
     if (S.activeServerId === serverId) goHome(); else queueRender();
   });
+  sock.on('ia:pergunta', (d, responder) => { responderComOPc(d, responder).catch(() => responder({})); });
   sock.on('groups:update', (groups) => {
     S.groups = groups;
     if (S.activeChannelId?.startsWith('gdm-') && !groups.find(g => g.id === S.activeChannelId)) goHome();
@@ -607,6 +611,7 @@ const ACTIONS = {
   'server-menu': (el) => serverMenu(el),
   'add-friend': () => addFriendDialog(),
   'new-group': () => createGroupDialog(),
+  assistente: () => abrirAssistente(),
   'group-menu': (el) => groupMenu(el),
   sino: (el) => menuDoSino(el),
   'quick-switch': () => quickSwitcher(),
@@ -819,19 +824,6 @@ function compareVersions(a, b) {
   for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0); }
   return 0;
 }
-// o app instalado (casca) está velho? avisa para baixar o instalador novo
-function checkShellVersion(minShell) {
-  if (!appShell?.shellVersion || !minShell || $('#shell-bar')) return;
-  if (compareVersions(appShell.shellVersion, minShell) >= 0) return;
-  const bar = document.createElement('div');
-  bar.id = 'shell-bar';
-  bar.className = 'update-bar shell';
-  bar.innerHTML = `${icon('download', 16)}<span>Tem uma versão nova do aplicativo para instalar.${S.installerHash ? ` <span class="muted small">SHA-256: <code>${esc(S.installerHash.slice(0, 16))}…</code> <button class="link" id="shell-hash">copiar</button></span>` : ''}</span>${S.installer ? `<a class="btn sm primary" href="${esc(S.serverUrl + S.installer)}" target="_blank" rel="noopener">Baixar instalador</a>` : ''}<button class="ghost-icon xs" id="shell-close">${icon('x', 14)}</button>`;
-  document.body.appendChild(bar);
-  $('#shell-close').onclick = () => bar.remove();
-  if (S.installerHash && $('#shell-hash')) $('#shell-hash').onclick = () => copyText(S.installerHash, 'SHA-256 copiado. Confira no arquivo baixado com: certutil -hashfile NiteGR.exe SHA256');
-}
-
 // ---------------- comunicados e avisos da equipe ----------------
 function renderAnnouncement() {
   $('#announce-bar')?.remove();

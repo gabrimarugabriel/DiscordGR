@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const compression = require('compression');
 const { Server } = require('socket.io');
 
-const { env, ROOT, VERSION } = require('./server/ambiente');
+const { env, ROOT, VERSION, APPS } = require('./server/ambiente');
 const store = require('./server/store');
 const catalog = require('./server/catalog');
 const moderation = require('./server/moderation');
@@ -26,14 +26,34 @@ const limpezaDeAnexos = require('./server/limpeza');
 const saidaDeConta = require('./server/conta');
 
 const database = require('./server/database');
+const cofreDeDados = require('./server/cofre');
+
+// ====================== COFRE ======================
+// Disco apagado pela hospedagem: antes de abrir o banco, um processo à parte busca tudo no cofre.
+// (O resto deste arquivo liga de uma vez só, sem esperar rede.) Se não der, o servidor não abre vazio.
+if (process.env.NITEGR_BUSCAR_COFRE === '1') {
+  cofreDeDados.trazer(database).then(() => process.exit(0), (e) => { console.error('[cofre]', e.message); process.exit(1); });
+  return;
+}
+{
+  let ligado = null;
+  try { ligado = cofreDeDados.configuracao(); } catch (e) { console.error('[cofre]', e.message); process.exit(1); }
+  if (ligado && !fs.existsSync(database.DB_PATH)) {
+    const r = require('child_process').spawnSync(process.execPath, [__filename], { env: { ...process.env, NITEGR_BUSCAR_COFRE: '1' }, stdio: 'inherit' });
+    if (r.status !== 0) { console.error('[cofre] Não consegui buscar os dados guardados. O servidor não vai abrir vazio: confira o cofre e ligue de novo.'); process.exit(1); }
+  }
+}
 
 // ====================== BANCO DE DADOS ======================
 // As contas ficam num banco SQLite numa pasta fixa do PC (fora da pasta do projeto),
 // então atualizar/substituir os arquivos do NiteGR não apaga ninguém.
 const persistCtx = {
   isAdmin: (uid) => { try { return isPlatformAdmin(uid); } catch { return false; } },
-  isBanned: (uid) => { try { return !!activeBan({ uid }); } catch { return false; } }
+  isBanned: (uid) => { try { return !!activeBan({ uid }); } catch { return false; } },
+  aoGravar: (linhas) => cofre?.aoGravar(linhas)
 };
+let entregando = false; // passando tudo para o servidor novo: nada mais muda aqui
+let cofre = null; // ligado mais abaixo, depois da primeira gravação
 
 function bootDatabase() {
   const projectJson = path.join(ROOT, 'db.json');
@@ -162,7 +182,7 @@ const BACKUP_HOURS = Math.max(1, Number(env('BACKUP_HORAS')) || 2);
 const EPHEMERAL_HOST = !!(process.env.RENDER || process.env.FLY_APP_NAME || process.env.RAILWAY);
 // Nessas hospedagens só um disco contratado, montado à parte, guarda os dados de verdade.
 // NITEGR_DISCO=fixo ou NITEGR_DISCO=volatil decide na mão.
-const DISCO_VOLATIL = env('DISCO') ? env('DISCO') === 'volatil' : EPHEMERAL_HOST && (() => {
+const DISCO_VOLATIL = cofreDeDados.configuracao() ? false : env('DISCO') ? env('DISCO') === 'volatil' : EPHEMERAL_HOST && (() => {
   try { return fs.statSync(database.DATA_DIR).dev === fs.statSync(ROOT).dev; } catch { return true; }
 })();
 // HTTPS opcional na LAN: NITEGR_HTTPS=1 gera um certificado autoassinado
@@ -244,6 +264,12 @@ app.get(['/', '/index.html'], (req, res, next) => {
   res.setHeader('Cache-Control', 'no-cache');
   // sem isto, mandar só o endereço do site numa conversa aparece sem nome nem imagem
   res.type('html').send(pagina.html.replace('</head>', () => convite.etiquetas(req, { titulo: 'NiteGR', descricao: 'Conversas, chamadas e comunidades. Sua identidade é o seu número.', caminho: '/' }) + '</head>'));
+});
+app.use((req, res, next) => {
+  // a página continua abrindo (ela mostra "reconectando"); o que lê ou muda dados espera o servidor novo
+  if (!entregando || !/^\/(api|uploads)\//.test(req.path) || ['/api/health', '/api/version', '/api/passagem'].includes(req.path)) return next();
+  res.setHeader('Retry-After', '5');
+  res.status(503).json({ error: 'O NiteGR está atualizando. Volta em alguns segundos.' });
 });
 app.use(express.static(PUBLIC_DIR, {
   index: false,
@@ -389,11 +415,13 @@ app.post('/api/upload', (req, res) => {
   });
 });
 
-app.get('/uploads/:id', (req, res) => {
+app.get('/uploads/:id', async (req, res) => {
   const id = String(req.params.id);
   const meta = db.uploads[id];
   if (!/^[0-9a-f]{24}$/.test(id) || !meta || meta.semUso) return res.status(404).end();
-  const file = store.uploadPath(id);
+  let file = store.uploadPath(id);
+  // servidor recém-ligado: o arquivo ainda pode estar só no cofre
+  if (!file && cofre) { try { await cofre.buscarArquivo('anexos/' + id); file = store.uploadPath(id); } catch {} }
   if (!file) return res.status(404).end();
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'private, max-age=86400');
@@ -501,6 +529,7 @@ function trocarBanco(novo, resumo, { vazio }) {
   jogos.refazer();
   lastFullScan = 0;
   writeNow();
+  cofre?.recomecar();
 
   // ninguém continua logado com a identidade antiga: o app recarrega e entra de novo sozinho
   for (const sock of io.sockets.sockets.values()) {
@@ -556,25 +585,34 @@ function computeVersion() {
   return h.digest('hex').slice(0, 10);
 }
 let APP_VERSION = computeVersion();
-let hashCache = { key: null, hash: null };
 // NiteGR.exe para baixar: em dist/ (compilado aqui) ou em download/ (servidor empacotado)
 const APP_EXE = 'NiteGR.exe';
 function latestInstaller() {
   return ['dist', path.join('dist', 'NiteGR'), 'download'].map(d => path.join(ROOT, d, APP_EXE)).find(f => fs.existsSync(f)) || null;
 }
-// SHA-256 do programa: quem baixa pode conferir se o arquivo não foi trocado
-function installerHash() {
-  const file = latestInstaller();
+const IPA = path.join(ROOT, 'download', 'NiteGR-iPhone.ipa');
+const APK = path.join(ROOT, 'download', 'NiteGR-Android.apk');
+// SHA-256 do arquivo: o app (e quem baixa) confere se ele não foi trocado no caminho
+const hashes = new Map();
+function hashDe(file) {
   if (!file) return null;
   try {
-    const st = fs.statSync(file);
-    const key = `${file}:${st.size}:${st.mtimeMs}`;
-    if (hashCache.key === key) return hashCache.hash;
-    hashCache = { key, hash: crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') };
-    return hashCache.hash;
+    const st = fs.statSync(file), key = `${st.size}:${st.mtimeMs}`;
+    if (hashes.get(file)?.key !== key) hashes.set(file, { key, hash: crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') });
+    return hashes.get(file).hash;
   } catch { return null; }
 }
-app.get('/api/version', (req, res) => res.json({ version: APP_VERSION, release: VERSION, minShell: MIN_SHELL_VERSION, installer: latestInstaller() ? '/download' : null, installerHash: installerHash() }));
+const installerHash = () => hashDe(latestInstaller());
+// o que dá para baixar deste servidor, com a versão de cada um
+function appsParaBaixar() {
+  const out = {};
+  for (const [tipo, file, url] of [['pc', latestInstaller(), '/download'], ['android', APK, '/download/android'], ['iphone', IPA, '/download/iphone']]) {
+    const hash = hashDe(file);
+    if (hash) out[tipo] = { versao: APPS[tipo], url, hash };
+  }
+  return out;
+}
+app.get('/api/version', (req, res) => res.json({ version: APP_VERSION, release: VERSION, minShell: MIN_SHELL_VERSION, installer: latestInstaller() ? '/download' : null, installerHash: installerHash(), apps: appsParaBaixar() }));
 app.get('/download.sha256', (req, res) => {
   const hash = installerHash();
   if (!hash) return res.status(404).send('O NiteGR.exe ainda não está neste servidor.');
@@ -587,10 +625,14 @@ app.get('/download', (req, res) => {
 });
 
 // app do iPhone: vai para o computador, que instala pelo Sideloadly
-const IPA = path.join(ROOT, 'download', 'NiteGR-iPhone.ipa');
 app.get('/download/iphone', (req, res) => {
   if (!fs.existsSync(IPA)) return res.status(404).send('O app do iPhone ainda não está neste servidor.');
   res.download(IPA, 'NiteGR-iPhone.ipa', { dotfiles: 'allow' });
+});
+app.get('/download/android', (req, res) => {
+  if (!fs.existsSync(APK)) return res.status(404).send('O app do Android ainda não está neste servidor.');
+  res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+  res.download(APK, 'NiteGR-Android.apk', { dotfiles: 'allow' });
 });
 
 // ---------- voz: STUN/TURN (sem TURN, chamadas entre redes diferentes falham) ----------
@@ -631,6 +673,8 @@ app.get('/api/health', (req, res) => res.json({
   release: VERSION,
   uptime: Math.round(process.uptime()),
   ia: ia.modo(),
+  cofre: !!cofre,
+  instancia: cofre?.instancia,
   online: presence.size,
   https: httpsListenerEnabled,
   turn: TURN_URLS.length > 0,
@@ -656,7 +700,7 @@ server.requestTimeout = 0; // uploads grandes podem demorar
 const io = new Server(server, {
   maxHttpBufferSize: 8e6,
   // reconectar não serve para driblar a origem: a checagem vale por conexão
-  allowRequest: (req, cb) => cb(null, originAllowed(req.headers.origin, req.headers.host) && connectionAllowed(req)),
+  allowRequest: (req, cb) => cb(null, !entregando && originAllowed(req.headers.origin, req.headers.host) && connectionAllowed(req)),
   cors: { origin: (origin, cb) => cb(null, originAllowed(origin, null)), methods: ['GET', 'POST'] }
 });
 
@@ -1504,21 +1548,34 @@ const ia = require('./server/ia')({
   chave: env('IA_CHAVE') || '', modelo: env('IA_MODELO') || 'claude-opus-5-6', porDia: Number(env('IA_POR_DIA')) >= 0 && env('IA_POR_DIA') ? Number(env('IA_POR_DIA')) : 100,
   meta: () => db.meta, now, salvar: scheduleSave, cota, avisar: avisarDono,
   planos: () => catalog.GR_TIER_ORDER.filter(t => t !== 'none').map(t => grTiersView()[t]).map(t => `- **${t.name}**: R$ ${t.priceBRL.toFixed(2).replace('.', ',')}. ${t.perks.slice(0, 3).join(', ')}.`).join('\n'),
-  limites: () => catalog.GR_TIER_ORDER.map(t => catalog.GR_TIERS[t]).map(t => `${fmtLimit(t.uploadMB)} no ${t.name}`).join(', ')
+  limites: () => catalog.GR_TIER_ORDER.map(t => catalog.GR_TIERS[t]).map(t => `${fmtLimit(t.uploadMB)} no ${t.name}`).join(', '),
+  local: (mensagens) => perguntarNaPonte(mensagens), temLocal: () => pontesDaIA.size > 0, pesquisar: env('IA_PESQUISA') !== '0'
 });
+// computadores da equipe que emprestam o Ollama: o NiteGR.exe aberto recebe a pergunta e devolve a resposta
+const pontesDaIA = new Set();
+async function perguntarNaPonte(mensagens) {
+  for (const sk of [...pontesDaIA].reverse()) {
+    if (!sk.connected || !isPlatformAdmin(sk.data.uid)) { pontesDaIA.delete(sk); continue; }
+    const r = await sk.timeout(60000).emitWithAck('ia:pergunta', { mensagens });
+    if (r?.texto) return str(r.texto, 4000);
+    throw new Error('o computador não respondeu');
+  }
+  return null;
+}
 const CANAIS_DA_IA = new Set(['ch-duvidas', 'ch-ajuda']);
 const canalDaIA = (ctx) => ctx.kind === 'server' && ctx.srv.id === 'srv-geral' && !ctx.ch.isPrivate && ctx.ch.type === 'text' &&
   (CANAIS_DA_IA.has(ctx.ch.id) || (ctx.ch.id === 'ch-geral' && fold(ctx.ch.name).includes('duvida'))); // o "geral" de fábrica virou "dúvidas"
-const iaOcupada = new Set();
+const iaOcupada = new Set(), iaFila = new Map(); // uid => a última mensagem que chegou enquanto ela respondia
 
 async function chamarIA(ctx, me, msg) {
-  if (!msg.content || iaOcupada.has(me.id) || iaOcupada.size >= 5) return;
-  const original = msg.replyTo && findMessage(ctx.id, msg.replyTo.id);
-  if (!ia.deveResponder({ conteudo: msg.content, respondeuA: msg.replyTo ? (original?.isIA ? 'ia' : 'pessoa') : '' })) return;
+  const original = msg.replyTo && findMessage(ctx.id, msg.replyTo.id), particular = !!ctx.group?.ia, duvidas = canalDaIA(ctx);
+  const comGente = duvidas && (db.messages[ctx.id] || []).slice(-15).some(m => !m.isBot && !m.isSystem && m.authorId !== me.id && m.createdAt > now() - 180000);
+  if (msg.poll || msg.combinado || msg.jogo || !ia.deveResponder({ conteudo: msg.content, respondeuA: msg.replyTo ? (original?.isIA ? 'ia' : 'pessoa') : '', particular, duvidas, comGente })) return;
+  if (iaOcupada.has(me.id) || iaOcupada.size >= 20) { if (iaOcupada.has(me.id)) iaFila.set(me.id, [ctx.id, msg]); return; }
   // vai só a conversa desta pessoa com a IA, na última meia hora: sem nomes, números de conta nem mensagens dos outros
-  const conversa = (db.messages[ctx.id] || []).slice(-60).filter(m => m.createdAt > now() - 1800000 && m.content && m.createdAt <= msg.createdAt &&
-    (m.id === msg.id || (m.isIA && m.replyTo?.authorId === me.id)
-      || (m.authorId === me.id && !m.isBot && (db.messages[ctx.id] || []).some(r => r.isIA && r.replyTo?.id === m.id)))).slice(-7);
+  const conversa = (db.messages[ctx.id] || []).slice(-60).filter(m => m.createdAt > now() - (particular ? 86400000 : 1800000) && m.content && m.createdAt <= msg.createdAt &&
+    (m.id === msg.id || (m.isIA && (particular || m.replyTo?.authorId === me.id))
+      || (m.authorId === me.id && !m.isBot && !m.isSystem && (particular || (db.messages[ctx.id] || []).some(r => r.isIA && r.replyTo?.id === m.id))))).slice(particular ? -13 : -7);
   while (conversa[0]?.isIA) conversa.shift();
   const historico = conversa.map(m => ({ role: m.isIA ? 'assistant' : 'user', content: str(m.content, 2000).replace(/<@&?\d+>/g, '@alguém') }));
   const digitando = (on) => io.to(`channel:${ctx.id}`).emit('typing', { channelId: ctx.id, uid: SYSTEM_ID, on });
@@ -1526,16 +1583,22 @@ async function chamarIA(ctx, me, msg) {
   digitando(true);
   const pulso = setInterval(() => digitando(true), 4000);
   try {
-    const [content] = await Promise.all([ia.responder(me.id, historico, !!original?.isIA), new Promise(r => setTimeout(r, 900))]);
+    const [content] = await Promise.all([ia.responder(me.id, historico, { chamada: !!original?.isIA, particular }), new Promise(r => setTimeout(r, 900))]);
     const atual = resolveChannel(ctx.id);
-    if (!content || !atual || !canalDaIA(atual) || !findMessage(ctx.id, msg.id)) return digitando(false); // o canal ou a pergunta foi apagado
+    if (!content || !atual || !canRead(me.id, atual) || !findMessage(ctx.id, msg.id)) return digitando(false); // o canal ou a pergunta foi apagado
     const resposta = { id: msgId(), channelId: ctx.id, authorId: SYSTEM_ID, botName: ia.NOME, isBot: true, isIA: true, content,
-      replyTo: { id: msg.id, authorId: me.id, content: str(msg.content, 120) }, attachments: [], reactions: {}, thread: [], createdAt: now() };
+      replyTo: particular ? null : { id: msg.id, authorId: me.id, content: str(msg.content, 120) }, attachments: [], reactions: {}, thread: [], createdAt: now() };
     db.messages[ctx.id].push(resposta);
     trimChannel(ctx.id);
     scheduleSave();
-    deliver(atual, 'message:new', { channelId: ctx.id, serverId: atual.srv.id, message: resposta });
-  } finally { clearInterval(pulso); iaOcupada.delete(me.id); }
+    deliver(atual, 'message:new', { channelId: ctx.id, serverId: atual.srv?.id || null, message: resposta });
+  } finally {
+    clearInterval(pulso); iaOcupada.delete(me.id);
+    const [canal, espera] = iaFila.get(me.id) || [];
+    iaFila.delete(me.id);
+    const seguinte = canal && resolveChannel(canal);
+    if (seguinte && canRead(me.id, seguinte)) chamarIA(seguinte, me, espera).catch(e => console.error('[ia]', e));
+  }
 }
 setInterval(() => { try { combinados.avisar(); } catch (e) { console.error('[combinados]', e); } }, 15000);
 
@@ -1813,6 +1876,7 @@ io.on('connection', (socket) => {
       minShell: MIN_SHELL_VERSION,
       installer: latestInstaller() ? '/download' : null,
       installerHash: installerHash(),
+      apps: appsParaBaixar(),
       iphoneApp: fs.existsSync(IPA) ? '/download/iphone' : null,
       announcement: db.meta.announcement,
       notices,
@@ -2370,6 +2434,26 @@ io.on('connection', (socket) => {
     return ok({ groupId: group.id });
   }, { limit: 5 });
 
+  // conversa particular com o Assistente: um grupo de uma pessoa só, com a marca "ia"
+  on('ia:abrir', (data, me) => {
+    let g = db.groups.find(x => x.ia && x.members[0] === me.id);
+    if (!g) {
+      g = { id: store.newId('gdm'), name: ia.NOME, ownerId: me.id, members: [me.id], ia: true, createdAt: now() };
+      db.groups.push(g);
+      scheduleSave();
+      pushGroups(g.members);
+    }
+    return ok({ groupId: g.id });
+  }, { limit: 10 });
+
+  // o NiteGR.exe de alguém da equipe empresta (ou para de emprestar) o Ollama do computador
+  on('ia:ponte', (data, me) => {
+    if (!isPlatformAdmin(me.id)) return fail('Só a equipe pode ligar a IA do computador.');
+    if (data.ligada) pontesDaIA.add(socket); else pontesDaIA.delete(socket);
+    return ok({ modo: ia.modo() });
+  }, { limit: 10 });
+  socket.on('disconnect', () => pontesDaIA.delete(socket));
+
   on('group:leave', (data, me) => {
     const g = db.groups.find(x => x.id === str(data.groupId, 60));
     if (!g || !g.members.includes(me.id)) return fail('Grupo não encontrado.');
@@ -2388,7 +2472,7 @@ io.on('connection', (socket) => {
   on('group:add', (data, me) => {
     const g = db.groups.find(x => x.id === str(data.groupId, 60));
     const id = parseId(data.id);
-    if (!g || !g.members.includes(me.id)) return fail('Grupo não encontrado.');
+    if (!g || g.ia || !g.members.includes(me.id)) return fail('Grupo não encontrado.');
     if (!id || !me.friends.includes(id)) return fail('Você só pode adicionar amigos.');
     if (g.members.includes(id)) return fail('Essa pessoa já está no grupo.');
     if (g.members.length >= 10) return fail('Grupos têm no máximo 10 pessoas.');
@@ -2402,7 +2486,7 @@ io.on('connection', (socket) => {
   on('group:rename', (data, me) => {
     const g = db.groups.find(x => x.id === str(data.groupId, 60));
     const name = cleanName(data.name, 40);
-    if (!g || !g.members.includes(me.id) || !name) return fail('Não foi possível renomear.');
+    if (!g || g.ia || !g.members.includes(me.id) || !name) return fail('Não foi possível renomear.');
     g.name = name;
     scheduleSave();
     pushGroups(g.members);
@@ -2565,7 +2649,7 @@ io.on('connection', (socket) => {
     scheduleSave();
     deliver(ctx, 'message:new', { channelId: ctx.id, serverId: ctx.srv?.id || null, message: msg });
     if (ctx.kind === 'server' && !ctx.ch.isPrivate) botNamespace.emit('messageCreate', { channelId: ctx.id, serverId: ctx.srv.id, authorId: me.id, author: me.displayName, content });
-    if (canalDaIA(ctx)) chamarIA(ctx, me, msg).catch(e => console.error('[ia]', e));
+    chamarIA(ctx, me, msg).catch(e => console.error('[ia]', e));
     return ok({ id: msg.id });
   }, { limit: 25 });
 
@@ -4072,7 +4156,7 @@ function dbInfo() {
   const backups = persist.listBackups();
   let counts = null;
   try { counts = persist.counts(); } catch {}
-  return { driver: persist.driver, path: persist.path, dataDir: persist.dataDir, backupDir: persist.backupDir, backups: backups.length, lastBackup: backups[0] || null, counts, saving: !saveFailing, keepBackups: persist.keepBackups, backupMirror: persist.backupMirror, backupHours: BACKUP_HOURS, ephemeral: DISCO_VOLATIL, baixadoEm: db.meta.backupBaixadoEm || 0 };
+  return { cofre: cofre?.estado() || null, driver: persist.driver, path: persist.path, dataDir: persist.dataDir, backupDir: persist.backupDir, backups: backups.length, lastBackup: backups[0] || null, counts, saving: !saveFailing, keepBackups: persist.keepBackups, backupMirror: persist.backupMirror, backupHours: BACKUP_HOURS, ephemeral: DISCO_VOLATIL, baixadoEm: db.meta.backupBaixadoEm || 0 };
 }
 
 // aplica no servidor o que foi mudado direto no arquivo (colunas da tabela "usuarios")
@@ -4138,8 +4222,56 @@ const apagarContas = () => { try { conta.finalizar(); } catch (e) { console.erro
 setTimeout(apagarContas, 3000).unref();
 setInterval(apagarContas, 60000).unref();
 
+// ---------- cofre: guardar fora daqui e entregar para o servidor novo ----------
+if (persist.driver !== 'json') cofre = cofreDeDados.criar({
+  db, pasta: store.UPLOAD_DIR, temporario: database.DATA_DIR,
+  caminhoDoAnexo: (id) => store.uploadPath(id),
+  fotografar: (arquivo) => { if (!writeNow()) throw new Error('o banco não está gravando'); persist.copiarPara(arquivo); },
+  avisar: (texto) => avisarDono('banco', 'cofre: ' + texto)
+});
+cofre?.ligar();
+const ESPERA_DA_PASSAGEM = (Number(env('COFRE_ESPERA_S')) || 180) * 1000;
+// Ninguém muda mais nada aqui. Fechar a conexão (em vez de "desconectar") faz o app tentar de novo sozinho
+// e cair no servidor novo.
+const soltarConexoes = () => { for (const c of Object.values(io.engine.clients)) c.close(true); };
+async function entregarTudo() {
+  entregando = true;
+  soltarConexoes();
+  await new Promise(r => setTimeout(r, 400));
+  lastFullScan = 0;
+  if (!writeNow()) throw new Error('o banco não está gravando');
+  await cofre.despejar(45000);
+  cofre.congelar();
+}
+app.post('/api/passagem', async (req, res) => {
+  if (!cofre || !cofre.passagemCerta(req.headers['x-nitegr-quando'], req.headers['x-nitegr-prova'])) return res.status(404).end();
+  if (entregando) return res.status(cofre.congelado ? 200 : 409).json({ ok: cofre.congelado });
+  try {
+    await entregarTudo();
+    console.log('[cofre] Tudo entregue. Esperando o servidor novo assumir.');
+    res.json({ ok: true });
+    // Se a atualização não der certo, as pessoas continuam chegando aqui: volta a funcionar.
+    const conferir = setInterval(async () => {
+      if (closing) return clearInterval(conferir);
+      try {
+        const r = await fetch(`${process.env.RENDER_EXTERNAL_URL || 'http://127.0.0.1:' + PORT}/api/health`, { signal: AbortSignal.timeout(8000) });
+        if ((await r.json()).instancia !== cofre.instancia) return;
+      } catch { return; }
+      clearInterval(conferir);
+      cofre.descongelar();
+      entregando = false;
+      console.warn('[cofre] O servidor novo não assumiu. Este voltou a atender.');
+    }, ESPERA_DA_PASSAGEM);
+    conferir.unref();
+  } catch (e) {
+    entregando = false;
+    console.error('[cofre] não consegui entregar:', e.message);
+    res.status(500).json({ error: 'cofre' });
+  }
+});
+
 let closing = false;
-function shutdown() {
+async function shutdown() {
   if (closing) return;
   closing = true;
   // Última gravação, com varredura completa: pega até o que alguém esqueceu de marcar como mudado.
@@ -4151,6 +4283,11 @@ function shutdown() {
     if (!gravou) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
   }
   clearTimeout(retryTimer);
+  if (cofre && !cofre.congelado) {
+    entregando = true;
+    soltarConexoes();
+    try { await cofre.despejar(22000); console.log('[cofre] Tudo guardado.'); } catch (e) { console.error('[cofre] desligando com mudanças por guardar:', e.message); }
+  }
   persist.close();
   console.log(gravou ? '[banco] Tudo gravado. Servidor desligado.' : '[banco] O servidor desligou sem conseguir gravar as últimas mudanças.');
   process.exit(gravou ? 0 : 1);

@@ -6,7 +6,7 @@
 
   // Telas próprias do iPhone (iphone.js e iphone.css). dgr_iphone=1 liga em outro aparelho, para testar.
   try {
-    if (/iPhone|iPod/.test(navigator.userAgent) || localStorage.getItem('dgr_iphone') === '1') document.documentElement.classList.add('iphone');
+    if (/iPhone|iPod|Android.+Mobile/.test(navigator.userAgent) || localStorage.getItem('dgr_iphone') === '1') document.documentElement.classList.add('iphone');
   } catch { }
 
   // Quem já tem sessão guardada vê "abrindo" em vez de a tela de entrada piscar antes do app.

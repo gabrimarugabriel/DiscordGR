@@ -64,17 +64,27 @@ Atrás de proxy, use HTTPS: fora do `localhost`, microfone e tela só funcionam 
 
 ## Assistente (IA)
 
-Responde nos canais **dúvidas** e **ajuda-com-erros** do servidor de suporte (`server/ia.js`).
+Cada pessoa tem uma conversa particular com ele (**Conversas › Assistente**), em que toda mensagem é respondida. Ele também responde em **dúvidas** e **ajuda-com-erros**, no servidor de suporte. Nesses canais, fica quieto quando duas pessoas estão conversando, a menos que façam uma pergunta ou chamem `@Assistente`.
 
-| Modo | Quando | O que faz |
+São três IAs. Cada uma cobre a falta da anterior:
+
+| IA | Quando | O que faz |
 |---|---|---|
-| Simples | Sem chave | Procura a resposta em uma lista de temas do NiteGR. É grátis, só em português, e nada sai do servidor. |
-| Completo | Com `NITEGR_IA_CHAVE` | O Claude lê os mesmos temas e escreve a resposta, em qualquer idioma. Tem custo por pergunta. |
+| Claude | Com `NITEGR_IA_CHAVE` | Conversa sobre tudo, em qualquer idioma. Tem custo por pergunta. |
+| Ollama | Com a chave ligada em **ADM › Plataforma** | Um modelo no seu computador responde. É grátis. |
+| Própria | Sempre | Papo, contas, medidas, datas, sorteios, Wikipédia e dúvidas do NiteGR. Só em português. Não entende tudo como um modelo grande. |
+
+**Ollama no seu computador.** Instale o [Ollama](https://ollama.com/download) e baixe um modelo, como o `qwen3:8b`. Abra o `NiteGR.exe` com a conta da equipe, entre em **ADM › Plataforma** e ligue **Usar a IA deste computador**. Funciona enquanto o NiteGR estiver aberto nesse computador. Com ele desligado, a IA própria responde. O programa só fala com o Ollama do próprio computador (`127.0.0.1:11434`), e nada precisa ser aberto no roteador.
+
+O modelo escolhido é o maior de até 9,5 GB entre os instalados. Os de tradução, de código e os "sem censura" não são usados.
 
 | Variável | Padrão | Para quê |
 |---|---|---|
 | `NITEGR_IA_CHAVE` | vazia | Chave criada em [platform.claude.com](https://platform.claude.com) |
 | `NITEGR_IA_MODELO` | `claude-opus-5-6` | `claude-haiku-5-5` custa bem menos |
-| `NITEGR_IA_POR_DIA` | `100` | Máximo de perguntas por dia. Depois disso, o modo simples responde |
+| `NITEGR_IA_POR_DIA` | `100` | Máximo de perguntas por dia ao Claude |
+| `NITEGR_IA_PESQUISA` | ligada | `0` desliga a pesquisa na Wikipédia |
 
-No modo completo vai para a Anthropic só a conversa da pessoa com o Assistente, sem nome nem número da conta. O Claude Opus 5.6 guarda os dados por 30 dias. Se a chave falhar, o modo simples responde no lugar.
+**O que sai do servidor.** O nome e o número da conta nunca vão junto. Para a Wikipédia vai só o assunto de um pedido claro ("o que é buraco negro") ou de uma palavra solta. Para o Claude ou o Ollama vai a conversa da pessoa com o Assistente. O Claude Opus 5.6 guarda os dados por 30 dias.
+
+O código fica em `server/ia.js` (quem responde), `server/papo.js` (IA própria) e `public/js/ia-pc.js` (Ollama).

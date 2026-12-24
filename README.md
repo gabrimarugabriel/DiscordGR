@@ -1,14 +1,14 @@
 <div align="center">
 
-<a href="https://github.com/gabrimarugabriel/DiscordGR/releases/latest"><img src="docs/fotos/faixa.png" width="100%" alt="NiteGR 1.0 beta. Converse, ligue e combine coisas com a sua turma."></a>
+<a href="https://github.com/gabrimarugabriel/DiscordGR/releases/latest"><img src="docs/fotos/faixa.png" width="100%" alt="NiteGR 1.1 beta. Converse, ligue e combine coisas com a sua turma."></a>
 
-# Versão nova: NiteGR 1.0 beta
+# Versão nova: NiteGR 1.1 beta
 
-**24 de dezembro de 2026** · [veja tudo o que mudou](NOVIDADES.md#10-beta)
+**24 de dezembro de 2026** · [veja tudo o que mudou](NOVIDADES.md#11-beta)
 
-<a href="https://github.com/gabrimarugabriel/DiscordGR/releases/download/v1.0-beta/NiteGR.exe"><img src="docs/fotos/baixar-windows.png" width="300" alt="Baixar para PC, Windows 10 e 11"></a>
-&nbsp;
-<a href="https://github.com/gabrimarugabriel/DiscordGR/releases/download/v1.0-beta/NiteGR-iPhone.ipa"><img src="docs/fotos/baixar-iphone.png" width="300" alt="Baixar para iPhone, pelo Sideloadly"></a>
+<a href="https://github.com/gabrimarugabriel/DiscordGR/releases/download/v1.1-beta/NiteGR.exe"><img src="docs/fotos/baixar-windows.png" width="270" alt="Baixar para PC, Windows 10 e 11"></a>
+<a href="https://github.com/gabrimarugabriel/DiscordGR/releases/download/v1.1-beta/NiteGR-Android.apk"><img src="docs/fotos/baixar-android.png" width="270" alt="Baixar para Android, direto no celular"></a>
+<a href="https://github.com/gabrimarugabriel/DiscordGR/releases/download/v1.1-beta/NiteGR-iPhone.ipa"><img src="docs/fotos/baixar-iphone.png" width="270" alt="Baixar para iPhone, pelo Sideloadly"></a>
 
 [Abrir no navegador](https://discordgr.onrender.com) · [Como instalar](#só-quero-usar) · [Montar o seu servidor](#monte-o-seu-servidor) · [Todas as versões](NOVIDADES.md)
 
@@ -16,27 +16,30 @@
 
 O NiteGR é um lugar para conversar, ligar e combinar coisas com a sua turma. Não pede e-mail nem @: cada pessoa ganha um número, e é por ele que os amigos te encontram.
 
-### O que chegou na 1.0 beta
+### O que chegou na 1.1 beta
 
-- **Servidor de suporte** com regras, pedidos particulares e mural de ideias
-- **25 idiomas**
-- **iPhone refeito**, com gestos, zoom nas fotos e ligação em tela cheia
-- **Ligação privada** entre amigos, que volta sozinha se a internet cair
-- **Combinados, Ligue Quatro e pergunta do dia**
+- **Visual novo** no computador e no celular
+- **NiteGR para Android**, em um arquivo `.apk`
+- **Atualizar pelo aplicativo:** quando sai versão nova, aparece um botão
+- **Câmera** nas salas de voz e nas ligações, com tela cheia própria no celular
+- **Tela do iPhone** transmitida com som
+- **Assistente (IA):** uma conversa em que toda mensagem tem resposta
+- **Os seus próprios sons** na mesa de sons
+- **Cofre:** contas e mensagens podem ficar guardadas fora do servidor
 
 ## O que dá para fazer
 
 | | |
 |---|---|
 | **Conversar** | mensagens, fotos, arquivos, áudios, figurinhas e reações |
-| **Ligar** | voz com amigos, salas de voz e transmissão de tela |
+| **Ligar** | voz e câmera com amigos, salas de voz e transmissão de tela |
 | **Juntar a turma** | servidores com canais, cargos e convites por link |
 | **Combinar** | marque dia e hora e veja quem vai |
 | **Brincar** | Ligue Quatro na conversa e uma pergunta nova por dia |
 | **Pedir ajuda** | servidor de suporte com regras e mural de ideias para votar |
 | **Cuidar** | painel de administração, denúncias, backup e restauração |
 
-<div align="center"><img src="docs/fotos/computador.png" width="68%" alt="Conversa no computador, com um combinado marcado"> <img src="docs/fotos/iphone-conversa.png" width="24%" alt="A mesma conversa no iPhone"></div>
+<div align="center"><img src="docs/fotos/computador.png" width="68%" alt="Conversa e câmeras no computador"> <img src="docs/fotos/iphone-conversa.png" width="24%" alt="Sala de voz com câmeras no celular"></div>
 
 <div align="center"><img src="docs/fotos/suporte.png" width="80%" alt="Servidor de suporte do NiteGR"></div>
 
@@ -45,7 +48,9 @@ O NiteGR é um lugar para conversar, ligar e combinar coisas com a sua turma. N�
 - **Navegador:** abra <https://discordgr.onrender.com>.
 - **Windows 10 ou 11:** baixe o [`NiteGR.exe`](https://discordgr.onrender.com/download) e abra. Não precisa instalar. Se o Windows avisar que não conhece o programa, clique em **Mais informações** e em **Executar assim mesmo**.
 - **iPhone:** baixe o [`NiteGR-iPhone.ipa`](https://discordgr.onrender.com/download/iphone) em um computador e instale pelo [Sideloadly](https://sideloadly.io) com o seu Apple ID.
-- **Android:** abra pelo navegador e escolha **Adicionar à tela inicial**.
+- **Android 8 ou mais novo:** baixe o [`NiteGR-Android.apk`](https://discordgr.onrender.com/download/android) no celular e toque no arquivo. O Android pede para permitir a instalação de fora da Play Store: libere e continue.
+
+Para atualizar depois, use o botão que aparece no app ou vá em **Configurações › Sobre › Atualizações**. No iPhone, a versão nova também entra pelo Sideloadly.
 
 O primeiro acesso pode demorar perto de um minuto, se o servidor estiver dormindo.
 
@@ -77,6 +82,7 @@ São variáveis de ambiente, e todas são opcionais.
 | `NITEGR_ANEXOS` | pasta das fotos e dos arquivos |
 | `NITEGR_PIX_CHAVE` | sua chave Pix |
 | `NITEGR_PIX_NOME` e `NITEGR_PIX_CIDADE` | nome e cidade de quem recebe |
+| `NITEGR_COFRE_ENDERECO`, `NITEGR_COFRE_NOME`, `NITEGR_COFRE_ID` e `NITEGR_COFRE_CHAVE` | cofre fora do servidor, para nada se perder ([como ligar](docs/ATUALIZAR-SEM-PERDER.md)) |
 | `NITEGR_TURN_URLS`, `NITEGR_TURN_USER` e `NITEGR_TURN_PASS` | servidor TURN, para ligações entre redes que se bloqueiam |
 
 Exemplo no PowerShell:
@@ -91,7 +97,7 @@ Fora do `localhost`, o microfone e a transmissão de tela só funcionam com **HT
 
 ### Colocar na internet
 
-- **Render:** crie um Blueprint apontando para a sua cópia do projeto. O [`render.yaml`](render.yaml) já traz a configuração, mas troque o `name` pelo seu. No plano grátis, **o disco é apagado a cada atualização ou reinício**: leia [como atualizar sem perder nada](docs/ATUALIZAR-SEM-PERDER.md).
+- **Render:** crie um Blueprint apontando para a sua cópia do projeto. O [`render.yaml`](render.yaml) já traz a configuração, mas troque o `name` pelo seu. No plano grátis, **o disco é apagado a cada atualização ou reinício**. Ligue o cofre antes de abrir para outras pessoas: veja [como atualizar sem perder nada](docs/ATUALIZAR-SEM-PERDER.md).
 - **Servidor próprio:** siga o [passo a passo para a Oracle Cloud](deploy/oracle/README.md).
 
 ### Fazer os aplicativos do seu servidor
@@ -137,12 +143,13 @@ Quer criar um bot? Comece pelo [`bot-example.js`](bot-example.js). O resto está
 - Sem um servidor TURN, algumas ligações entre redes diferentes não conectam.
 - O pagamento por Pix é conferido à mão por quem cuida do servidor.
 - O `NiteGR.exe` ainda não tem assinatura digital.
+- O Android ainda não transmite a tela, só assiste.
 
 ## Código-fonte
 
-<a href="https://github.com/gabrimarugabriel/DiscordGR/archive/refs/tags/v1.0-beta.zip"><img src="docs/fotos/baixar-codigo.png" width="300" alt="Baixar o código-fonte da 1.0 beta"></a>
+<a href="https://github.com/gabrimarugabriel/DiscordGR/archive/refs/tags/v1.1-beta.zip"><img src="docs/fotos/baixar-codigo.png" width="300" alt="Baixar o código-fonte da 1.1 beta"></a>
 
-Também em [`.tar.gz`](https://github.com/gabrimarugabriel/DiscordGR/archive/refs/tags/v1.0-beta.tar.gz), ou com `git clone`, como está em [Monte o seu servidor](#monte-o-seu-servidor).
+Também em [`.tar.gz`](https://github.com/gabrimarugabriel/DiscordGR/archive/refs/tags/v1.1-beta.tar.gz), ou com `git clone`, como está em [Monte o seu servidor](#monte-o-seu-servidor).
 
 ## Licença
 

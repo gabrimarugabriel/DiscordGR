@@ -7,14 +7,20 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// A chave que assina o app fica fora do projeto e nunca vai para o GitHub.
+// Sem ela o build de lançamento sai sem assinatura (o de teste continua funcionando).
+def chave = new Properties()
+def arquivoDaChave = file(System.getenv('NITEGR_CHAVE_ANDROID') ?: "${System.getProperty('user.home')}/NiteGR-chave-android/chave.properties")
+if (arquivoDaChave.exists()) arquivoDaChave.withInputStream { chave.load(it) }
+
 android {
     namespace = "com.nitegr.app"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.nitegr.app"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 4
-        versionName "4.0.0"
+        versionCode 5
+        versionName "4.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -22,10 +28,20 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        lancamento {
+            if (chave.arquivo) {
+                storeFile file(chave.arquivo)
+                storePassword chave.senha
+                keyAlias chave.nome
+                keyPassword chave.senha
+            }
+        }
+    }
     buildTypes {
         release {
-            minifyEnabled true
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (chave.arquivo) signingConfig signingConfigs.lancamento
+            minifyEnabled false
         }
     }
 }

@@ -18,7 +18,7 @@ mobile/
 
 ## Android — APK
 
-APK pronto: `../dist-mobile/NiteGR-android.apk` (se existir) ou compile de novo.
+APK pronto e assinado: `../download/NiteGR-Android.apk`.
 
 No Windows, precisa de:
 - Node.js 24+ (`npm install` dentro de `mobile/`)
@@ -31,12 +31,17 @@ cd mobile
 npm install
 npx cap sync android
 cd android
-.\gradlew.bat assembleDebug
+.\gradlew.bat assembleRelease
 ```
 
-O APK sai em `mobile/android/app/build/outputs/apk/debug/app-debug.apk`.
-Passe para o celular e instale permitindo "instalar apps desconhecidos".
-Para a Play Store é preciso gerar um APK/AAB **release assinado** com sua chave.
+O APK sai em `mobile/android/app/build/outputs/apk/release/`. Copie para `../download/NiteGR-Android.apk`.
+
+A assinatura usa uma chave que fica **fora do projeto**: o arquivo `chave.properties` (`storeFile`, `storePassword`,
+`keyAlias` e `keyPassword`) no caminho da variável `NITEGR_CHAVE_ANDROID`. O Android só aceita atualizar por cima quando o APK novo
+tem a mesma chave: perdeu a chave, todo mundo precisa desinstalar. Sem a chave, use `assembleDebug` para testar.
+
+Ao lançar uma versão, aumente `versionCode` e `versionName` em `android/app/build.gradle`, o número em `appendUserAgent`
+(`capacitor.config.json`) e `nitegr.apps` no `package.json` da raiz. É por esse número que o app avisa que saiu versão nova.
 
 Permissões já declaradas: `INTERNET`, `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS` e `CAMERA`
 (o app pede microfone/câmera na primeira call). Para voz/vídeo funcionarem, o site

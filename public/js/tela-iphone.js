@@ -5,7 +5,8 @@ const TELA_QUALIDADES = [
   ...QUALITIES.filter(q => ['720p30', '1080p30', '1080p60'].includes(q.id)),
   { id: 'nativa60', h: 1440, w: 2560, fps: 60, label: 'Resolução do iPhone · 60 fps · bitrate máximo', bitrate: 50000000 }
 ];
-const ehIphone = () => document.documentElement.classList.contains('iphone');
+// as telas de celular valem também no Android; aqui é só o aparelho da Apple
+const ehIphone = () => document.documentElement.classList.contains('iphone') && !/Android/.test(navigator.userAgent);
 const appSabeTransmitir = () => !!window.Capacitor?.nativePromise && !!window.Capacitor.PluginHeaders?.some(p => p.name === 'Tela');
 const transmitindo = () => !!voice.screenStream || !!voice.telaIphone;
 const telasAssistidas = new Map(); // id da transmissão -> {pc, uid, fila}

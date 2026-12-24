@@ -352,6 +352,7 @@ function channelIntroHtml(info) {
   }
   const suporte = introSuporte(info);
   if (suporte) return suporte;
+  if (info.group?.ia) return `<div class="chan-intro"><div class="intro-ico">${icon('sparkles', 30)}</div><h2>Assistente</h2>${avisoDaIA(info)}</div>`;
   if (info.kind === 'group') return `<div class="chan-intro"><div class="intro-ico">${icon('users', 30)}</div><h2>${esc(info.group?.name || 'Grupo')}</h2><p class="muted">Começo do grupo.</p></div>`;
   return `<div class="chan-intro"><div class="intro-ico">${icon(channelIcon(info.ch), 30)}</div><h2>${esc(info.ch.name)}</h2><p class="muted">${esc(info.ch.topic || 'O canal começa aqui. Puxa uma cadeira.')}</p>${avisoDaIA(info)}</div>`;
 }
@@ -600,7 +601,7 @@ function renderComposerState() {
   const info = channelContextInfo();
   const inp = $('#composer-input');
   if (!info) return;
-  inp.placeholder = info.kind === 'dm' ? `Mensagem para ${prof(info.other).displayName}` : info.kind === 'group' ? `Mensagem em ${info.group?.name || 'grupo'}` : `Mensagem em #${info.ch.name}`;
+  inp.placeholder = info.kind === 'dm' ? `Mensagem para ${prof(info.other).displayName}` : info.group?.ia ? 'Escreva para o Assistente' : info.kind === 'group' ? `Mensagem em ${info.group?.name || 'grupo'}` : `Mensagem em #${info.ch.name}`;
   const lock = composerLockReason();
   $('#composer').classList.toggle('hidden', !!lock);
   $('#composer-lock').classList.toggle('hidden', !lock);
@@ -720,6 +721,14 @@ async function enviarFigurinha(id) {
 }
 
 let typingSentAt = 0;
+// alturas das barras de vidro: a conversa rola por baixo delas (visual.css, parte 10)
+function medirBarras() {
+  const b = $('#messages'), noFim = b.scrollHeight - b.scrollTop - b.clientHeight < 4;
+  const m = $('.main').style, call = $('.barra-call.dentro')?.offsetHeight || 0; // no celular, a barra da call fica logo abaixo do topo
+  m.setProperty('--barra-topo', `${$('#topbar').offsetHeight + (call && call + 4)}px`);
+  m.setProperty('--barra-escrever', `${$('.composer-area').offsetHeight}px`);
+  if (noFim) b.scrollTop = b.scrollHeight;
+}
 function initComposer() {
   const inp = $('#composer-input');
   $('#composer').onsubmit = (e) => { e.preventDefault(); sendComposer(); };
@@ -765,6 +774,10 @@ function initComposer() {
   $('#btn-emoji').onclick = (e) => openEmojiPicker(e.currentTarget.getBoundingClientRect(), (em) => insertAtCursor(em), { aoFigurinha: enviarFigurinha });
   $('#btn-record').onclick = () => toggleVoiceRecording();
   $('#jump-latest').onclick = () => { const b = $('#messages'); b.scrollTop = b.scrollHeight; };
+  // as barras são de vidro: a conversa passa por baixo delas, e o visual.css precisa saber a altura de cada uma
+  const olharBarras = new ResizeObserver(medirBarras);
+  olharBarras.observe($('#topbar'), { box: 'border-box' });
+  olharBarras.observe($('.composer-area'), { box: 'border-box' });
 
   const box = $('#messages');
   let antes = 0;

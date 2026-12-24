@@ -626,6 +626,7 @@ async function admPlatform(body) {
         <div class="row end"><button class="btn" id="db-restaurar">${icon('undo-2', 15)} Restaurar backup</button></div>` : ''}
         <small id="db-health-last" class="muted">health verificado ao abrir o painel</small>
       </article>
+      ${cartaoDaIaDoPc()}
       <article class="adm-card">
         <header>${icon('shield-alert', 17)}<h3>Imagens bloqueadas recentemente</h3></header>
         <div class="flag-list">${res.flags.length ? res.flags.map(f => `<div class="flag-row">
@@ -650,6 +651,7 @@ async function admPlatform(body) {
     $('#lig-teste').onclick = () => rpc('admin:ligacao', { teste: true });
   }
   $('#fu-go').onclick = async () => { if (await confirmDialog('Atualizar todo mundo', 'Quem está online recarrega o app agora (quem está em call recarrega ao sair).', { ok: 'Atualizar' })) rpc('admin:force-update'); };
+  cuidarDoCartaoDaIa();
   $('#db-backup').onclick = async () => { const r = await rpc('admin:backup'); if (r.ok) renderAdmin(); };
   for (const [id, completo] of [['#db-download', true], ['#db-download-leve', false]]) {
     $(id).onclick = async () => { if (await baixarBackup($(id), completo) && A.tab === 'platform') renderAdmin(); };

@@ -1,0 +1,14 @@
+{
+  "id": "1.1-beta",
+  "versao": "1.1 beta",
+  "itens": [
+    { "icone": "refresh-cw", "titulo": "Atualizar pelo aplicativo", "texto": "Quando sair uma versão nova, aparece um aviso com o botão para atualizar." },
+    { "icone": "hard-drive", "titulo": "Cofre de contas e mensagens", "texto": "Quem cuida do servidor pode guardar tudo fora dele. Com o cofre ligado, atualizar não apaga nada." },
+    { "icone": "messages-square", "titulo": "Assistente", "texto": "Pode falar de qualquer assunto" },
+    { "icone": "sparkles", "titulo": "Visual novo", "texto": "Telas redesenhadas no computador e no celular." },
+    { "icone": "smartphone", "titulo": "NiteGR para Android", "texto": "Agora tem aplicativo para Android, com telas próprias para celular." },
+    { "icone": "maximize", "titulo": "Tela cheia no celular", "texto": "A câmera e a transmissão agora abrem em uma tela cheia própria do NiteGR." },
+    { "icone": "video", "titulo": "Câmera nas chamadas", "texto": "Mostre o rosto nas salas de voz e nas ligações." },
+    { "icone": "music", "titulo": "Sons novos e os seus", "texto": "Coloque os seus próprios sons em MP3 na mesa de sons." }
+  ]
+}

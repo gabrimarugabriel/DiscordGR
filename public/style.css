@@ -1,6 +1,5 @@
 /* NiteGR — folha única.
-   Conceito: tudo calmo e uma cor só chamando atenção. Fundos quase neutros, espaço livre, e a cor de destaque
-   fica para o que a pessoa vai tocar. O movimento e a luz aparecem quando o mouse, o dedo ou uma novidade chega.
+   Lugar, tamanho e cor de cada tema. A luz, o volume e a forma das peças ficam em visual.css.
    Ordem: 1 fontes · 2 aparência (temas, letra, cantos) · 3 base · 4 peças · 5 entrada · 6 estrutura
    7 conversa · 8 painéis e perfil · 9 janelas · 10 início · 11 configurações · 12 loja, GR e Pix
    13 painel ADM · 14 itens da loja · 15 papéis de parede, balões e densidade · 16 efeitos · 17 telas menores */
@@ -23,11 +22,11 @@
   --r-xs: 6px; --r-sm: 10px; --r: 14px; --r-lg: 20px; --r-xl: 28px; --r-pill: 999px;
   --ease: cubic-bezier(.2, .8, .2, 1);
 
-  /* casa (padrão) */
-  --bg0: #0d1614; --bg1: #121e1b; --bg2: #172521; --bg3: #20312c; --bg4: #2b3f39; --bg5: #456058;
-  --text: #f3f1e8; --text2: #c0cdc6; --text3: #96a8a0;
-  --accent: #f5b82e; --accent-2: #f7b9b0; --accent-3: #7db5e3; --punch: #ec5b38; --ink: #12211d;
-  --mint: #a5dc86; --cyan: #a9d2f2; --danger: #ffaa9e; --warn: #ffd676;
+  /* noite (padrão) */
+  --bg0: #090a10; --bg1: #12141d; --bg2: #171a25; --bg3: #212534; --bg4: #2d3245; --bg5: #4a5170;
+  --text: #f6f3ec; --text2: #c6c9d6; --text3: #9ea3b6;
+  --accent: #ffb52e; --accent-2: #ffc9a8; --accent-3: #6f9dff; --punch: #ff5a36; --ink: #17131f;
+  --mint: #7fe3a1; --cyan: #a9cbff; --danger: #ffaa9e; --warn: #ffd676;
   --solid-danger: #b9301a;
   --gr: var(--accent-2); --gr-ink: var(--accent-2);
   --line: color-mix(in srgb, var(--text) 13%, transparent);
@@ -38,7 +37,7 @@
 
   /* tudo que nasce da cor de destaque (inclusive a cor livre do usuário) */
   --on-accent: var(--ink);
-  --punch-deep: color-mix(in srgb, var(--punch) 82%, #000);
+  --punch-deep: color-mix(in srgb, var(--punch) 76%, #000);
   --accent-text: color-mix(in srgb, var(--accent) 78%, var(--text));
   --accent-strong: color-mix(in srgb, var(--accent) 86%, #fff);
   --accent-soft: color-mix(in srgb, var(--accent) 20%, transparent);
@@ -310,7 +309,7 @@ button.id-chip:hover { color: var(--text); background: var(--bg4); }
 
 /* ===== 5. Entrada ===== */
 .auth { position: fixed; inset: 0; z-index: 50; display: grid; grid-template-columns: minmax(0, 1fr) minmax(400px, 500px); background: var(--bg1); }
-.auth-art { position: relative; overflow: hidden; background: #0d1614; }
+.auth-art { position: relative; overflow: hidden; }
 .auth-art { direction: ltr; }
 .auth-art svg { display: block; }
 .auth-art svg svg:not(:has(g)) { display: none; } /* só as janelas com gente, bicho e planta ficam acesas */
@@ -1037,7 +1036,7 @@ button.vp-aviso:hover { background: var(--bg5); }
 .tp i:nth-child(1) { left: 5px; top: 23px; width: calc(30% - 10px); height: 8px; background: var(--e); }
 .tp i:nth-child(2) { left: calc(30% + 8px); top: 24px; width: 34%; height: 13px; background: var(--b); }
 .tp i:nth-child(3) { right: 8px; top: 44px; width: 40%; height: 16px; border-radius: 8px 8px 0 8px; background: var(--d); }
-.tp-nite { --a: #172521; --b: #20312c; --c: color-mix(in srgb, #000 22%, var(--b)); --d: #f5b82e; --e: color-mix(in srgb, var(--d) 45%, var(--b)); }
+.tp-nite { --a: #171a25; --b: #212534; --c: color-mix(in srgb, #000 22%, var(--b)); --d: #ffb52e; --e: color-mix(in srgb, var(--d) 45%, var(--b)); }
 .tp-midnight { --a: #080807; --b: #121110; --c: color-mix(in srgb, #000 22%, var(--b)); --d: #f0704a; --e: color-mix(in srgb, var(--d) 45%, var(--b)); }
 .tp-aurora { --a: #083a48; --b: #0d4a5b; --c: color-mix(in srgb, #000 22%, var(--b)); --d: #ff9e8a; --e: color-mix(in srgb, var(--d) 45%, var(--b)); }
 .tp-sunset { --a: #46142a; --b: #5a1c31; --c: color-mix(in srgb, #000 22%, var(--b)); --d: #ff9aa2; --e: color-mix(in srgb, var(--d) 45%, var(--b)); }

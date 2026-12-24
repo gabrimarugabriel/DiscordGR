@@ -1,0 +1,308 @@
+/* Visual do NiteGR: noite com luz. Fundo escuro com duas luzes acesas na cor do tema, painéis soltos por cima
+   e brilho só no que a pessoa toca. style.css cuida de lugar e tamanho; aqui ficam luz, volume e forma.
+   Ordem: 1 medidas de luz · 2 moldura · 3 peças · 4 conversa · 5 chamada · 6 início e loja · 7 janelas · 8 entrada · 9 atualização e novidades */
+
+/* ===== 1. Medidas de luz ===== */
+:root {
+  --fim: color-mix(in oklab, var(--accent) 58%, var(--punch));
+  --grad: linear-gradient(135deg, var(--accent-strong), var(--accent) 42%, var(--fim));
+  --brilho: 0 8px 24px -10px color-mix(in srgb, var(--accent) 75%, transparent);
+  --borda: color-mix(in srgb, var(--text) 9%, transparent);
+  --topo-luz: inset 0 1px 0 color-mix(in srgb, #fff 8%, transparent);
+  /* vidro: só em barras e botões. Painéis, cartões e janelas são cheios */
+  --vidro: color-mix(in srgb, var(--bg3) 52%, transparent);
+  --vidro-bt: linear-gradient(180deg, color-mix(in srgb, #fff 15%, transparent), color-mix(in srgb, #fff 5%, transparent) 55%, color-mix(in srgb, #fff 9%, transparent));
+  --vidro-fio: inset 0 1px 0 rgba(255, 255, 255, .26), inset 0 0 0 1px rgba(255, 255, 255, .09), inset 0 -8px 14px -10px rgba(255, 255, 255, .16);
+  --desfoque: blur(20px) saturate(1.7);
+  --quina: 22px;
+  --av: 34%;
+  --luz-a: color-mix(in srgb, var(--accent) 20%, transparent);
+  --luz-b: color-mix(in srgb, var(--accent-3) 17%, transparent);
+  --noite: radial-gradient(900px 520px at 8% -12%, var(--luz-a), transparent 70%), radial-gradient(1000px 640px at 104% 108%, var(--luz-b), transparent 68%), var(--bg0);
+}
+[data-theme="light"] {
+  --fim: color-mix(in srgb, var(--accent) 80%, #0a1c4a);
+  --topo-luz: inset 0 1px 0 #fff;
+  --vidro: rgba(255, 255, 255, .5);
+  --vidro-bt: linear-gradient(180deg, rgba(255, 255, 255, .85), rgba(255, 255, 255, .42) 55%, rgba(255, 255, 255, .66));
+  --vidro-fio: inset 0 1px 0 #fff, inset 0 0 0 1px rgba(16, 39, 74, .13), inset 0 -8px 14px -10px rgba(16, 39, 74, .16);
+  --luz-a: rgba(255, 255, 255, .8); --luz-b: color-mix(in srgb, var(--accent-2) 55%, transparent);
+}
+[data-corners="round"] { --quina: 30px; --av: 50%; }
+[data-corners="square"] { --quina: 0px; --av: 0px; }
+[data-effects="off"] { --brilho: none; }
+
+/* ===== 2. Moldura ===== */
+body { background: var(--noite) fixed; }
+.app { background: var(--noite); }
+.rail { background: none; padding-inline: 16px; }
+.rail-ini, .rail-srv img { background: var(--tint, var(--bg4)); color: #14161f; border-radius: var(--av); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35); }
+.rail-srv.active { background: color-mix(in srgb, var(--tint, var(--accent)) 20%, var(--bg2)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tint, var(--accent)) 46%, transparent); }
+.rail-srv.active .rail-ini { background: var(--tint); color: #14161f; }
+.rail-btn.active { background: var(--bg3); box-shadow: inset 0 0 0 1px var(--borda); }
+[data-effects="full"] .rail-srv:hover .rail-ini { border-radius: var(--av); }
+
+.sidebar, .main, .side-panel { border: 1px solid var(--borda); border-radius: var(--quina); box-shadow: var(--topo-luz), 0 18px 44px -26px rgba(0, 0, 0, .7); }
+.sidebar { margin: 0 0 12px 12px; background: var(--bg1); }
+.main { margin: 0 12px 12px; }
+.side-panel { margin: 0 12px 12px 0; background: var(--bg1); --plano: var(--bg1); }
+[dir=rtl] .sidebar { margin: 0 12px 12px 0; }
+[dir=rtl] .side-panel { margin: 0 0 12px 12px; }
+/* a cor do servidor acende o alto da coluna */
+.sidebar:has(.srv-title) { background: linear-gradient(180deg, color-mix(in srgb, var(--srv, var(--accent)) 24%, transparent), transparent 190px), var(--bg1); }
+.topbar, .panel-head { border-bottom: 1px solid var(--borda); }
+.me-bar { margin: 0 10px 10px; padding: 7px 8px; border-radius: calc(var(--quina) - 6px); background: var(--bg3); --plano: var(--bg3); box-shadow: var(--topo-luz), inset 0 0 0 1px var(--borda); }
+.voice-panel { margin: 6px 10px 8px; border-radius: calc(var(--quina) - 6px); background: color-mix(in srgb, var(--mint) 9%, var(--bg2)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mint) 30%, transparent); }
+.search-fake { border-radius: var(--r); background: color-mix(in srgb, var(--bg0) 62%, transparent); box-shadow: inset 0 0 0 1px var(--borda); }
+
+.side-item { border-radius: var(--r); }
+.side-item.active, .settings-tab.active { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 24%, var(--bg3)), color-mix(in srgb, var(--accent) 7%, var(--bg3))); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent); color: var(--text); }
+.side-item.active > .ico:first-child, .settings-tab.active > .ico { color: var(--accent-text); }
+.side-item.unread:not(.active):not(:has(.pill-badge))::after { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+.pill-badge { background: linear-gradient(135deg, var(--punch), var(--punch-deep)); box-shadow: 0 2px 8px -2px var(--punch); text-shadow: 0 1px 1px rgba(0, 0, 0, .35); }
+[data-theme] .pill-badge { background: var(--punch-deep); }
+
+/* ===== 3. Peças ===== */
+.avatar, .avatar.group { border-radius: var(--av); }
+.avatar.frame { border-radius: 50%; }
+.avatar:not(.bot) { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); }
+.speaking > .avatar, .voice-user.speaking .avatar { box-shadow: 0 0 0 2px var(--bg1), 0 0 0 4px var(--mint), 0 0 18px var(--mint); }
+.lig-foto, .prev-badge { border-radius: var(--av); }
+.status-dot { box-shadow: none; }
+
+.btn { border-radius: var(--r); }
+:root:not([data-effects="off"]) :is(.btn.primary, .btn.gr-btn, .composer .tool.send):not(:disabled), :is(.btn.primary, .btn.gr-btn, .composer .tool.send):not(:disabled) { background: var(--grad); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), var(--brilho); }
+.btn.primary:hover:not(:disabled), [data-theme="light"] .btn.primary:hover:not(:disabled), .btn.gr-btn:hover:not(:disabled) { background: var(--grad); filter: brightness(1.06) saturate(1.06); }
+:is(.btn.primary, .btn.gr-btn) { --varre: color-mix(in srgb, #fff 26%, transparent); --varre-forte: color-mix(in srgb, #fff 26%, transparent); }
+[data-theme="light"] :is(.btn.primary, .btn.gr-btn) { --varre: color-mix(in srgb, #000 16%, transparent); }
+.chip.active, .tab.active, .seg.active { background: color-mix(in srgb, var(--accent) 17%, var(--bg3)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 62%, transparent) !important; }
+.switch:checked { background: var(--grad); }
+.wallet, .gr-chip { background: var(--grad); color: var(--on-accent); }
+input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), select, textarea, .id-input { background-color: color-mix(in srgb, var(--bg0) 70%, transparent); border: 1.5px solid var(--borda); border-radius: var(--r); }
+input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):focus, select:focus, textarea:focus, .id-input:focus-within { border-color: var(--accent-text); box-shadow: 0 0 0 4px var(--accent-soft); }
+.id-input input { box-shadow: none !important; }
+.note { border: 1px solid var(--borda); border-radius: var(--r); }
+
+/* ===== 4. Conversa ===== */
+.day-sep { gap: 16px; font-size: .84rem; }
+.day-sep::before, .day-sep::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, transparent, var(--borda)); }
+.day-sep::after { transform: scaleX(-1); }
+[data-bubbles="bubble"] .messages .msg:not(.system):not(.blocked):not(.own):not(.com-figurinha):not(.mentioned) .msg-body { background-color: var(--bg3); box-shadow: inset 0 0 0 1px var(--borda); }
+[data-bubbles="bubble"] .messages .msg:not(.system):not(.blocked):not(.own):not(.grouped) .msg-body { border-top-left-radius: 6px; }
+[data-bubbles="bubble"] .messages .msg.own:not(.system):not(.blocked):not(.grouped) .msg-body { border-bottom-right-radius: 6px; }
+/* as suas: papel na cor do tema, com a tinta que combina */
+[data-bubbles="bubble"] .messages .msg.own:not(.com-figurinha):not(.system):not(.blocked):not([class*="bubble-"]) .msg-body {
+  --p: var(--accent); --pi: var(--on-accent);
+  --text: var(--pi); --text2: color-mix(in srgb, var(--pi) 86%, var(--p)); --text3: color-mix(in srgb, var(--pi) 80%, var(--p));
+  --bg1: color-mix(in srgb, #fff 26%, var(--p)); --bg2: color-mix(in srgb, #fff 30%, var(--p)); --bg3: color-mix(in srgb, #fff 26%, var(--p)); --bg4: color-mix(in srgb, #fff 22%, var(--p)); --bg5: color-mix(in srgb, var(--pi) 30%, var(--p));
+  --accent-text: var(--pi); --accent-soft: color-mix(in srgb, var(--pi) 14%, transparent); --warn: var(--pi); --danger: var(--pi); --mint: var(--pi); --line: color-mix(in srgb, var(--pi) 20%, transparent);
+  background: linear-gradient(150deg, var(--accent-strong), var(--p) 55%, color-mix(in oklab, var(--p) 84%, var(--punch))); color: var(--pi);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 8px 22px -16px var(--p);
+}
+[data-theme="light"] .messages .msg.own .msg-body { --claro: 14%; }
+[data-theme="light"][data-bubbles="bubble"] .messages .msg.own:not(.com-figurinha):not(.system):not(.blocked):not([class*="bubble-"]) .msg-body { --bg1: color-mix(in srgb, #000 16%, var(--p)); --bg2: var(--bg1); --bg3: var(--bg1); --bg4: color-mix(in srgb, #000 24%, var(--p)); background: linear-gradient(150deg, var(--p), var(--fim)); }
+.messages .own .edit-box { background: var(--bg2) !important; }
+[data-bubbles="bubble"] .messages .msg.own .msg-body .md-link { text-decoration: underline; text-underline-offset: 3px; }
+.reactions .react { box-shadow: inset 0 0 0 1px var(--borda); }
+.composer { border-radius: 26px; background: var(--bg3); box-shadow: var(--topo-luz), inset 0 0 0 1px var(--borda), 0 14px 34px -22px #000; }
+[data-corners="square"] .composer { border-radius: 0; }
+.composer:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent-line), 0 0 0 4px var(--accent-soft); }
+.composer .tool { border-radius: 50%; }
+.composer .tool.send { border-radius: 50%; }
+.chan-intro { position: relative; margin: 16px 20px 8px; padding: 26px; border-radius: var(--quina); background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 16%, transparent), transparent 62%), var(--bg1); box-shadow: inset 0 0 0 1px var(--borda); }
+.chan-intro h2 { font-size: 2.3rem; }
+.intro-ico { border-radius: var(--av); background: var(--grad); color: var(--on-accent); }
+.members-title { font-size: .86rem; }
+
+/* ===== 5. Chamada ===== */
+.stage-grid { padding: 4px; margin: -4px; }
+.stage { border-bottom: 1px solid var(--borda); background: color-mix(in srgb, var(--bg0) 72%, transparent); }
+.tile { border-radius: calc(var(--quina) - 4px); }
+.tile.speaking { box-shadow: 0 0 0 2.5px var(--mint), 0 0 26px -4px var(--mint); }
+.cam-nome { padding: 5px 12px; background: rgba(8, 9, 14, .72); font-weight: 600; }
+.tc-btn { border-radius: 50%; background: rgba(8, 9, 14, .5); backdrop-filter: blur(10px); }
+html:not(.iphone) .stage-grid:has(.tile.camera):not([data-count="1"]) { grid-template-columns: repeat(2, minmax(0, 1fr)); justify-content: center; }
+html:not(.iphone) .stage-grid:has(.tile.camera):is([data-count="3"], [data-count="5"], [data-count="6"], [data-count="7"], [data-count="8"], [data-count="9"]) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+html:not(.iphone) .stage-grid[data-count="4"]:has(.tile.camera) .tile { max-height: 21vh; }
+.vp-btn { border-radius: 50%; width: 38px; height: 38px; justify-self: center; }
+.vp-btn.on { background: var(--grad); }
+.lig-card { border-radius: 34px; box-shadow: var(--topo-luz), var(--shadow), inset 0 0 0 1px var(--borda); }
+.lig-texto, .vp-aviso { border-radius: var(--r); }
+.chamada:not(.com-video) .lig-card { background: radial-gradient(420px 320px at 50% 0, color-mix(in srgb, var(--accent) 26%, transparent), transparent), var(--bg2); }
+/* câmera ou transmissão em tela cheia, por cima de tudo (voice.js) */
+.tela-cheia { position: fixed; inset: 0; z-index: 450; display: grid; place-items: center; background: #000; animation: fade .16s; touch-action: none; }
+.tela-cheia > video { width: 100%; height: 100%; object-fit: contain; }
+.tela-cheia > button { position: absolute; top: max(14px, env(safe-area-inset-top)); inset-inline-end: max(14px, env(safe-area-inset-right)); display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: rgba(8, 9, 14, .6); backdrop-filter: blur(12px); color: #fff; transition: opacity .2s; }
+.tela-cheia.limpa > button { opacity: 0; pointer-events: none; }
+
+/* ===== 6. Início, loja e planos ===== */
+.id-banner { --text2: color-mix(in srgb, var(--on-accent) 86%, var(--accent)); position: relative; overflow: hidden; padding: 24px 26px; border-radius: var(--quina); background: var(--grad); color: var(--on-accent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 22px 50px -30px var(--accent); }
+.id-banner::before { content: ""; position: absolute; inset-inline-end: -70px; top: -90px; width: 280px; height: 280px; border-radius: 50%; border: 46px solid color-mix(in srgb, #fff 16%, transparent); pointer-events: none; }
+.id-banner > * { position: relative; }
+.id-banner .id-number { color: inherit; font-size: 3rem; }
+.id-banner p { color: inherit; font-weight: 500; }
+.id-banner .btn { --varre: color-mix(in srgb, #fff 18%, transparent); background: color-mix(in srgb, var(--on-accent) 90%, var(--accent)); color: color-mix(in srgb, #fff 88%, var(--accent)); }
+[data-theme="light"] .id-banner .btn { color: var(--accent); }
+.id-banner .btn:hover:not(:disabled) { background: var(--on-accent); }
+:is(.pergunta, .daily, .passos, .comeco-servidor .modelo, .sup-cartao, .sup-canal, .ideia, .ped, .ideia-nova, .item, .bundle, .featured, .wallet-big, .gr-hero, .activity-card, .set-sec .session, .tier) { border-radius: var(--quina); box-shadow: var(--topo-luz), inset 0 0 0 1px var(--borda); }
+:is(.activity-card, .sup-canal, .ped, .session) { border-radius: var(--r-lg); }
+.daily:not(.done) { background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 20%, transparent), transparent 60%), var(--bg1); }
+.daily-top > .ico { box-sizing: content-box; padding: 10px; border-radius: var(--av); background: var(--grad); color: var(--on-accent); }
+.streak i { height: 8px; border-radius: 4px; }
+.streak i.on { background: var(--grad); box-shadow: 0 0 12px -3px var(--accent); }
+.friend-row { border-radius: var(--r-lg); }
+.friend-row .avatar { --s: 44px !important; }
+.shop-hero .wallet-big { background: var(--grad); color: var(--on-accent); }
+.wallet-big > div > .ico { color: inherit !important; }
+.wallet-big .muted { color: inherit; }
+.gr-hero { background: radial-gradient(520px 340px at 12% 0, color-mix(in srgb, var(--accent) 34%, transparent), transparent), radial-gradient(480px 320px at 100% 100%, color-mix(in srgb, var(--punch) 30%, transparent), transparent), var(--bg1); }
+/* na loja o preço só acende quando a pessoa chega no item: uma grade inteira acesa cansa */
+:root .item .item-act .btn.primary:not(:disabled) { background: var(--bg4); color: var(--text); box-shadow: inset 0 0 0 1px var(--borda); }
+:root .item:hover .item-act .btn.primary:not(:disabled), :root .item .item-act .btn.primary:focus-visible { background: var(--grad); color: var(--on-accent); }
+.item:hover { box-shadow: 0 0 0 2px var(--rar), 0 18px 34px -18px var(--rar); }
+.item-prev { background: radial-gradient(circle at 50% 115%, color-mix(in srgb, var(--rar) 46%, transparent), transparent 68%), var(--bg0); }
+.side-equipe { box-shadow: inset 0 0 0 1px var(--borda); }
+.sup-cartao svg, .baixar-app > .ico:first-child, .nov-ic { box-sizing: content-box; padding: 10px; border-radius: var(--av); background: var(--accent-soft); color: var(--accent-text); }
+
+/* ===== 7. Janelas ===== */
+.modal-backdrop { background: color-mix(in srgb, var(--bg0) 66%, transparent); }
+.modal:not(.lightbox) { border: 1px solid var(--borda); background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 9%, var(--bg2)), var(--bg2) 170px); box-shadow: var(--topo-luz), 0 40px 90px -30px #000; }
+.modal-head h2 { letter-spacing: -.02em; }
+.menu, .popover, .autocomplete, .toast, .update-bar { border: 1px solid var(--borda); }
+.menu, .autocomplete, .popover:not(.profile-pop) { border-radius: 18px; box-shadow: var(--topo-luz), 0 24px 54px -20px #000; }
+[data-corners="square"] :is(.menu, .popover, .autocomplete) { border-radius: 0; }
+.menu-item { border-radius: 11px; }
+.toast { border-radius: 18px; }
+.toast:not(.error) { background: var(--bg4); }
+.settings-nav { background: color-mix(in srgb, var(--bg1) 80%, transparent); border-inline-end: 1px solid var(--borda); }
+.settings-content > .set-sec { margin-bottom: 14px; padding: 20px 22px; border-radius: var(--quina); background: var(--bg1); box-shadow: var(--topo-luz), inset 0 0 0 1px var(--borda); }
+.settings-content h2 + .set-sec { padding-top: 20px; }
+.settings-content .set-sec > .switch-row:last-child { border-bottom: 0; padding-bottom: 0; }
+
+/* ===== 8. Entrada ===== */
+.auth { background: var(--noite); }
+.auth-art { margin: 16px 0 16px 16px; border-radius: 32px; background: var(--bg0); box-shadow: inset 0 0 0 1px var(--borda), 0 40px 90px -50px var(--accent); }
+.auth-panel { background: none; }
+.auth-form h1 { font-size: 3.5rem; letter-spacing: -.035em; line-height: .98; }
+.auth-form .btn.primary { min-height: 56px; border-radius: 18px; font-size: 1.2rem; }
+
+/* ===== 9. Atualização e novidades ===== */
+.baixar-apps { display: grid; gap: 8px; }
+.baixar-apps + p { margin: 12px 0 0; }
+.baixar-app { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: var(--r-lg); background: var(--bg3); text-decoration: none; transition: background .15s, transform .18s var(--ease); }
+.baixar-app:hover { background: var(--bg4); transform: translateY(-2px); }
+.baixar-app span { flex: 1; min-width: 0; }
+.baixar-app :is(b, small) { display: block; }
+.barra-atualizacao { flex: 1 0 100px; height: 8px; overflow: hidden; border-radius: 4px; background: var(--bg5); }
+.barra-atualizacao::before { content: ""; display: block; width: var(--p); height: 100%; border-radius: inherit; background: var(--grad); transition: width .2s; }
+#ab-atualizacao { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 14px; }
+#ab-atualizacao p { display: flex; align-items: center; gap: 8px; margin: 0; }
+.nov-versao { width: fit-content; margin-bottom: 16px; padding: 5px 14px; border-radius: var(--r-pill); background: var(--grad); color: var(--on-accent); font-family: var(--display); font-weight: 700; }
+.novidades ul { display: grid; gap: 14px; list-style: none; }
+.novidades li { display: flex; gap: 14px; align-items: flex-start; }
+.novidades .nov-ic { display: grid; flex-shrink: 0; }
+.novidades li b { font-family: var(--display); font-size: 1.1rem; }
+.novidades li p { color: var(--text2); }
+
+@media (max-width: 960px) {
+  .side-panel { top: 64px; right: 0; }
+  .auth-panel { background: none; }
+}
+@media (max-width: 600px) {
+  html:not(.iphone) :is(.sidebar, .main, .side-panel) { margin: 0; border: 0; border-radius: 0; background: var(--bg1); }
+  .auth-form h1 { font-size: 2.8rem; }
+  .settings-content > .set-sec { padding: 16px; }
+  .chan-intro { margin: 10px 8px 4px; padding: 20px; }
+}
+
+/* ===== celular ===== */
+html.iphone { --abas: calc(76px + max(var(--baixo) - 8px, 0px)); }
+html.iphone :is(.sidebar, .main, .side-panel) { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
+html.iphone .app { background: var(--noite); }
+html.iphone .sidebar { background: none; }
+html.iphone .sidebar:has(.srv-title) { background: linear-gradient(180deg, color-mix(in srgb, var(--srv, var(--accent)) 20%, transparent), transparent 240px); }
+html.iphone .side-panel { background: var(--bg1); }
+html.iphone[data-tela="pagina"] .main { background: var(--noite); }
+html.iphone .topbar { border: 0; }
+html.iphone[data-tela="conversa"] .topbar { border-bottom: 1px solid var(--borda); }
+html.iphone .rail-ini, html.iphone .rail-srv img { width: 36px; height: 36px; }
+html.iphone .abas { inset: auto 12px max(var(--baixo) - 8px, 10px); height: 62px; padding: 5px; border-radius: 24px; background: color-mix(in srgb, var(--bg3) 84%, transparent); backdrop-filter: blur(22px) saturate(1.5); box-shadow: var(--topo-luz), inset 0 0 0 1px var(--borda), 0 16px 34px -14px #000; }
+html.iphone:is([data-tela="conversa"], .teclado) .abas { transform: translate3d(0, 160%, 0); }
+html.iphone .abas button { border-radius: 19px; transition: background .2s, color .2s; }
+html.iphone .abas button.ativa { background: var(--grad); color: var(--on-accent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), var(--brilho); }
+[data-corners="square"].iphone :is(.abas, .abas button) { border-radius: 0; }
+html.iphone .side-body .side-item { border-radius: 18px; }
+html.iphone .side-body .side-item:not(.active, .dm) { background: color-mix(in srgb, var(--bg3) 62%, transparent); margin-bottom: 6px; }
+html.iphone .composer { border-radius: 28px; }
+html.iphone .composer .tool.send { border-radius: 50%; }
+html.iphone .id-banner { padding: 20px; }
+html.iphone .id-banner .id-number { font-size: 3.4rem; }
+html.iphone .call-pessoa { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 10%, var(--bg2)), var(--bg2)); }
+html.iphone .tela-call { background: var(--noite); }
+html.iphone .tela-call footer { margin: 0 12px; padding: 12px 6px 10px; border-radius: 28px; background: color-mix(in srgb, var(--bg3) 84%, transparent); box-shadow: var(--topo-luz), inset 0 0 0 1px var(--borda); }
+html.iphone .tela-call footer i { width: 54px; height: 54px; background: var(--bg5); }
+html.iphone .tela-call footer button { font-size: .8rem; }
+html.iphone .call-corpo .stage { border: 0; }
+/* câmeras lado a lado: até seis rostos sem rolar */
+@media (orientation: portrait) {
+  html.iphone .call-corpo .stage-grid:has(.tile.camera):not([data-count="1"], [data-count="2"]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  html.iphone .call-corpo .stage-grid:has(.tile.camera) .tile.camera { aspect-ratio: 3 / 4; max-height: 62vh; }
+  html.iphone .call-corpo .stage-grid[data-count="2"]:has(.tile.camera) .tile.camera { aspect-ratio: 5 / 4; }
+}
+html.iphone .modal:not(.lightbox) { border: 0; border-radius: 30px 30px 0 0; }
+html.iphone .settings-layout .settings-content { background: none; }
+html.iphone .settings-nav .settings-tab { border-radius: 18px; }
+html.iphone .auth-art { margin: 0; border-radius: 0 0 30px 30px; box-shadow: none; }
+@media (orientation: landscape) and (max-height: 480px) {
+  html.iphone { --abas: calc(58px + var(--baixo) * .5); }
+  html.iphone .abas { bottom: max(var(--baixo) * .5, 6px); height: 48px; padding: 4px; }
+}
+
+/* ===== 10. Vidro: só nas barras e nos botões =====
+   As barras flutuam e o conteúdo passa por baixo. As alturas vêm do chat.js. */
+.main { position: relative; --bt: var(--barra-topo, 0px); --be: var(--barra-escrever, 0px); }
+.topbar, html.iphone .barra-call.dentro { position: relative; z-index: 8; }
+.views { margin-top: calc(-1 * var(--bt)); }
+.view:is(.scroll, #view-home)::before { content: ""; flex: none; height: var(--bt); }
+.view:is(.scroll, #view-home) { scroll-padding-top: var(--bt); }
+.chat-view .stage { margin-top: var(--bt); }
+.chat-wrap { margin-bottom: calc(-1 * var(--be)); }
+.messages { padding-bottom: calc(12px + var(--be)); scroll-padding-bottom: var(--be); }
+.stage.hidden + .chat-wrap .messages { padding-top: calc(8px + var(--bt)); scroll-padding-top: var(--bt); }
+.stage.hidden + .chat-wrap .jump-unread { top: calc(10px + var(--bt)); }
+.jump { bottom: calc(12px + var(--be)); }
+.composer-area { z-index: 6; pointer-events: none; }
+.composer-area > :not(.typing) { pointer-events: auto; }
+.adm-tabs { top: var(--bt); }
+:is(.adm-search, .adm-profile, .item-form) { top: calc(64px + var(--bt)); }
+
+/* barras */
+:is(.topbar, .composer, .composer-lock, .reply-bar, .attach-bar), html.iphone :is(.abas, .tela-call footer) { background: var(--vidro); -webkit-backdrop-filter: var(--desfoque); backdrop-filter: var(--desfoque); }
+.composer, .composer-lock { box-shadow: var(--vidro-fio), 0 16px 34px -20px #000; }
+.composer:focus-within { box-shadow: var(--vidro-fio), inset 0 0 0 1.5px var(--accent-line), 0 0 0 4px var(--accent-soft); }
+html.iphone :is(.abas, .tela-call footer) { box-shadow: var(--vidro-fio), 0 16px 34px -14px #000; }
+.typing:not(:empty) { width: fit-content; margin-bottom: 4px; padding: 0 10px; border-radius: var(--r-pill); background: var(--bg3); color: var(--text2); }
+.me-bar { background: var(--vidro-bt), var(--bg3); box-shadow: var(--vidro-fio); }
+
+/* botões: placa clara, fio de luz em cima e reflexo embaixo */
+:is(.btn:not(.primary, .gr-btn, .danger, .gr-pix-btn, .gr-card-btn), .chip:not(.active), .seg:not(.active), .vp-btn:not(.on), .round-btn):not(:disabled) { background: var(--vidro-bt); }
+:is(.btn:not(.primary, .gr-btn, .danger, .gr-pix-btn, .gr-card-btn), .chip:not(.active), .seg:not(.active), .vp-btn:not(.on), .round-btn):hover:not(:disabled) { background: var(--vidro-bt), color-mix(in srgb, var(--accent) 14%, transparent); }
+:root:not([data-effects="off"]) :is(.btn:not(.gr-card-btn), .chip:not(.active), .seg:not(.active), .round-btn, .vp-btn):not(:disabled) { box-shadow: var(--vidro-fio); }
+:root:not([data-effects="off"]) :is(.btn.primary, .btn.gr-btn, .composer .tool.send):not(:disabled) { box-shadow: var(--vidro-fio), inset 0 1px 0 rgba(255, 255, 255, .5), var(--brilho); }
+:root:not([data-effects="off"]) .item .item-act .btn.primary:not(:disabled):not(:hover) { background: var(--vidro-bt); box-shadow: var(--vidro-fio); }
+.id-banner .btn:not(:disabled) { background: color-mix(in srgb, var(--on-accent) 84%, transparent); }
+[data-theme="light"] .id-banner .btn:not(:disabled) { background: #fff; }
+html.iphone .tela-call footer button:not(.ao-vivo, .desligado) i { background: var(--vidro-bt); box-shadow: var(--vidro-fio); }
+/* os que ficam por cima de vídeo ou de conversa desfocam o que está atrás */
+:is(.tc-btn, .tela-cheia > button) { background: rgba(20, 22, 34, .4); -webkit-backdrop-filter: var(--desfoque); backdrop-filter: var(--desfoque); box-shadow: var(--vidro-fio); }
+.jump:not(.tem-novas) { background: var(--vidro); -webkit-backdrop-filter: var(--desfoque); backdrop-filter: var(--desfoque); color: var(--text); box-shadow: var(--vidro-fio), 0 12px 26px -14px #000; }
+
+/* celular: as listas passam por baixo da barra flutuante */
+html.iphone[data-tela="pagina"]:not(.teclado) .main { padding-bottom: 0; }
+html.iphone[data-tela="pagina"]:not(.teclado) .view:is(.scroll, #view-home)::after { content: ""; flex: none; height: calc(var(--abas) + var(--barra) + 8px); }
+html.iphone .sidebar { bottom: 0; }
+html.iphone .side-body { padding-bottom: calc(var(--abas) + var(--barra) + 24px); }
+
+/* sem vidro para quem pediu menos efeitos ou menos transparência */
+[data-effects="off"] { --vidro: var(--bg3); --desfoque: none; }
+@media (prefers-reduced-transparency: reduce) { :root[data-theme] { --vidro: var(--bg3); --desfoque: none; } }

@@ -17,10 +17,11 @@
     ]
   },
   "android": {
-    "allowMixedContent": true
+    "allowMixedContent": true,
+    "appendUserAgent": "NiteGRApp/4.1.0"
   },
   "ios": {
     "contentInset": "never"
   },
-  "backgroundColor": "#11372fff"
+  "backgroundColor": "#090a10ff"
 }

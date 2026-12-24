@@ -558,8 +558,8 @@ window.addEventListener('beforeinstallprompt', (e) => {
   if (b) b.classList.remove('hidden');
 });
 
-const THEMES = [['nite', 'Casa'], ['light', 'Azulejo'], ['ocean', 'Litoral'], ['sunset', 'Goiaba'], ['forest', 'Abacate'], ['rose', 'Açaí'], ['aurora', 'Piscina'], ['midnight', 'Breu']];
-const ACCENTS = ['#f5b82e', '#f0704a', '#f7b9b0', '#ee4f7b', '#c3da62', '#6cc4b4', '#7db5e3', '#cfaede'];
+const THEMES = [['nite', 'Noite'], ['light', 'Azulejo'], ['ocean', 'Litoral'], ['sunset', 'Goiaba'], ['forest', 'Abacate'], ['rose', 'Açaí'], ['aurora', 'Piscina'], ['midnight', 'Breu']];
+const ACCENTS = ['#ffb52e', '#f0704a', '#f7b9b0', '#ee4f7b', '#c3da62', '#6cc4b4', '#7db5e3', '#cfaede'];
 const FONTS = [['inter', 'Hanken', 'Padrão'], ['grotesk', 'Gabarito', 'Redondinha e forte'], ['system', 'Do sistema', 'A do seu aparelho'], ['rounded', 'Arredondada', 'Mais suave'], ['mono', 'Monoespaçada', 'Letras de mesma largura'], ['readable', 'Leitura fácil', 'Letras bem distintas']];
 const WALLPAPERS = [['none', 'Nenhum'], ['stars', 'Azulejo'], ['aurora', 'Calçadão'], ['grid', 'Caderno'], ['dots', 'Bolinhas']];
 const APPEARANCE_SEGS = {
@@ -629,22 +629,28 @@ function settingsAppearance(box) {
 
 // ---------------- sobre ----------------
 function settingsAbout(box) {
+  const apps = S.apps || {}, celular = document.documentElement.classList.contains('iphone');
+  const baixar = [
+    ['pc', 'monitor', 'Windows', 'Um arquivo só, não precisa instalar.'],
+    ['android', 'smartphone', 'Android', 'Baixe no celular e toque no arquivo para instalar.'],
+    ['iphone', 'smartphone', 'iPhone', 'Baixe no computador e instale com o Sideloadly, usando o seu Apple ID.']
+  ].filter(([t]) => apps[t] && t !== appInstalado?.tipo);
   box.innerHTML = `<h2>Sobre</h2>
     <section class="set-sec"><h3>NiteGR ${esc(S.release)}</h3>
-      <p class="muted">${appShell?.shellVersion ? `Aplicativo ${esc(appShell.shellVersion)} · ` : ''}conectado em ${esc(S.serverUrl)}</p>
+      <p class="muted">${appInstalado ? `${esc(appInstalado.versao)} · ` : ''}conectado em ${esc(S.serverUrl)}</p>
       ${appShell?.setServerUrl ? `<div class="row gap wrap"><button class="btn sm" id="ab-server">${icon('server', 15)} Trocar de servidor</button>${appShell.platform === 'webview2' ? '<button class="btn sm" id="ab-server-default">Voltar ao servidor padrão</button>' : ''}</div>` : ''}
     </section>
-    ${S.installer ? `<section class="set-sec"><h3>Aplicativo para Windows</h3>
-      <p class="muted">Um arquivo só, não precisa instalar.</p>
-      <a class="btn primary" href="${esc(S.serverUrl + S.installer)}" target="_blank" rel="noopener">${icon('download', 16)} Baixar NiteGR.exe</a>
-      ${S.installerHash ? `<p class="muted small">SHA-256 <code>${esc(S.installerHash.slice(0, 16))}…</code> <button class="link small" id="ab-hash">Copiar</button></p>` : ''}</section>` : ''}
-    ${S.iphoneApp && !appShell ? `<section class="set-sec"><h3>Aplicativo para iPhone</h3>
-      <p class="muted">Baixe no computador e instale com o Sideloadly, usando o seu Apple ID.</p>
-      <a class="btn" href="${esc(S.serverUrl + S.iphoneApp)}" target="_blank" rel="noopener">${icon('download', 16)} Baixar para iPhone</a></section>` : ''}
-    ${appShell ? '' : `<section class="set-sec"><h3>No celular</h3>
+    <section class="set-sec"><h3>Atualizações</h3>
+      <div id="ab-atualizacao">${situacaoDaVersao()}</div>
+      <div class="row gap wrap"><button class="btn sm" id="ab-procurar">${icon('refresh-cw', 15)} Procurar atualização</button><button class="btn sm" data-novidades>${icon('sparkles', 15)} O que mudou</button></div>
+    </section>
+    ${baixar.length ? `<section class="set-sec"><h3>Baixar o aplicativo</h3><div class="baixar-apps">${baixar.map(([t, ic, nome, como]) => `<a class="baixar-app" href="${esc(S.serverUrl + apps[t].url)}" target="_blank" rel="noopener">${icon(ic, 24)}<span><b>${nome}</b><small class="muted">${como}</small></span>${icon('download', 18)}</a>`).join('')}</div>
+      ${apps.pc && !appInstalado && !celular ? `<p class="muted small">SHA-256 <code>${esc(apps.pc.hash.slice(0, 16))}…</code> <button class="link small" id="ab-hash">Copiar</button></p>` : ''}</section>` : ''}
+    ${appInstalado ? '' : `<section class="set-sec"><h3>No celular</h3>
       <p class="muted">Use o menu do navegador e escolha “Adicionar à tela inicial” ou “Instalar aplicativo”. Ele abre em tela cheia, com ícone próprio.</p>
       <button class="btn sm ${installPrompt ? '' : 'hidden'}" id="ap-install">${icon('download', 15)} Instalar agora</button></section>`}`;
-  if ($('#ab-hash')) $('#ab-hash').onclick = () => copyText(S.installerHash, 'SHA-256 copiado.');
+  $('#ab-procurar').onclick = (e) => procurarAtualizacao(e.currentTarget);
+  if ($('#ab-hash')) $('#ab-hash').onclick = () => copyText(S.apps.pc.hash, 'SHA-256 copiado.');
   if ($('#ab-server')) $('#ab-server').onclick = async () => { const v = await promptDialog('Trocar de servidor', { label: 'Endereço', value: S.serverUrl, placeholder: 'https://…', ok: 'Continuar', maxlength: 200 }); if (v) changeServer(v); };
   if ($('#ab-server-default')) $('#ab-server-default').onclick = () => changeServer('');
   const ib = $('#ap-install');
