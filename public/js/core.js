@@ -292,6 +292,8 @@ function openModal({ title = '', body = '', size = '', actions = [], onMount, on
   });
   hydrateIcons(wrap);
   onMount?.(api);
+  // no iPhone o foco abre o teclado: numa janela grande ele taparia o que a pessoa quer ler
+  if (size !== 'sm' && document.documentElement.classList.contains('iphone')) { api.el.tabIndex = -1; api.el.focus({ preventScroll: true }); return api; }
   setTimeout(() => { const f = $('input:not([type=hidden]), textarea, [data-modal-action], [data-close]', api.el); f?.focus?.(); }, 20);
   const first = wrap.querySelector('input:not([type=hidden]):not([type=checkbox]), textarea, select');
   if (first) setTimeout(() => first.focus(), 30);

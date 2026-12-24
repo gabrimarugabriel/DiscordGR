@@ -1,8 +1,9 @@
 // Jeito de usar próprio do iPhone. Nada aqui roda em PC ou Android:
 // boot-guard.js só marca <html class="iphone"> quando o aparelho é um iPhone.
 if (document.documentElement.classList.contains('iphone')) (() => {
-  const html = document.documentElement;
+  const html = document.documentElement, app = $('#app'), principal = $('.main');
   const TROCA = 280; // tempo da animação entre telas, igual ao do iphone.css
+  const semMovimento = matchMedia('(prefers-reduced-motion: reduce)');
   let saindo = 0;
 
   // ---------- telas: lista de conversas, conversa e páginas (amigos, loja, planos) ----------
@@ -11,7 +12,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
   abas.setAttribute('aria-label', 'Principal');
   abas.innerHTML = [['conversas', 'messages-square', 'Conversas'], ['amigos', 'users', 'Amigos'], ['loja', 'shopping-bag', 'Loja'], ['planos', 'gem', 'Planos'], ['eu', 'circle-user-round', 'Eu']]
     .map(([id, ic, nome]) => `<button type="button" data-aba="${id}">${icon(ic, 24)}<span>${nome}</span></button>`).join('');
-  $('#app').appendChild(abas);
+  app.appendChild(abas);
 
   function marcarAba() {
     const atual = html.dataset.tela === 'pagina' ? { home: 'amigos', shop: 'loja', gr: 'planos' }[S.view] : 'conversas';
@@ -29,28 +30,42 @@ if (document.documentElement.classList.contains('iphone')) (() => {
   }
   function irPara(tela) {
     clearTimeout(saindo);
+    // só a conversa desliza: entre as abas a troca é seca, como nos apps do iPhone
+    if (html.dataset.tela === 'pagina' && tela === 'lista') {
+      principal.style.transition = 'none';
+      requestAnimationFrame(() => requestAnimationFrame(() => { principal.style.transition = ''; }));
+    }
     html.dataset.tela = tela;
     if (tela !== 'conversa') document.activeElement?.blur?.();
     marcarAba();
+    pintarRelogio();
   }
-  // Sair da conversa de verdade: senão mensagens novas dela seriam dadas como lidas.
+  // O canal é fechado na hora (senão mensagens novas dele contariam como lidas); a tela só é
+  // redesenhada depois de sair de vista. Abrir outra conversa no meio cancela o redesenho.
   function voltar() {
+    if (html.dataset.tela !== 'conversa') return;
+    saveDraft(S.activeChannelId, $('#composer-input').value);
+    trimCache(S.channelCache.get(S.activeChannelId), CACHE_TAIL);
     irPara('lista');
-    saindo = setTimeout(() => {
-      S.activeChannelId = null;
-      S.panel = null;
-      leaveChannelRoom();
-      renderAll();
-    }, TROCA);
+    S.activeChannelId = null;
+    S.panel = null;
+    leaveChannelRoom();
+    renderLists();
+    saindo = setTimeout(renderAll, TROCA);
   }
   html.dataset.tela = 'lista';
 
-  const abrirCanal = openChannel, inicio = goHome, desenhar = renderAll, trilho = renderRail;
-  openChannel = function (...a) { irPara('conversa'); return abrirCanal(...a); };
-  goHome = function (...a) { irPara('lista'); return inicio(...a); };
+  const abrirCanal = openChannel, inicio = goHome, desenhar = renderAll, trilho = renderRail, lateral = renderSidebar, topo = renderTopbar;
+  openChannel = function (id, ...a) {
+    if (channelContextInfo(id)) { fecharCall(); irPara('conversa'); }
+    return abrirCanal(id, ...a);
+  };
+  goHome = function (aba) { irPara(typeof aba === 'string' ? 'pagina' : 'lista'); return inicio(aba); };
+  ACTIONS.home = () => { goHome(); irPara('pagina'); };
   // Tocar num servidor mostra os canais dele; nenhum canal é aberto (nem dado como lido) sozinho.
   openServer = function (id) {
     if (!S.servers.some(s => s.id === id)) return goHome();
+    fecharCall();
     irPara('lista');
     S.view = 'server';
     S.activeServerId = id;
@@ -60,7 +75,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     leaveChannelRoom();
     renderAll();
   };
-  const pagina = (abrir) => function (...a) { irPara('pagina'); return abrir(...a); };
+  const pagina = (abrir) => function (...a) { fecharCall(); irPara('pagina'); return abrir(...a); };
   openShop = pagina(openShop);
   openGR = pagina(openGR);
   openAdmin = pagina(openAdmin);
@@ -70,16 +85,74 @@ if (document.documentElement.classList.contains('iphone')) (() => {
   };
   renderRail = function (...a) { const r = trilho(...a); marcarAba(); return r; };
   ACTIONS['mobile-menu'] = voltar;
-  // o painel de membros, busca e fixadas ocupa a tela toda: precisa de um botão para sair
-  const painel = renderSidePanel;
-  renderSidePanel = function (...a) {
-    const r = painel(...a), el = $('#side-panel');
-    if (!el.classList.contains('hidden') && !el.querySelector('.painel-volta')) {
-      el.insertAdjacentHTML('afterbegin', '<button type="button" class="painel-volta">Voltar</button>');
-      el.firstElementChild.onclick = () => togglePanel(S.panel);
-    }
+
+  renderSidebar = function (...a) {
+    const r = lateral(...a), corpo = $('#side-body');
+    if (S.view === 'server' && activeServer()) return r;
+    // quem tem mensagem nova sobe para o começo da lista
+    const secao = corpo.querySelector('.side-section');
+    if (secao) secao.after(...corpo.querySelectorAll('.side-item.dm.unread'));
+    const vazio = corpo.querySelector('.side-empty');
+    if (vazio) vazio.outerHTML = emptyState('users', 'Nenhuma conversa ainda', 'Adicione um amigo pelo número dele ou entre num servidor.', `<button class="btn primary" data-act="add-friend">${icon('user-plus', 16)} Adicionar amigo</button>`);
     return r;
   };
+  // No topo da conversa só cabem dois botões sem espremer o nome: o resto vai para uma folha.
+  renderTopbar = function (...a) {
+    const r = topo(...a), acoes = S.activeChannelId && $('#topbar .tb-actions');
+    if (acoes) acoes.insertAdjacentHTML('beforeend', `<button class="ghost-icon mais-conversa" data-act="chat-more" title="Mais opções" aria-label="Mais opções">${icon('ellipsis', 22)}</button>`);
+    return r;
+  };
+  ACTIONS['chat-more'] = (el) => {
+    const info = channelContextInfo();
+    if (!info) return;
+    const assunto = info.ch?.topic;
+    openMenu(0, 0, [
+      assunto && { html: `<p class="folha-assunto">${esc(assunto)}</p>` },
+      info.kind === 'dm' ? { label: 'Ver perfil', icon: 'circle-user-round', fn: () => togglePanel('profile') } : { label: 'Membros', icon: 'users', fn: () => togglePanel('members') },
+      { label: 'Mensagens fixadas', icon: 'pin', fn: () => togglePanel('pins') },
+      info.kind === 'server' && { label: 'Convidar pessoas', icon: 'user-plus', fn: () => inviteDialog(info.srv) },
+      info.kind === 'group' && { label: 'Opções do grupo', icon: 'settings', fn: () => groupMenu(el) }
+    ]);
+  };
+  $('#topbar').addEventListener('click', (e) => {
+    if (html.dataset.tela !== 'conversa' || !e.target.closest('.tb-title') || e.target.closest('[data-user]')) return;
+    togglePanel(channelContextInfo()?.kind === 'dm' ? 'profile' : 'members');
+  });
+
+  // ---------- painéis (membros, busca, fixadas, tópico) ocupam a tela toda ----------
+  const painel = renderSidePanel;
+  let painelAberto = null;
+  renderSidePanel = function (...a) {
+    const el = $('#side-panel'), rolado = el.querySelector('.panel-scroll')?.scrollTop || 0;
+    const r = painel(...a);
+    const aberto = el.classList.contains('hidden') ? null : S.panel;
+    if (aberto) {
+      const volta = '<button type="button" class="painel-volta" aria-label="Voltar"></button>', cabeca = el.querySelector('.panel-head');
+      if (cabeca) cabeca.insertAdjacentHTML('afterbegin', volta);
+      else el.insertAdjacentHTML('afterbegin', `<header class="panel-head">${volta}<h3>${aberto === 'members' ? 'Membros' : 'Perfil'}</h3></header>`);
+      el.querySelector('.painel-volta').onclick = fecharPainel;
+      if (aberto === 'search') $('#search-input').enterKeyHint = 'search';
+      // alguém mudar de status redesenha o painel: a lista não pode voltar para o começo
+      const rolagem = el.querySelector('.panel-scroll');
+      if (rolagem && aberto === painelAberto && aberto !== 'thread') rolagem.scrollTop = rolado;
+      if (aberto === 'thread' && painelAberto !== 'thread') document.activeElement?.blur?.(); // abre para ler, sem teclado
+    }
+    if (aberto !== painelAberto) { painelAberto = aberto; pintarRelogio(); }
+    return r;
+  };
+  function fecharPainel() {
+    const el = $('#side-panel'), nome = S.panel;
+    if (!nome) return;
+    const fim = () => { el.classList.remove('indo'); el.style.transform = ''; if (S.panel === nome) togglePanel(nome); };
+    if (semMovimento.matches) return fim();
+    document.activeElement?.blur?.();
+    el.classList.add('indo');
+    el.style.transform = 'translateX(100%)';
+    setTimeout(fim, 220);
+  }
+  // achar uma mensagem na busca ou nas fixadas leva até ela, então o painel sai da frente
+  const irAteMensagem = scrollToMessage;
+  scrollToMessage = function (id) { if (S.panel) fecharPainel(); return irAteMensagem(id); };
 
   function menuEu() {
     openMenu(0, 0, [
@@ -95,8 +168,12 @@ if (document.documentElement.classList.contains('iphone')) (() => {
   abas.addEventListener('click', (e) => {
     const aba = e.target.closest('[data-aba]')?.dataset.aba;
     if (!aba || !S.ready) return;
-    if (aba === 'conversas') { if (html.dataset.tela === 'lista') goHome(); else voltar(); }
-    if (aba === 'amigos') { goHome(); irPara('pagina'); }
+    if (aba === 'conversas') goHome();
+    if (aba === 'amigos') {
+      // o número na aba é de pedidos: o primeiro toque já mostra onde aceitar
+      if (S.me.incoming?.length && !(html.dataset.tela === 'pagina' && S.view === 'home')) S.homeTab = 'pending';
+      ACTIONS.home();
+    }
     if (aba === 'loja') openShop();
     if (aba === 'planos') openGR();
     if (aba === 'eu') menuEu();
@@ -104,20 +181,33 @@ if (document.documentElement.classList.contains('iphone')) (() => {
 
   // ---------- menus e cartões sobem de baixo, com fundo escuro que fecha ao tocar ----------
   let fundo = null;
-  const tirarFundo = () => { fundo?.remove(); fundo = null; };
+  const despedir = (el, tempo) => { el.classList.add('saindo'); setTimeout(() => el.remove(), semMovimento.matches ? 0 : tempo); };
+  const tirarFundo = () => { if (fundo && !openMenuEl && !popEl) { despedir(fundo, 180); fundo = null; pintarRelogio(); } };
   const porFundo = () => {
-    tirarFundo();
+    if (fundo) return;
+    setTimeout(pintarRelogio);
     fundo = document.createElement('div');
     fundo.className = 'fundo-folha';
     fundo.onclick = () => { closeMenu(); closePop(); };
     document.body.appendChild(fundo);
   };
-  const abrirMenu = openMenu, fecharMenu = closeMenu, abrirCartao = openPopover, fecharCartao = closePop;
-  closeMenu = function () { fecharMenu(); if (!popEl) tirarFundo(); };
-  closePop = function () { fecharCartao(); if (!openMenuEl) tirarFundo(); };
-  openMenu = function (...a) { closePop(); document.activeElement?.blur?.(); const el = abrirMenu(...a); porFundo(); return el; };
-  openPopover = function (...a) { closeMenu(); document.activeElement?.blur?.(); const el = abrirCartao(...a); porFundo(); return el; };
+  const abrirMenu = openMenu, abrirCartao = openPopover;
+  closeMenu = function () { const el = openMenuEl; openMenuEl = null; if (el) despedir(el, 200); tirarFundo(); };
+  closePop = function () { const el = popEl; popEl = null; if (el) despedir(el, 200); tirarFundo(); };
+  const folha = (abrir, fechar) => function (...a) {
+    fechar();
+    document.activeElement?.blur?.();
+    const el = abrir(...a);
+    el.insertAdjacentHTML('afterbegin', '<div class="puxador"></div>');
+    porFundo();
+    return el;
+  };
+  openMenu = folha(abrirMenu, () => closePop());
+  openPopover = folha(abrirCartao, () => closeMenu());
+  // core.js guarda o closeMenu antigo para quando o app perde o foco: sem isto sobrava só o fundo escuro
+  window.addEventListener('blur', () => { closeMenu(); });
 
+  const PADRAO = ['👍', '😂', '❤️', '🔥', '👀', '🎉'];
   const menuDaMensagem = messageMenu;
   messageMenu = function (id, x, y) {
     menuDaMensagem(id, x, y);
@@ -125,101 +215,392 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     if (!openMenuEl || !msg) return;
     const linha = document.createElement('div');
     linha.className = 'reacoes-rapidas';
-    linha.innerHTML = safeJson('dgr_recent_emojis', ['👍', '😂', '❤️', '🔥', '👀', '🎉']).slice(0, 6)
+    linha.innerHTML = [...new Set([...safeArray('dgr_recent_emojis', []), ...PADRAO])].slice(0, 6)
       .map(em => `<button type="button" aria-label="Reagir com ${esc(em)}">${esc(em)}</button>`).join('');
     linha.onclick = (e) => { const b = e.target.closest('button'); if (b) { closeMenu(); reactTo(msg, b.textContent); } };
-    openMenuEl.prepend(linha);
+    openMenuEl.querySelector('.puxador').after(linha);
+  };
+  // editar no PC termina com Enter ou Esc; o teclado do iPhone não tem Esc
+  const editar = startEdit;
+  startEdit = function (id) {
+    editar(id);
+    const linha = $(`#messages [data-mid="${CSS.escape(id)}"].editing`), campo = linha?.querySelector('.edit-box');
+    if (!campo) return;
+    const dica = linha.querySelector('.edit-hint');
+    dica.innerHTML = '<button type="button" class="btn sm" data-tecla="Escape">Cancelar</button><button type="button" class="btn sm primary" data-tecla="Enter">Salvar</button>';
+    linha.scrollIntoView({ block: 'nearest' });
+    dica.querySelectorAll('button').forEach(b => {
+      b.onmousedown = (e) => e.preventDefault();
+      b.onclick = () => campo.dispatchEvent(new KeyboardEvent('keydown', { key: b.dataset.tecla, bubbles: true, cancelable: true }));
+    });
+  };
+
+  // segurar uma conversa ou um canal abre o que no PC fica nos botões que aparecem com o mouse
+  document.addEventListener('contextmenu', (e) => {
+    const lido = (id) => S.unread.has(id) && { label: 'Marcar como lida', icon: 'check', fn: () => { S.unread.delete(id); renderLists(); } };
+    const dm = e.target.closest('[data-open-dm]')?.dataset.openDm;
+    const grupo = e.target.closest('[data-open-group]')?.dataset.openGroup;
+    const canal = e.target.closest('[data-channel-open]')?.dataset.channelOpen;
+    let itens = null;
+    if (dm) itens = [lido(dmChannelId(dm)), { label: 'Ver perfil', icon: 'circle-user-round', fn: () => openProfilePopover(dm, app.getBoundingClientRect()) }, { label: 'Fechar conversa', icon: 'x', fn: () => rpc('dm:close', { id: dm }) }];
+    else if (grupo) itens = [lido(grupo), { label: 'Abrir', icon: 'messages-square', fn: () => { S.view = 'home'; S.activeServerId = null; openChannel(grupo); } }];
+    else if (canal) itens = [lido(canal), canI('MANAGE_CHANNELS') && { label: 'Editar canal', icon: 'settings', fn: () => channelDialog(activeServer(), canal) }];
+    itens = itens?.filter(Boolean);
+    if (!itens?.length) return;
+    e.preventDefault();
+    openMenu(0, 0, itens);
+  });
+
+  // ---------- janelas ----------
+  // Configurações: primeiro a lista de assuntos, depois o assunto em tela cheia, com voltar.
+  const ajustes = openSettings, ajustesServidor = openServerSettings;
+  function emDuasTelas(modal, titulo, lista) {
+    const caixa = modal?.el.querySelector('.settings-layout');
+    if (!caixa) return;
+    caixa.insertAdjacentHTML('afterbegin', `<header class="set-topo"><button type="button" class="painel-volta">Voltar</button><b>${esc(titulo)}</b></header>`);
+    caixa.classList.toggle('so-lista', lista);
+    caixa.querySelector('.set-topo .painel-volta').onclick = () => { document.activeElement?.blur?.(); caixa.classList.add('so-lista'); };
+    caixa.querySelector('.settings-nav').addEventListener('click', (e) => { if (e.target.closest('[data-stab], [data-sstab]')) caixa.classList.remove('so-lista'); });
+  }
+  openSettings = function (aba) { ajustes(aba); emDuasTelas(settingsModal, 'Configurações', !aba); };
+  openServerSettings = function (id, aba, uid) { ajustesServidor(id, aba, uid); if (srvSettings) emDuasTelas(srvSettings.modal, S.servers.find(s => s.id === id)?.name || '', !aba); };
+
+  // tocar na foto aumenta (dá para arrastar pela imagem); puxar para baixo ou tocar no X fecha
+  const verFoto = lightbox;
+  lightbox = function (src) {
+    verFoto(src);
+    const m = modalStack[modalStack.length - 1];
+    m.el.insertAdjacentHTML('beforeend', `<button type="button" class="foto-fechar" aria-label="Fechar">${icon('x', 24)}</button>`);
+    m.el.querySelector('.foto-fechar').onclick = m.close;
+    m.el.querySelector('img').onclick = () => m.el.classList.toggle('zoom');
+  };
+  // fora da página o iPhone às vezes esquece de avisar que o arquivo foi escolhido
+  pickFile = (accept = 'image/*') => new Promise((resolve) => {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = accept;
+    inp.hidden = true;
+    document.body.appendChild(inp);
+    inp.onchange = () => { inp.remove(); resolve(inp.files[0] || null); };
+    inp.oncancel = () => { inp.remove(); resolve(null); };
+    inp.click();
+  });
+
+  // ---------- compositor: um botão "+" junta anexo, enquete e voz ----------
+  const campo = $('#composer-input'), compositor = $('#composer');
+  campo.enterKeyHint = 'send';
+  const mais = document.createElement('button');
+  mais.type = 'button';
+  mais.className = 'tool mais';
+  mais.setAttribute('aria-label', 'Anexar, enquete ou voz');
+  mais.innerHTML = icon('plus', 23);
+  compositor.prepend(mais);
+  Object.assign($('#btn-record').dataset, { icon: 'mic', size: 21 }); // o desenho entra no hydrateIcons
+  const escolher = (tipos) => { const f = $('#file-input'); f.accept = tipos; f.click(); };
+  mais.onclick = () => openMenu(0, 0, [
+    { label: 'Foto ou vídeo', icon: 'image', fn: () => escolher('image/*,video/*') },
+    { label: 'Arquivo', icon: 'file', fn: () => escolher('') },
+    { label: 'Enquete', icon: 'chart-column', fn: () => pollDialog() },
+    { label: 'Mensagem de voz', icon: 'mic', fn: () => toggleVoiceRecording() }
+  ]);
+  // tocar nos botões do compositor não fecha o teclado
+  compositor.addEventListener('mousedown', (e) => { if (e.target !== campo && e.target.closest('.tool')) e.preventDefault(); });
+
+  const relogio = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600); return `${h ? h + ':' : ''}${String(Math.floor(s / 60) % 60).padStart(h ? 2 : 1, '0')}:${String(s % 60).padStart(2, '0')}`; };
+  const gravar = toggleVoiceRecording;
+  toggleVoiceRecording = async function () {
+    await gravar();
+    const rec = chat.recorder;
+    if (!rec || $('.gravando')) return;
+    const inicioGrav = Date.now(), el = document.createElement('div');
+    el.className = 'gravando';
+    el.innerHTML = `<button type="button" class="ghost-icon" data-cancelar aria-label="Descartar gravação">${icon('trash-2', 21)}</button>
+      <i></i><b>0:00</b><span>Gravando</span><button type="button" class="tool send" data-enviar aria-label="Enviar gravação">${icon('send', 18)}</button>`;
+    compositor.before(el);
+    const tempo = setInterval(() => { el.querySelector('b').textContent = relogio(Date.now() - inicioGrav); }, 500);
+    rec.addEventListener('stop', () => { clearInterval(tempo); el.remove(); }, { once: true });
+    el.querySelector('[data-cancelar]').onclick = () => { rec.descartar = true; rec.stop(); };
+    el.querySelector('[data-enviar]').onclick = () => rec.stop();
+  };
+
+  // ---------- call: barra presente em todas as telas e tela cheia com quem está nela ----------
+  const call = document.createElement('section');
+  call.className = 'tela-call';
+  call.setAttribute('aria-label', 'Chamada de voz');
+  call.innerHTML = `<header><button type="button" class="ghost-icon" data-call="fechar" aria-label="Minimizar">${icon('chevron-down', 26)}</button>
+      <div><b class="call-sala"></b><small class="call-info"></small></div>
+      <button type="button" class="ghost-icon" data-call="mais" aria-label="Opções da call">${icon('ellipsis', 24)}</button></header>
+    <div class="call-corpo"><div class="call-gente"></div></div>
+    <footer></footer>`;
+  app.appendChild(call);
+  call.querySelector('.call-corpo').prepend($('#stage')); // no iPhone a transmissão aparece aqui, não por cima da conversa
+  const barras = ['fora', 'dentro'].map(lugar => {
+    const b = document.createElement('div');
+    b.className = `barra-call ${lugar} hidden`;
+    return b;
+  });
+  app.appendChild(barras[0]);
+  $('#topbar').after(barras[1]);
+  // "Apertar para falar" depende de uma tecla que o iPhone não tem: ligado, o microfone nunca abriria
+  voice.ptt = false;
+
+  let desde = 0, salaDoTempo = null;
+  function abrirCall() {
+    if (!voice.channelId) return;
+    document.activeElement?.blur?.();
+    html.classList.add('call-aberta');
+    pintarRelogio();
+    // vídeo escondido fica parado no iPhone até alguém mandar tocar
+    $$('#stage video').forEach(v => v.play?.()?.catch?.(() => {}));
+  }
+  function fecharCall() { if (html.classList.contains('call-aberta')) { html.classList.remove('call-aberta'); pintarRelogio(); } }
+  const tempoCall = () => $$('.call-tempo').forEach(el => { el.textContent = desde ? relogio(Date.now() - desde) : ''; });
+  setInterval(() => { if (voice.channelId && !document.hidden) tempoCall(); }, 1000);
+
+  function desenharCall() {
+    const id = voice.channelId, entrando = !id && voice.joining;
+    if (id !== salaDoTempo) { salaDoTempo = id; desde = id ? Date.now() : 0; }
+    html.classList.toggle('em-call', !!id || entrando);
+    barras.forEach(b => b.classList.toggle('hidden', !id && !entrando));
+    if (entrando) { barras.forEach(b => { b.innerHTML = `<span class="barra-abrir">${icon('loader-circle', 19, 'spin')}<span><b>Entrando na call</b></span></span>`; }); return; }
+    if (!id) return fecharCall();
+    const f = findChannel(id), gente = S.voiceStates[id] || [], mudo = voice.muted, surdo = voice.deafened;
+    const aoVivo = gente.some(u => u.streaming);
+    const conteudo = `<button type="button" class="barra-abrir" data-call="abrir">${icon('volume-2', 19)}<span><b>${esc(f?.ch.name || 'Call')}</b><small><span class="call-tempo"></span>${gente.length > 1 ? ` <span>${gente.length} pessoas</span>` : ''}</small></span>${aoVivo ? '<span class="live">AO VIVO</span>' : ''}</button>
+      <button type="button" class="barra-btn ${mudo ? 'desligado' : ''}" data-call="mudo" aria-pressed="${mudo}" aria-label="${mudo ? 'Ativar microfone' : 'Silenciar microfone'}">${icon(mudo ? 'mic-off' : 'mic', 20)}</button>
+      <button type="button" class="barra-btn sair" data-call="sair" aria-label="Sair da call">${icon('phone-off', 20)}</button>`;
+    barras.forEach(b => { b.innerHTML = conteudo; });
+    call.querySelector('.call-sala').textContent = f?.ch.name || 'Call';
+    call.querySelector('.call-info').innerHTML = `<span>${esc(f?.srv.name || '')}</span> <span class="call-tempo"></span>`;
+    const falando = new Set($$('.call-pessoa.speaking', call).map(e => e.dataset.voiceUser));
+    const grade = call.querySelector('.call-gente');
+    grade.dataset.n = Math.min(gente.length, 9);
+    grade.innerHTML = gente.map(u => `<div class="call-pessoa ${falando.has(u.uid) ? 'speaking' : ''}" data-user="${esc(u.uid)}" data-voice-user="${esc(u.uid)}">
+        ${avatarHtml(u.uid, 76)}<span class="call-nome">${u.deafened ? icon('headphone-off', 15) : u.muted ? icon('mic-off', 15) : ''}<span>${esc(prof(u.uid).displayName)}</span></span>${u.streaming ? '<span class="live">AO VIVO</span>' : ''}</div>`).join('')
+      + (gente.length < 2 ? '<p class="call-sozinho">Só você por aqui. Quem entrar na sala aparece nesta tela.</p>' : '');
+    const botao = (acao, ic, nome, cls = '') => `<button type="button" class="${cls}" data-call="${acao}"><i>${icon(ic, 25)}</i><span>${nome}</span></button>`;
+    call.querySelector('footer').innerHTML = botao('mudo', mudo ? 'mic-off' : 'mic', mudo ? 'Ativar mic' : 'Silenciar', mudo ? 'desligado' : '')
+      + botao('surdo', surdo ? 'headphone-off' : 'headphones', surdo ? 'Ouvir' : 'Não ouvir', surdo ? 'desligado' : '')
+      + botao('sons', 'sticker', 'Sons') + botao('sair', 'phone-off', 'Sair', 'sair');
+    tempoCall();
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-call]');
+    if (!b) return;
+    const acao = b.dataset.call;
+    if (acao === 'abrir') abrirCall();
+    if (acao === 'fechar') fecharCall();
+    if (acao === 'mudo') toggleMute();
+    if (acao === 'surdo') toggleDeafen();
+    if (acao === 'sair') leaveVoice();
+    if (acao === 'sons') soundboardPopover(b.getBoundingClientRect());
+    if (acao === 'mais') openMenu(0, 0, [
+      { label: voice.noiseSuppression ? 'Desligar supressão de ruído' : 'Ligar supressão de ruído', icon: 'wand-sparkles', fn: () => $('#vp-ns')?.click() },
+      { label: 'Áudio espacial', icon: 'orbit', fn: () => $('#vp-spatial')?.click() },
+      { label: 'Configurações de voz', icon: 'settings', fn: () => openSettings('voice') }
+    ]);
+  });
+  // o iPhone não põe uma parte da página em tela cheia, só o próprio vídeo
+  $('#stage').addEventListener('click', (e) => {
+    if (e.target.closest('[data-tile="full"]')) e.target.closest('.tile').querySelector('video').webkitEnterFullscreen?.();
+  }, true);
+
+  const painelDeVoz = renderVoicePanel, palco = renderStage, entrar = joinVoice;
+  renderVoicePanel = function (...a) { const r = painelDeVoz(...a); desenharCall(); return r; };
+  renderStage = function (...a) { const r = palco(...a); $('#stage').classList.toggle('hidden', !$('#stage-grid').children.length); return r; };
+  joinVoice = async function (id) {
+    if (voice.channelId === id) return abrirCall();
+    const indo = entrar(id);
+    desenharCall();
+    try { await indo; } finally { desenharCall(); }
+    if (voice.channelId === id) abrirCall();
   };
 
   // ---------- gestos ----------
   // O iPhone não envia "botão direito": segurar o dedo faz esse papel no app inteiro.
   // Arrastar da beirada esquerda volta; arrastar a mensagem para a esquerda responde;
-  // arrastar o topo de uma janela para baixo fecha.
-  let g = null;
-  const soltar = () => {
-    if (!g) return;
-    clearTimeout(g.espera);
-    if (g.alvo) { g.alvo.style.transform = ''; g.alvo.classList.remove('arrastando', 'vai-responder'); }
-    g = null;
+  // arrastar uma folha ou o topo de uma janela para baixo fecha.
+  let g = null, rolouEm = 0;
+  document.addEventListener('scroll', () => { rolouEm = performance.now(); }, { capture: true, passive: true });
+  const fora = (el) => !el.isConnected;
+  // algo que rola de lado entre o dedo e o limite: o gesto é dele
+  const rolaDeLado = (el, ate) => {
+    for (; el && el !== ate; el = el.parentElement) if (el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true;
+    return false;
   };
-  document.addEventListener('touchstart', (e) => {
+  const noTopo = (el, ate) => { for (; el; el = el.parentElement) { if (el.scrollTop > 0) return false; if (el === ate) return true; } return true; };
+
+  function limparAlvo(g) {
+    clearTimeout(g.espera);
+    if (g.alvo) { g.alvo.style.transform = ''; g.alvo.classList.remove('arrastando', 'vai-responder'); g.alvo.querySelector('.seta-responder')?.remove(); }
+    for (const [nome, fn] of g.extras || []) g.el.removeEventListener(nome, fn);
+  }
+  function soltar() { if (g) { limparAlvo(g); g = null; } }
+
+  function comecar(e) {
     soltar();
     if (e.touches.length !== 1) return;
     const t = e.touches[0], el = e.target;
-    g = { x: t.clientX, y: t.clientY, el, dx: 0, dy: 0 };
+    const folhaAberta = openMenuEl || popEl, janela = modalStack[modalStack.length - 1];
+    g = { x: t.clientX, y: t.clientY, dx: 0, dy: 0, el, quando: performance.now(), folga: 9 };
+    // Se a lista for redesenhada com o dedo na tela, o elemento tocado sai da página e o aviso de
+    // "soltou" não chega mais ao documento. Ouvindo no próprio elemento, chega.
+    g.extras = [['touchend', acabar], ['touchcancel', acabar]].map(([nome, fn]) => [nome, (ev) => { if (fora(el)) fn(ev); }]);
+    for (const [nome, fn] of g.extras) el.addEventListener(nome, fn, { passive: false });
     if (el.closest('input, textarea, select, [contenteditable]')) return;
-    const janela = el.closest('.modal-head') && modalStack[modalStack.length - 1];
-    if (janela) { if (janela.dismissable && !el.closest('button')) { g.modo = 'fechar'; g.alvo = janela.el; } return; }
-    if (el.closest('.menu, .popover, .modal, .abas, .painel-volta')) return;
-    if (html.dataset.tela === 'conversa' && t.clientX < 26) { g.modo = 'voltar'; g.alvo = S.panel ? $('#side-panel') : $('.main'); return; }
-    const linha = el.closest('.msg[data-mid]');
-    if (linha && !linha.matches('.system, .blocked, .editing') && !el.closest('audio, video, pre')) { g.modo = 'responder'; g.alvo = linha; }
+
+    if (folhaAberta) {
+      if (folhaAberta.contains(el) && noTopo(el, folhaAberta)) { g.modo = 'folha'; g.alvo = folhaAberta; g.folga = 5; }
+      return;
+    }
+    if (janela) {
+      if (!janela.el.contains(el)) return;
+      const topo = el.closest('.modal-head, .set-topo') || (janela.el.matches('.lightbox') && !janela.el.matches('.zoom'));
+      const caixa = janela.el.querySelector('.settings-layout:not(.so-lista)');
+      if (caixa && t.clientX < 26) { g.modo = 'voltar'; g.alvo = caixa.querySelector('.settings-content'); }
+      else if (topo && janela.dismissable) { g.modo = 'fechar'; g.alvo = janela.el; }
+      return;
+    }
+    if (!app.contains(el) || el.closest('.abas, .barra-call')) return;
+    if (html.classList.contains('call-aberta')) {
+      if (noTopo(el, call)) { g.modo = 'fechar'; g.alvo = call; }
+    } else if (html.dataset.tela === 'conversa') {
+      if (t.clientX < 26) { g.modo = 'voltar'; g.alvo = S.panel ? $('#side-panel') : principal; return; }
+      const linha = el.closest('#messages .msg[data-mid]');
+      if (linha && !linha.matches('.system, .blocked, .editing') && !el.closest('audio, video') && !rolaDeLado(el, linha)) { g.modo = 'responder'; g.alvo = linha; }
+    }
+    // Dedo que pousa numa lista em movimento só está parando a rolagem: não é um toque longo.
+    if (el.closest('audio, video') || performance.now() - rolouEm < 90) return;
+    const atual = g;
     g.espera = setTimeout(() => {
-      const tratado = !el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: g.x, clientY: g.y }));
-      if (tratado) g.segurou = true;
+      if (g !== atual) return;
+      // o que está debaixo do dedo agora; links dentro da mensagem também abrem o menu dela
+      const alvo = document.elementFromPoint(atual.x, atual.y);
+      const quem = alvo?.closest('.msg[data-mid]') || alvo;
+      if (!quem || quem.closest('.editing')) return;
+      const tratado = !quem.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: atual.x, clientY: atual.y }));
+      if (tratado) { atual.segurou = true; atual.modo = null; }
     }, 420);
-  }, { passive: true });
-  document.addEventListener('touchmove', (e) => {
-    if (!g || g.segurou) return;
-    const t = e.touches[0];
+  }
+
+  function mover(e) {
+    if (!g) return;
+    if (g.segurou) { if (e.cancelable) e.preventDefault(); return; }
+    if (e.touches.length !== 1) return soltar();
+    const t = e.touches[0], agora = performance.now();
+    g.vx = (t.clientX - g.x - g.dx) / Math.max(1, agora - (g.antes || g.quando));
+    g.vy = (t.clientY - g.y - g.dy) / Math.max(1, agora - (g.antes || g.quando));
+    g.antes = agora;
     g.dx = t.clientX - g.x;
     g.dy = t.clientY - g.y;
-    if (Math.hypot(g.dx, g.dy) > 9) clearTimeout(g.espera);
+    const andou = Math.hypot(g.dx, g.dy);
+    if (andou > 9) clearTimeout(g.espera);
+    // puxar a conversa para baixo guarda o teclado
+    if (g.dy > 60 && html.classList.contains('teclado') && !g.preso && g.el.closest('#messages')) campo.blur();
     if (!g.modo) return;
     if (!g.preso) {
-      if (Math.hypot(g.dx, g.dy) < 9) return;
+      if (andou < g.folga) return;
       const deitado = Math.abs(g.dx) > Math.abs(g.dy) * 1.4;
       const certo = g.modo === 'voltar' ? deitado && g.dx > 0 : g.modo === 'responder' ? deitado && g.dx < 0 : !deitado && g.dy > 0;
-      if (!certo) { g.modo = null; g.alvo = null; return; }
+      // se a rolagem do sistema já começou, o movimento é dela
+      if (!certo || !e.cancelable) { g.modo = null; g.alvo = null; return; }
       g.preso = true;
       g.alvo.classList.add('arrastando');
+      if (g.modo === 'responder') g.alvo.insertAdjacentHTML('beforeend', `<span class="seta-responder">${icon('reply', 18)}</span>`);
     }
-    e.preventDefault(); // o gesto já é nosso: a tela não rola junto
-    if (g.modo === 'voltar') g.alvo.style.transform = `translateX(${Math.max(0, g.dx)}px)`;
-    if (g.modo === 'fechar') g.alvo.style.transform = `translateY(${Math.max(0, g.dy)}px)`;
+    if (e.cancelable) e.preventDefault(); // o gesto já é nosso: a tela não rola junto
+    if (g.modo === 'voltar') g.alvo.style.transform = `translate3d(${Math.max(0, g.dx)}px, 0, 0)`;
+    if (g.modo === 'fechar' || g.modo === 'folha') g.alvo.style.transform = `translate3d(0, ${Math.max(0, g.dy)}px, 0)`;
     if (g.modo === 'responder') {
-      g.alvo.style.transform = `translateX(${Math.max(-76, Math.min(0, g.dx))}px)`;
+      g.alvo.style.transform = `translate3d(${Math.max(-76, Math.min(0, g.dx))}px, 0, 0)`;
       g.alvo.classList.toggle('vai-responder', g.dx < -56);
     }
-  }, { passive: false });
-  document.addEventListener('touchend', (e) => {
+  }
+
+  function acabar(e) {
     if (!g) return;
-    const { modo, preso, segurou, dx, dy, alvo } = g;
-    if (segurou || preso) e.preventDefault(); // não vira um toque no que está embaixo do dedo
+    const { modo, preso, segurou, dx, dy, vx = 0, vy = 0, alvo, antes } = g;
+    if ((segurou || preso) && e.cancelable) e.preventDefault(); // não vira um toque no que está embaixo do dedo
+    const cancelado = e.type === 'touchcancel', parado = performance.now() - (antes || 0) > 80;
+    const passou = (d, v) => !cancelado && (d > 90 || (d > 24 && v > .5 && !parado)); // longe, ou curto e rápido
+    if (preso && modo === 'folha' && passou(dy, vy)) {
+      // a folha continua de onde o dedo largou
+      clearTimeout(g.espera);
+      alvo.classList.remove('arrastando');
+      for (const [nome, fn] of g.extras) g.el.removeEventListener(nome, fn);
+      g = null;
+      closeMenu();
+      return closePop();
+    }
     soltar();
     if (!preso) return;
-    if (modo === 'voltar' && dx > 90) { if (S.panel) togglePanel(S.panel); else voltar(); }
-    if (modo === 'fechar' && dy > 90) modalStack.find(m => m.el === alvo)?.close();
-    if (modo === 'responder' && dx < -56) { const msg = msgById(alvo.dataset.mid); if (msg) startReply(msg); }
-  }, { passive: false });
-  document.addEventListener('touchcancel', soltar);
+    if (modo === 'voltar' && passou(dx, vx)) {
+      if (alvo.matches('.settings-content')) alvo.closest('.settings-layout').querySelector('.painel-volta').click();
+      else if (alvo.id === 'side-panel') { alvo.style.transform = `translateX(${dx}px)`; void alvo.offsetWidth; fecharPainel(); }
+      else voltar();
+    }
+    if (modo === 'fechar' && passou(dy, vy)) { if (alvo === call) fecharCall(); else modalStack.find(m => m.el === alvo)?.close(); }
+    if (modo === 'responder' && !cancelado && dx < -56) { const msg = msgById(alvo.dataset.mid); if (msg) startReply(msg); }
+  }
+  document.addEventListener('touchstart', comecar, { passive: true });
+  document.addEventListener('touchmove', mover, { passive: false });
+  document.addEventListener('touchend', acabar, { passive: false });
+  document.addEventListener('touchcancel', acabar);
 
-  // ---------- teclado: a conversa encolhe junto e o campo de escrever fica sempre à vista ----------
-  const vv = window.visualViewport;
-  const campo = $('#composer-input');
-  campo.enterKeyHint = 'send';
-  $('.composer .send').addEventListener('mousedown', (e) => e.preventDefault()); // enviar não fecha o teclado
+  // ---------- teclado: a tela encolhe junto e o campo de escrever fica sempre à vista ----------
+  const vv = window.visualViewport, caixa = $('#messages');
+  let noFim = true;
+  caixa.addEventListener('scroll', () => { noFim = caixa.scrollHeight - caixa.scrollTop - caixa.clientHeight < 90; }, { passive: true });
+  // teclado, resposta, anexo ou texto de várias linhas encolhem a conversa: quem lia o fim continua no fim
+  new ResizeObserver(() => { if (noFim && !caixa.querySelector('.sup-pagina')) caixa.scrollTop = caixa.scrollHeight; }).observe(caixa);
   const medir = () => {
-    const caixa = $('#messages');
-    const noFim = caixa.scrollHeight - caixa.scrollTop - caixa.clientHeight < 90;
-    html.style.setProperty('--alt', `${Math.round(vv.height)}px`);
-    html.style.setProperty('--topo', `${Math.round(Math.max(0, vv.offsetTop))}px`);
-    html.classList.toggle('teclado', window.innerHeight - vv.height > 120);
-    if (noFim) caixa.scrollTop = caixa.scrollHeight;
+    if (vv.scale > 1.02) return;
+    const aberto = Math.max(html.clientHeight, window.innerHeight) - vv.height > 120;
+    html.classList.toggle('teclado', aberto);
+    // com o teclado fechado vale a tela toda: o iPhone às vezes demora a zerar estes números
+    if (aberto) {
+      html.style.setProperty('--alt', `${Math.round(vv.height)}px`);
+      html.style.setProperty('--topo', `${Math.round(Math.max(0, vv.offsetTop))}px`);
+    } else {
+      html.style.removeProperty('--alt');
+      html.style.removeProperty('--topo');
+      if (window.scrollY) window.scrollTo(0, 0);
+    }
   };
   if (vv) { vv.addEventListener('resize', medir); vv.addEventListener('scroll', medir); medir(); }
 
-  // ---------- relógio e bateria legíveis em qualquer tema ----------
-  const barraDoRelogio = () => {
-    const [r, gr, b] = (getComputedStyle($('.app')).backgroundColor.match(/[\d.]+/g) || [0, 0, 0]).map(Number);
-    const claro = r * .299 + gr * .587 + b * .114 > 150;
-    try { window.Capacitor?.nativePromise?.('SystemBars', 'setStyle', { style: claro ? 'LIGHT' : 'DARK' })?.catch?.(() => {}); } catch { }
-  };
-  new MutationObserver(barraDoRelogio).observe(html, { attributes: true, attributeFilter: ['data-theme'] });
-  barraDoRelogio();
+  // ---------- relógio e bateria legíveis sobre o que estiver no topo da tela ----------
+  let corDoRelogio = '';
+  function pintarRelogio() {
+    const auth = $('#auth');
+    const topo = !auth.classList.contains('hidden') ? auth : html.classList.contains('call-aberta') ? call
+      : S.panel && !$('#side-panel').classList.contains('hidden') ? $('#side-panel') : html.dataset.tela === 'lista' ? $('.rail') : principal;
+    const [r, gr, b] = (getComputedStyle(topo).backgroundColor.match(/[\d.]+/g) || [0, 0, 0]).map(Number);
+    // folhas e janelas escurecem o que está atrás do relógio
+    const estilo = !fundo && !modalStack.length && r * .299 + gr * .587 + b * .114 > 150 ? 'LIGHT' : 'DARK';
+    html.dataset.relogio = estilo;
+    if (estilo === corDoRelogio) return;
+    corDoRelogio = estilo;
+    try { window.Capacitor?.nativePromise?.('SystemBars', 'setStyle', { style: estilo })?.catch?.(() => {}); } catch { }
+  }
+  new MutationObserver(pintarRelogio).observe(html, { attributes: true, attributeFilter: ['data-theme', 'data-cor'] });
+  new MutationObserver(pintarRelogio).observe($('#layer'), { childList: true });
+  new MutationObserver(pintarRelogio).observe($('#auth'), { attributes: true, attributeFilter: ['class'] });
+  pintarRelogio();
 
-  // ---------- voltar ao app reconecta na hora ----------
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && S.socket && !S.socket.connected && !S.authTerminated) S.socket.connect();
-  });
+  // ---------- voltar ao app: reconecta e religa o som que uma ligação de telefone interrompeu ----------
+  const acordar = () => {
+    if (document.hidden) return;
+    if (S.socket && !S.socket.connected && !S.authTerminated) S.socket.connect();
+    const som = audioEngine.ctx;
+    if (som && voice.channelId && som.state !== 'running') som.resume().catch(() => {});
+  };
+  document.addEventListener('visibilitychange', acordar);
+  window.addEventListener('pageshow', acordar);
+  // No Safari o som só pode começar a partir de um toque; o primeiro deixa os avisos prontos.
+  // Dentro do app não precisa, e ligar o som à toa pararia a música que a pessoa estiver ouvindo.
+  if (!window.Capacitor) document.addEventListener('touchend', () => audioEngine.ensureContext(), { once: true, passive: true });
+  document.addEventListener('touchend', acordar, { passive: true });
+  const ligacao = receberLigacao;
+  receberLigacao = function (l) { closeMenu(); closePop(); document.activeElement?.blur?.(); return ligacao(l); };
 })();

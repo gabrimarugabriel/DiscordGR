@@ -518,7 +518,7 @@ html:is([lang=ar], [lang=fa], [lang=ur]) body { unicode-bidi: plaintext; }
 .msg:hover .msg-tools, .msg:focus-within .msg-tools { display: flex; }
 .msg-tools button { display: grid; place-items: center; width: 31px; height: 29px; border-radius: var(--r-xs); color: inherit; }
 .msg-tools button:hover { background: color-mix(in srgb, var(--pick-ink) 16%, transparent); }
-.edit-box { margin-top: 2px; resize: none !important; }
+.edit-box { margin-top: 2px; resize: none !important; background: var(--bg2) !important; color: var(--text); }
 .edit-hint { margin-top: 4px; }
 
 .md-link { color: var(--accent-text); text-decoration: none; }

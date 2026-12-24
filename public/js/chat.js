@@ -777,6 +777,7 @@ async function toggleVoiceRecording() {
     chat.recorder = null;
     btn.classList.remove('recording');
     delete btn.dataset.time;
+    if (rec.descartar) return; // cancelada no iPhone
     if (Date.now() - started < 700) return toast('A gravação ficou curta demais.', 'error');
     const blob = new Blob(chunks, { type: mime });
     if (blob.size > (S.me.fileLimitMB || 500) * 1024 * 1024) return toast('A gravação ficou grande demais.', 'error');
@@ -789,7 +790,7 @@ async function toggleVoiceRecording() {
     rpc('message:send', { channelId, content: '', attachments: [{ id: up.id, isVoice: true }] });
   };
   rec.start(250);
-  toast('Gravando… clique de novo no microfone para enviar.');
+  if (!document.documentElement.classList.contains('iphone')) toast('Gravando… clique de novo no microfone para enviar.');
 }
 
 function pollDialog() {
