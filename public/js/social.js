@@ -202,7 +202,7 @@ function renderHome() {
     </div>
     <aside class="home-aside">
       <div class="daily ${claimed ? 'done' : ''}">
-        <div class="daily-top">${icon('gift', 22)}<div><b>Cristais do dia</b><small>${!me.daily?.streak ? 'Comece sua sequência hoje' : `${me.daily.streak} ${me.daily.streak === 1 ? 'dia seguido' : 'dias seguidos'}`}</small></div></div>
+        <div class="daily-top">${icon('gift', 22)}<div><b>Cristais do dia</b><small>${!me.daily?.streak ? 'Comece sua sequência hoje' : `${me.daily.streak} <span>${me.daily.streak === 1 ? 'dia seguido' : 'dias seguidos'}</span>`}</small></div></div>
         <div class="streak">${[1, 2, 3, 4, 5, 6, 7].map(d => `<i class="${(me.daily?.streak || 0) >= d && (claimed || d < (me.daily?.streak || 0) + 1) ? 'on' : ''}"></i>`).join('')}</div>
         <button class="btn ${claimed ? '' : 'primary'} wide" id="daily-btn" ${claimed ? 'disabled' : ''}>${claimed ? 'Volte amanhã' : 'Pegar cristais'}</button>
       </div>

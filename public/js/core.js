@@ -257,7 +257,8 @@ function toast(text, kind = 'info') {
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
   el.innerHTML = `${icon(kind === 'error' ? 'triangle-alert' : kind === 'gem' ? 'gem' : 'check', 16)}<span>${esc(text)}</span>`;
-  while (box.children.length >= 5) box.firstElementChild.remove(); // uma enxurrada de avisos não cobre a tela
+  const cabem = innerWidth <= 960 || modalStack.length ? 2 : 5;
+  while (box.children.length >= cabem) box.firstElementChild.remove(); // uma enxurrada de avisos não cobre a tela
   box.appendChild(el);
   setTimeout(() => el.classList.add('out'), 3600);
   setTimeout(() => el.remove(), 4000);
