@@ -23,6 +23,7 @@ function bootApp(data) {
   renderAnnouncement();
   (data.notices || []).forEach(showNotice);
   S.voiceStates = data.voiceStates || {};
+  if (data.naoLidas) S.unread = new Map(data.naoLidas.map(({ channelId, ...u }) => [channelId, u]));
   S.iceServers = data.voice?.iceServers || null;
   refreshIceServers();
   S.ready = true;
@@ -421,6 +422,7 @@ function bindSocketEvents(sock) {
   sock.on('message:updated', onMessageUpdated);
   sock.on('message:deleted', onMessageDeleted);
   sock.on('typing', onTyping);
+  sock.on('channel:read', onChannelRead);
   sock.on('friends:incoming', ({ fromId }) => {
     const p = prof(fromId);
     toast(`${p.displayName} #${fromId} quer ser seu amigo.`);
@@ -517,9 +519,9 @@ function bindGlobalClicks() {
     const user = t.closest('[data-user]');
     if (user && !t.closest('.popover') && !t.closest('[data-no-profile]')) return openProfilePopover(user.dataset.user, user.getBoundingClientRect());
     const sp = t.closest('[data-spoiler]');
-    if (sp) return sp.classList.add('revealed');
+    if (sp && !sp.classList.contains('revealed')) return sp.classList.add('revealed');
     const zoom = t.closest('[data-zoom]');
-    if (zoom) return lightbox(zoom.currentSrc || zoom.src);
+    if (zoom) return abrirFoto(zoom);
     const copyCode = t.closest('[data-copy-code]');
     if (copyCode) return copyText(copyCode.closest('.code-block').querySelector('code').innerText, 'Código copiado.');
   });

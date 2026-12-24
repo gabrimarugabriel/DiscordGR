@@ -251,4 +251,7 @@ function featuredItems(date = new Date()) {
   return { day, items: picks, discount: 0.2 };
 }
 
-module.exports = { FILE_LIMIT_MB, FILE_LIMIT_GR_MB, RARITIES, CATEGORIES, EQUIP_SLOTS, SHOP_ITEMS, BUNDLES, GR_TIERS, GR_TIER_ORDER, GR_DURATION_MS, grantTierBonus, featuredItems };
+// nomes que existem em public/js/figurinhas.js (tests/integracao.js confere as duas listas)
+const FIGURINHAS = ['oi', 'risada', 'amor', 'triste', 'raiva', 'sono', 'joia', 'festa', 'cafe', 'gg', 'fogo', 'susto', 'capivara', 'beijo', 'jogo', 'pizza'];
+
+module.exports = { FIGURINHAS, FILE_LIMIT_MB, FILE_LIMIT_GR_MB, RARITIES, CATEGORIES, EQUIP_SLOTS, SHOP_ITEMS, BUNDLES, GR_TIERS, GR_TIER_ORDER, GR_DURATION_MS, grantTierBonus, featuredItems };
