@@ -495,6 +495,7 @@ function bindSocketEvents(sock) {
   sock.on('message:updated', onMessageUpdated);
   sock.on('message:deleted', onMessageDeleted);
   ouvirCombinados(sock);
+  sock.on('jogo:vez', onJogoVez);
   sock.on('typing', onTyping);
   sock.on('channel:read', onChannelRead);
   sock.on('friends:incoming', ({ fromId }) => {
@@ -558,6 +559,7 @@ const ACTIONS = {
   'copy-friend-link': () => copyText(linkDeAmigo(), 'Link copiado. Quem abrir já pode te adicionar.'),
   'edit-profile': () => openSettings('profile'),
   'hide-steps': () => { safeSet(`dgr_passos_${S.me.id}`, '1'); renderHome(); },
+  'jogar': () => desafiarDialog(),
   'combinar': () => combinarDialog(),
   'ver-combinado': (el) => verCombinado(el),
   'mais-composer': (el) => maisDoCompositor(el),

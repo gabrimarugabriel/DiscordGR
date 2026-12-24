@@ -254,7 +254,7 @@ function messageHtml(msg, prev, info) {
   const reactions = Object.entries(msg.reactions || {}).map(([em, users]) =>
     `<button class="react ${users.includes(S.me.id) ? 'mine' : ''}" data-mact="react" data-emoji="${esc(em)}" title="${esc(users.map(u => prof(u).displayName).join(', '))}">${esc(em)}<b>${users.length}</b></button>`).join('');
   const thread = msg.thread?.length ? `<button class="thread-pill" data-mact="thread">${icon('messages-square', 14)}${msg.thread.length} resposta${msg.thread.length > 1 ? 's' : ''}<span class="muted">· ${esc(fmtStamp(msg.thread[msg.thread.length - 1].createdAt))}</span></button>` : '';
-  const cartao = msg.combinado ? combinadoHtml(msg) : ''; // o texto da mensagem é para apps que não conhecem o cartão
+  const cartao = msg.combinado ? combinadoHtml(msg) : msg.jogo ? jogoHtml(msg) : ''; // o texto da mensagem é para apps que não conhecem o cartão
   const content = msg.content && !cartao ? `<div class="msg-content ${isEmojiOnly(msg.content) ? 'emoji-only' : ''}">${renderMarkdown(msg.content, mdCtx())}${msg.editedAt ? '<span class="edited">(editada)</span>' : ''}</div>` : '';
   const own = msg.authorId === S.me.id && !msg.isBot;
   const figurinha = figurinhaDe(msg.content);
@@ -991,6 +991,7 @@ function onMessagesClick(e) {
   if (act === 'thread') return openThread(msg.id);
   if (act === 'vote') return rpc('poll:vote', { channelId: S.activeChannelId, messageId: msg.id, optionId: btn.dataset.opt });
   if (act.startsWith('comb-')) return acaoDoCombinado(act, btn, msg);
+  if (act.startsWith('jogo-')) return acaoDoJogo(act, btn, msg);
   if (act === 'unhide') { chat.revealed.add(msg.id); renderMessages(); }
 }
 

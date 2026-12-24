@@ -1,4 +1,4 @@
-// Combinados na tela de verdade, no Edge sem janela: PC, iPhone e janela estreita.
+// Combinados e Ligue Quatro na tela de verdade, no Edge sem janela: PC, iPhone e janela estreita.
 // Uso: node tests/telas-cartoes.js   (NITEGR_FOTOS=<pasta> guarda fotos; pula se não houver Edge)
 const fs = require('fs');
 const path = require('path');
@@ -98,6 +98,46 @@ rodar('telas dos cartões', async () => {
     await pc.ver('#view-home .proximos button', 'Pizza');
     checks.canceladoSaiDosProximos = await pc.rodar(() => !document.querySelector('.proximos').innerText.includes('Minecraft'));
     await conferir(pc, 'amigos');
+
+    // Ligue Quatro: desafio no PC, resposta no iPhone, quem está fora só assiste
+    await irPara(pc, texto);
+    await pc.tocar('#btn-jogar');
+    await pc.tocar('.modal-foot .btn', 'Desafiar');
+    await pc.ver('.jogo', 'Esperando alguém topar');
+    await fone.ver('.jogo', 'Quem topa jogar?');
+    await fone.tocar('.jogo .btn', 'Topar');
+    await fone.ver('.jogo-pe', 'Sua vez');
+    checks.colunaCabeNoDedo = await fone.rodar(() => document.querySelector('.q-coluna').getBoundingClientRect().width >= 34);
+    await conferir(fone, 'jogo');
+    await fone.tocar('[data-foco="c0"]');
+    await pc.ver('.jogo-pe', 'Sua vez');
+    // só com o teclado: a seta anda e o Enter solta; o foco sobrevive ao redesenho
+    await pc.rodar(() => document.querySelector('[data-foco="c3"]').focus());
+    await pc.tecla('ArrowRight');
+    await pc.tecla('Enter');
+    await pc.ver('.jogo-pe', 'Vez de Ana');
+    checks.jogaComTeclado = await pc.rodar(() => document.activeElement.dataset.foco === 'c4' && document.activeElement.querySelectorAll('.ficha').length === 1);
+    await conferir(pc, 'jogo');
+    checks.assistirNaoJoga = await estreita.rodar(() => !!document.querySelector('.q-tabuleiro') && !document.querySelector('.jogo button'));
+    await conferir(estreita, 'jogo');
+    // quem está em outro lugar recebe o aviso da vez
+    await pc.tocar('#rail-home');
+    await fone.tocar('[data-foco="c0"]');
+    await pc.ver('.toast', 'É a sua vez');
+    await irPara(pc, texto);
+    for (let i = 0; i < 2; i++) {
+      await pc.tocar('[data-foco="c4"]');
+      await fone.ver('.jogo-pe', 'Sua vez');
+      await fone.tocar('[data-foco="c0"]');
+      await pc.ver('.jogo-pe', i ? 'Ana venceu' : 'Sua vez');
+    }
+    await fone.ver('.jogo-pe', 'Você venceu!');
+    await conferir(fone, 'vitoria');
+    await conferir(pc, 'derrota');
+    await pc.tocar('.jogo .btn', 'Revanche');
+    await fone.ver('.jogo-pe', 'Dona desafiou você', { ultimo: true });
+    checks.revancheUmaVez = await fone.rodar(() => ![...document.querySelectorAll('.jogo .btn')].some(b => b.innerText.includes('Revanche')));
+    await conferir(fone, 'revanche');
 
     for (const p of [pc, fone, estreita]) problemas.push(...p.problemas.map(x => `${p.nome}: ${x}`));
     checks.semDefeitos = !problemas.length;

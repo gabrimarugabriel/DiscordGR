@@ -17,6 +17,7 @@ const pix = require('./server/pix');
 const { normIp, clientIp, redeIp, cota, limparCotas, limitarPacote, aliviar } = require('./server/protecao');
 const restauracao = require('./server/restauracao');
 const { criar: criarCombinados } = require('./server/combinados');
+const { criar: criarJogos } = require('./server/jogos');
 
 const database = require('./server/database');
 
@@ -1353,7 +1354,7 @@ function trimChannel(channelId) {
 }
 
 // ====================== CARTÕES NA CONVERSA ======================
-// combinados: a mensagem guarda o cartão, o módulo guarda as regras
+// combinados e jogos: a mensagem guarda o cartão, o módulo guarda as regras
 const servicosDoCartao = {
   db, resolveChannel, canRead, canViewChannel, hasPerm, interactError, findMessage, cleanName, systemMessage, emitToUser, isOnline,
   mudou(ctx, msg) {
@@ -1363,6 +1364,7 @@ const servicosDoCartao = {
   }
 };
 const combinados = criarCombinados(servicosDoCartao);
+const jogos = criarJogos(servicosDoCartao);
 setInterval(() => { try { combinados.avisar(); } catch (e) { console.error('[combinados]', e); } }, 15000);
 
 // ====================== ECONOMIA ======================
@@ -2301,7 +2303,7 @@ io.on('connection', (socket) => {
     }
     // cartão: o servidor escreve o texto, que é o que apps antigos mostram no lugar dele
     const objeto = (v) => v && typeof v === 'object';
-    const cartao = objeto(data.combinado) ? combinados.montar(ctx, me, data.combinado) : null;
+    const cartao = objeto(data.combinado) ? combinados.montar(ctx, me, data.combinado) : objeto(data.jogo) ? jogos.montar(ctx, me, data.jogo) : null;
     if (cartao?.error) return cartao;
     if (cartao) { content = cartao.texto; attachments.length = 0; poll = null; }
     if (!content && !attachments.length && !poll) return fail('Mensagem vazia.');
@@ -2323,6 +2325,7 @@ io.on('connection', (socket) => {
     if (!db.messages[ctx.id]) db.messages[ctx.id] = [];
     db.messages[ctx.id].push(msg);
     combinados.registrar(ctx.id, msg);
+    cartao?.depois?.();
     rememberSend(me.id, nonce, msg.id);
     trimChannel(ctx.id);
 
@@ -2379,6 +2382,7 @@ io.on('connection', (socket) => {
     if (!content && !msg.attachments?.length) return fail('A mensagem não pode ficar vazia.');
     if (ehFigurinha(msg.content)) return fail('Figurinhas não podem ser editadas.');
     if (msg.combinado) return fail('Um combinado não pode ser editado. Cancele e marque outro.');
+    if (msg.jogo) return fail('Uma partida não pode ser editada.');
     if (figurinhaRuim(content)) return fail('Esta figurinha não existe.');
     const much = textQuota(me.id, content.length);
     if (much) return fail(much);
@@ -2476,6 +2480,18 @@ io.on('connection', (socket) => {
     const { ctx, msg } = msgContext(data, me);
     return combinados.cancelar(ctx, msg, me);
   }, { limit: 10 });
+  on('jogo:aceitar', (data, me) => {
+    const { ctx, msg } = msgContext(data, me);
+    return jogos.aceitar(ctx, msg, me);
+  });
+  on('jogo:jogar', (data, me) => {
+    const { ctx, msg } = msgContext(data, me);
+    return jogos.jogar(ctx, msg, me, data.coluna);
+  });
+  on('jogo:sair', (data, me) => {
+    const { ctx, msg } = msgContext(data, me);
+    return jogos.sair(ctx, msg, me);
+  });
   on('combinado:proximos', (data, me) => combinados.proximos(me), { limit: 10 });
 
   on('report:submit', (data, me) => {

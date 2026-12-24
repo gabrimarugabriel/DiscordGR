@@ -1,5 +1,5 @@
-/* Cartões dentro da conversa: combinados. Cores próprias, para não depender do balão da mensagem. */
-.cartao { display: flex; flex-direction: column; gap: 12px; width: min(400px, 100%); margin: 6px 0 4px; padding: 14px; border-radius: var(--r-lg) var(--r-lg) var(--r-lg) var(--r-xs); background: var(--bg3); color: var(--text); }
+/* Cartões dentro da conversa: combinados e jogos. */
+.cartao { display: flex; flex-direction: column; gap: 12px; width: min(400px, 100vw - 100px); max-width: 100%; margin: 6px 0 4px; padding: 14px; border-radius: var(--r-lg) var(--r-lg) var(--r-lg) var(--r-xs); background: var(--bg3); color: var(--text); }
 .comb-topo { display: flex; align-items: center; gap: 12px; }
 .comb-topo > div { display: flex; flex-direction: column; min-width: 0; }
 .comb-topo strong { font-family: var(--display); font-size: 1.24rem; line-height: 1.2; overflow-wrap: anywhere; }
@@ -45,6 +45,36 @@
 
 #btn-mais { display: none; }
 @media (max-width: 600px) {
-  .composer > :is(#btn-poll, #btn-combinar) { display: none; }
+  .composer > :is(#btn-poll, #btn-combinar, #btn-jogar) { display: none; }
   #btn-mais { display: grid; }
+}
+
+/* Ligue Quatro: o tabuleiro tem cores fixas, e cada lado tem cor e formato próprios */
+.jogo { --f-a: #f5b82e; --f-b: #7db5e3; width: min(330px, 100vw - 100px); }
+.jogo-topo { display: flex; align-items: center; gap: 8px; }
+.jogo-topo strong { font-family: var(--display); font-size: 1.24rem; }
+.q-lados { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.q-lado { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px; border-radius: var(--r-sm); font-weight: 600; }
+.q-lado.vez { box-shadow: inset 0 0 0 2px var(--accent-text); }
+.q-lado span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-lado .ficha { flex-shrink: 0; width: 18px; height: 18px; }
+.ficha { display: block; border-radius: 50%; background: var(--f-a); }
+.ficha.f-b { border-radius: 50% 50% 50% 12%; background: var(--f-b); }
+.q-tabuleiro { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); padding: 6px; border-radius: var(--r); background: #17564a; overflow: hidden; direction: ltr; }
+.q-coluna { display: grid; gap: 6px; padding: 3px; border-radius: var(--r-sm); touch-action: manipulation; }
+button.q-coluna { cursor: default; }
+.minha-vez button.q-coluna[aria-disabled="false"] { cursor: pointer; }
+.minha-vez button.q-coluna[aria-disabled="false"]:hover { background: #23705f; }
+button.q-coluna:focus-visible { outline: 2px solid #f6efd9; outline-offset: -2px; }
+.q-casa { display: block; aspect-ratio: 1; border-radius: 50%; background: #0a2621; }
+.q-casa .ficha { width: 100%; height: 100%; }
+.q-casa.ultima .ficha { box-shadow: inset 0 0 0 3px rgba(10, 38, 33, .45); }
+.q-casa.ganhou .ficha { box-shadow: inset 0 0 0 4px #f6efd9; }
+.jogo-pe { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; }
+.jogo-pe > span { flex: 1 1 120px; font-weight: 600; overflow-wrap: anywhere; }
+.jogo-pe > .destaque { color: var(--accent-text); }
+.jogo-pe > div { display: flex; gap: 8px; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-effects="off"]) .ficha.cai { animation: ficha-cai .34s cubic-bezier(.5, 0, .9, .6); }
+  @keyframes ficha-cai { from { transform: translateY(calc(var(--de) * -115%)); } }
 }

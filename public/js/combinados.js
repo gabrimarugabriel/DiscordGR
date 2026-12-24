@@ -3,7 +3,7 @@ const combinados = { proximos: [], em: 0, servidores: new Set() };
 const MINUTO = 60000;
 const fimDoCombinado = (c) => c.inicio + c.minutos * MINUTO;
 const combinadoVivo = (c) => !c.cancelado && fimDoCombinado(c) > Date.now();
-const ehCartao = (msg) => !!msg.combinado;
+const ehCartao = (msg) => !!(msg.combinado || msg.jogo);
 
 // ---------- datas no fuso e no idioma de quem lê ----------
 const FMT_COMBINADO = {
@@ -119,13 +119,14 @@ function combinarDialog() {
 // em tela estreita os botões extras do compositor ficam atrás de um só (no iPhone, atrás do "+" dele)
 function maisDoCompositor(el) {
   const r = el.getBoundingClientRect();
-  openMenu(r.left, r.top - 130, [
+  openMenu(r.left, r.top - 170, [
     { label: 'Enquete', icon: 'chart-column', fn: () => pollDialog() },
     ...opcoesDoCompositor()
   ]);
 }
 const opcoesDoCompositor = () => [
-  { label: 'Combinar dia e hora', icon: 'calendar', fn: () => combinarDialog() }
+  { label: 'Combinar dia e hora', icon: 'calendar', fn: () => combinarDialog() },
+  { label: 'Jogar Ligue Quatro', icon: 'gamepad-2', fn: () => desafiarDialog() }
 ];
 
 // ---------- próximos combinados (Amigos no PC, Conversas no iPhone) ----------
