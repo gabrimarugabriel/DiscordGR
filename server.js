@@ -16,6 +16,7 @@ const moderation = require('./server/moderation');
 const pix = require('./server/pix');
 const { normIp, clientIp, redeIp, cota, limparCotas, limitarPacote, aliviar } = require('./server/protecao');
 const restauracao = require('./server/restauracao');
+const convite = require('./server/convite');
 
 const database = require('./server/database');
 
@@ -234,7 +235,8 @@ app.get(['/', '/index.html'], (req, res, next) => {
     if (pagina.versao !== APP_VERSION) pagina = { versao: APP_VERSION, html: fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8').replace(/\?v=[^"]*/g, `?v=${APP_VERSION}`) };
   } catch (err) { return next(err); }
   res.setHeader('Cache-Control', 'no-cache');
-  res.type('html').send(pagina.html);
+  // sem isto, mandar só o endereço do site numa conversa aparece sem nome nem imagem
+  res.type('html').send(pagina.html.replace('</head>', () => convite.etiquetas(req, { titulo: 'NiteGR', descricao: 'Conversas, chamadas e comunidades. Sua identidade é o seu número.', caminho: '/' }) + '</head>'));
 });
 app.use(express.static(PUBLIC_DIR, {
   index: false,
@@ -259,6 +261,7 @@ function userFromBearer(req) {
   const h = String(req.headers.authorization || '');
   return sessionUser(h.startsWith('Bearer ') ? h.slice(7) : '');
 }
+const servidorDoConvite = (code) => (code && db.servers.find(s => s.invites.some(i => i.code === code))) || null;
 const isFixedAdmin = (uid) => FIXED_ADMINS.includes(String(uid));
 const isPlatformAdmin = (uid) => isFixedAdmin(uid) || db.meta.extraAdmins.includes(String(uid));
 const platformAdmins = () => [...new Set([...FIXED_ADMINS, ...db.meta.extraAdmins])];
@@ -612,6 +615,8 @@ app.get('/api/health', (req, res) => res.json({
   db: persist.driver || 'json',
   ephemeral: DISCO_VOLATIL
 }));
+
+convite.instalar(app, { acharServidor: servidorDoConvite, ipOf, temInstalador: () => !!latestInstaller() });
 
 app.use((err, req, res, next) => {
   // endereço malformado é erro de quem pediu, não do servidor
@@ -2798,8 +2803,8 @@ io.on('connection', (socket) => {
 
   // Nome do servidor de um convite, para a pessoa ver onde está entrando. Vale também na tela de entrada.
   on('invite:info', (data, me) => {
-    const code = str(data.code, 200).trim().replace(/^.*[/=]/, '');
-    const srv = code && db.servers.find(s => s.invites.some(i => i.code === code));
+    const code = convite.codigoDoConvite(str(data.code, 200));
+    const srv = servidorDoConvite(code);
     if (!srv) return fail('Convite inválido ou expirado.');
     const membros = Object.keys(srv.members);
     return ok({ code, serverId: srv.id, name: srv.name, icon: srv.icon, members: membros.length,
@@ -2807,9 +2812,9 @@ io.on('connection', (socket) => {
   }, { auth: false, limit: 12 });
 
   on('server:join', (data, me) => {
-    const code = str(data.code, 200).trim().replace(/^.*[/=]/, ''); // aceita o código sozinho ou o link inteiro
+    const code = convite.codigoDoConvite(str(data.code, 200)); // aceita o código sozinho ou o link inteiro
     if (!code) return fail('Cole um código de convite.');
-    const srv = db.servers.find(s => s.invites.some(i => i.code === code)) || null;
+    const srv = servidorDoConvite(code);
     if (!srv) return fail('Convite inválido ou expirado.');
     if (srv.bans.includes(me.id)) return fail('Você foi banido deste servidor.');
     if (srv.members[me.id]) return ok({ serverId: srv.id });
