@@ -2246,10 +2246,16 @@ io.on('connection', (socket) => {
     const name = cleanName(data.name, 60);
     if (name.length < 2) return fail('Dê um nome com pelo menos 2 caracteres.');
     if (db.servers.filter(s => s.ownerId === me.id).length >= 25) return fail('Você atingiu o limite de 25 servidores próprios.');
+    // canais do modelo escolhido na tela (Amigos, Jogos, Estudos, Família); sem modelo, o básico
+    const canais = (Array.isArray(data.channels) ? data.channels.slice(0, 12) : []).map(c => {
+      const type = ['text', 'announcement', 'voice'].includes(c?.type) ? c.type : 'text';
+      const nome = cleanName(c?.name, 40);
+      return { id: store.newId('ch'), name: type === 'voice' ? nome : nome.toLowerCase().replace(/\s+/g, '-'), type, isPrivate: false, allowedRoles: [], slowmode: 0, topic: str(c?.topic, 200) };
+    }).filter(c => c.name);
     const srv = {
       id: store.newId('srv'), name, icon: '', ownerId: me.id, roles: store.createDefaultRoles(),
       members: { [me.id]: ['role-everyone', 'role-admin'] }, timeouts: {}, bans: [], auditLog: [], invites: [], createdAt: now(),
-      channels: [
+      channels: canais.some(c => c.type === 'text') ? canais : [
         { id: store.newId('ch'), name: 'geral', type: 'text', isPrivate: false, allowedRoles: [], slowmode: 0, topic: '' },
         { id: store.newId('ch'), name: 'Sala de voz', type: 'voice', isPrivate: false, allowedRoles: [], slowmode: 0 }
       ]
@@ -2356,8 +2362,18 @@ io.on('connection', (socket) => {
     pushServer(srv);
   });
 
+  // Nome do servidor de um convite, para a pessoa ver onde está entrando. Vale também na tela de entrada.
+  on('invite:info', (data, me) => {
+    const code = str(data.code, 200).trim().replace(/^.*[/=]/, '');
+    const srv = code && db.servers.find(s => s.invites.some(i => i.code === code));
+    if (!srv) return fail('Convite inválido ou expirado.');
+    const membros = Object.keys(srv.members);
+    return ok({ code, serverId: srv.id, name: srv.name, icon: srv.icon, members: membros.length,
+      online: membros.filter(u => db.users[u] && visibleStatus(db.users[u]) !== 'offline').length, joined: !!(me && srv.members[me.id]) });
+  }, { auth: false, limit: 12 });
+
   on('server:join', (data, me) => {
-    const code = str(data.code, 120).trim().replace(/^.*\//, '');
+    const code = str(data.code, 200).trim().replace(/^.*[/=]/, ''); // aceita o código sozinho ou o link inteiro
     if (!code) return fail('Cole um código de convite.');
     const srv = db.servers.find(s => s.invites.some(i => i.code === code)) || null;
     if (!srv) return fail('Convite inválido ou expirado.');
