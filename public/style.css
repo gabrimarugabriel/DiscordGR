@@ -1765,3 +1765,15 @@ input[type=color].accent-custom { width: 52px; height: 34px; border-radius: var(
 /* título alinhado entre cartões mesmo quando a explicação quebra em duas linhas */
 .sup-cartao { align-content: start; }
 .muted + .id-input { margin-top: 12px; }
+
+/* ---------- backup e restauração ---------- */
+.note p { margin-top: 4px; }
+.backup-aviso b, #restaurar-entrada b { color: var(--text); }
+.backup-aviso.atrasado { background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.backup-aviso.atrasado > .ico { color: var(--danger); }
+#restaurar-entrada { margin-bottom: 22px; }
+#restaurar-entrada .btn { margin-top: 10px; }
+.restaurar { display: flex; flex-direction: column; gap: 12px; }
+.restaurar progress { width: 100%; height: 10px; accent-color: var(--accent); }
+body:has(.restaurar) .update-bar { display: none; }
+.restaurar .row { margin-top: 6px; }

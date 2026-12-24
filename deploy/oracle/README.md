@@ -156,6 +156,8 @@ sudo -u nitegr env NITEGR_DADOS=/var/lib/nitegr \
 
 Se o banco corromper, o servidor restaura sozinho na próxima inicialização — inclusive pelo espelho.
 
+Para trazer os dados de outro servidor, use Restaurar backup no Painel ADM > Plataforma, ou na tela de entrada enquanto não houver contas.
+
 ## 7. Atualizar o app depois
 
 No seu PC, copie os arquivos novos e rode na VM:

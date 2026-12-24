@@ -18,6 +18,19 @@ A primeira conta criada (#1) é a dona da plataforma: vê o Painel ADM e o cart�
 os arquivos do app não apaga contas. Se existir a pasta antiga `DiscordGR-Servidor`, os dados são **copiados**
 na primeira vez e a antiga fica intacta. As variáveis antigas `DISCORDGR_*` continuam aceitas; as novas são `NITEGR_*`.
 
+### Backup e restauração
+
+Em Painel ADM > Plataforma, **Baixar backup** guarda contas, mensagens, fotos e anexos num arquivo só, e
+**Restaurar backup** põe tudo de volta (só a conta #1, com a senha). Num servidor sem nenhuma conta, o mesmo botão
+aparece na tela de entrada. No plano grátis do Render, siga [docs/ATUALIZAR-SEM-PERDER.md](docs/ATUALIZAR-SEM-PERDER.md)
+**antes** de cada atualização.
+
+| Variável | Para que serve | Padrão |
+|---|---|---|
+| `NITEGR_BACKUP_COMPLETO_MB` | tamanho máximo do backup com anexos, ao baixar e ao restaurar | 1024 |
+| `NITEGR_RESTAURAR_MB` | tamanho máximo do banco dentro do backup | 256 |
+| `NITEGR_DISCO` | `volatil` ou `fixo`: liga ou desliga o aviso de disco que some | detectado sozinho |
+
 ## Pix
 
 O QR Code e o "copia e cola" são gerados no próprio servidor, com valor e código do pedido.

@@ -600,11 +600,16 @@ async function admPlatform(body) {
           <span>Backups</span><b>${res.database.backups} ${res.database.lastBackup ? `· último: ${esc(res.database.lastBackup)}` : ''}</b>
         </div>
         ${res.database.driver === 'json' ? '<p class="muted small err-text">O Node.js do servidor é antigo e não tem SQLite. Instale o Node 22 ou mais novo (ou rode "npm install") e reinicie o servidor.</p>' : `<p class="muted small">Backup automático ao ligar o servidor e a cada ${res.database.backupHours || 2} horas (guarda os ${res.database.keepBackups || 48} mais recentes). Cada backup passa por checagem de integridade antes de ser aceito.${res.database.backupMirror ? ` Espelho em <code>${esc(res.database.backupMirror)}</code>.` : ''}</p>`}
-        ${res.database.ephemeral ? '<p class="muted small err-text"><strong>Atenção:</strong> esta hospedagem usa disco volátil. Se o servidor reiniciar, o banco e os anexos podem voltar ao zero. Use “Baixar backup” e guarde o arquivo fora daqui.</p>' : ''}
+        ${avisoDeBackup(res.database)}
         <div class="row end gap">
-          <button class="btn" id="db-backup" ${S.me.isFixedAdmin ? '' : 'disabled'}>${icon('download', 15)} Fazer backup agora</button>
+          <button class="btn" id="db-backup" ${S.me.isFixedAdmin ? '' : 'disabled'}>${icon('hard-drive', 15)} Guardar cópia no servidor</button>
+          <button class="btn" id="db-download-leve" ${S.me.isFixedAdmin ? '' : 'disabled'}>${icon('download', 15)} Baixar sem as fotos</button>
           <button class="btn primary" id="db-download" ${S.me.isFixedAdmin ? '' : 'disabled'}>${icon('download', 15)} Baixar backup</button>
         </div>
+        ${S.me.id === '1' && res.database.driver !== 'json' ? `<hr class="sep" />
+        <header>${icon('history', 17)}<h3>Restaurar um backup</h3></header>
+        <p class="muted small">Troca tudo que está aqui pelo que está no arquivo. Antes disso, o servidor guarda uma cópia do que existe agora.</p>
+        <div class="row end"><button class="btn" id="db-restaurar">${icon('undo-2', 15)} Restaurar backup</button></div>` : ''}
         <small id="db-health-last" class="muted">health verificado ao abrir o painel</small>
       </article>
       <article class="adm-card">
@@ -632,26 +637,10 @@ async function admPlatform(body) {
   }
   $('#fu-go').onclick = async () => { if (await confirmDialog('Atualizar todo mundo', 'Quem está online recarrega o app agora (quem está em call recarrega ao sair).', { ok: 'Atualizar' })) rpc('admin:force-update'); };
   $('#db-backup').onclick = async () => { const r = await rpc('admin:backup'); if (r.ok) renderAdmin(); };
-  $('#db-download').onclick = async () => {
-    const b = $('#db-download');
-    b.disabled = true;
-    try {
-      const r = await fetch(`${S.serverUrl}/api/admin/backup`, { headers: { Authorization: `Bearer ${S.token}` }, cache: 'no-store' });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Não foi possível baixar o backup.');
-      const blob = await r.blob();
-      const cd = r.headers.get('content-disposition') || '';
-      const name = decodeURIComponent((cd.match(/filename\*=UTF-8''([^;]+)/i) || [])[1] || (cd.match(/filename="?([^";]+)"?/i) || [])[1] || `nitegr-backup-${Date.now()}.db`);
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-      toast('Backup baixado. Guarde o arquivo em um lugar seguro.', 'ok');
-    } catch (e) { toast(e.message || 'Falha ao baixar o backup.', 'error'); }
-    finally { b.disabled = false; }
-  };
+  for (const [id, completo] of [['#db-download', true], ['#db-download-leve', false]]) {
+    $(id).onclick = async () => { if (await baixarBackup($(id), completo) && A.tab === 'platform') renderAdmin(); };
+  }
+  if ($('#db-restaurar')) $('#db-restaurar').onclick = () => abrirRestauracao();
   body.querySelectorAll('[data-evid]').forEach(b => b.onclick = () => b.classList.toggle('show'));
   body.querySelectorAll('[data-insp]').forEach(b => b.onclick = () => admInspect(b.dataset.insp));
   watchDatabaseHealth();

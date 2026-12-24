@@ -4,13 +4,13 @@ const path = require('path');
 const crypto = require('crypto');
 
 const { env, ROOT } = require('./ambiente');
-const { DATA_DIR } = require('./database');
+const { DATA_DIR, VERSAO_ESQUEMA } = require('./database');
 
 // Os anexos ficam junto do banco, fora da pasta do programa: atualizar ou recompilar
 // o NiteGR não apaga nada. Arquivos de versões anteriores continuam sendo lidos de onde estavam.
 const UPLOAD_DIR = env('ANEXOS') ? path.resolve(env('ANEXOS')) : path.join(DATA_DIR, 'anexos');
 const OLD_UPLOAD_DIRS = [env('ANEXOS_ANTIGOS') && path.resolve(env('ANEXOS_ANTIGOS')), path.join(ROOT, 'uploads')].filter(Boolean);
-const DB_VERSION = 3;
+const DB_VERSION = VERSAO_ESQUEMA;
 
 if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
