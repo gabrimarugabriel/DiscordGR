@@ -31,6 +31,7 @@ function bootApp(data) {
   S.pendencias = data.pendencias || null;
   (data.notices || []).forEach(showNotice);
   S.voiceStates = data.voiceStates || {};
+  S.muralNovo = !!data.muralNovo;
   if (data.naoLidas) S.unread = new Map(data.naoLidas.map(({ channelId, ...u }) => [channelId, u]));
   S.iceServers = data.voice?.iceServers || null;
   refreshIceServers();
@@ -331,7 +332,7 @@ function renderServerSidebar() {
         </div>`).join('')}</div>` : ''}`;
   };
   const section = (title, list, type) => `<div class="side-section"><span>${title}</span>${manage ? `<button class="ghost-icon xs" data-create-channel="${type}" title="Criar canal">${icon('plus', 15)}</button>` : ''}</div>${list.map(row).join('')}`;
-  const equipe = srv.id === 'srv-geral' ? `<button class="side-equipe" data-act="support">${icon('hand', 19)}<span><b>Falar com a equipe</b><small>Só você e a equipe veem</small></span></button>` : '';
+  const equipe = srv.id === 'srv-geral' ? `<button class="side-equipe" data-act="support">${icon('hand', 19)}<span><b>Falar com a equipe</b><small>Só você e a equipe veem</small></span></button>${muralBotao()}` : '';
   pintar($('#side-body'), equipe + section('Canais de texto', text, 'text') + section('Salas de voz', voiceCh, 'voice'));
   tornarTeclavel($('#side-body'));
 }
@@ -372,7 +373,7 @@ function renderTopbar() {
   const found = findChannel(cid);
   if (!found) { pintar(bar, mobileBtn); return; }
   pintar(bar, withMenu(`<div class="tb-title">${icon(channelIcon(found.ch), 20)}<h1>${esc(found.ch.name)}</h1>${found.ch.topic ? `<span class="tb-topic">${esc(found.ch.topic)}</span>` : ''}${found.ch.slowmode ? `<span class="tb-chip" title="Modo lento">${icon('timer', 13)} ${found.ch.slowmode}s</span>` : ''}</div>
-    <div class="tb-actions">${btn('invite', 'user-plus', 'Convidar pessoas')}${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${sino()}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`));
+    <div class="tb-actions">${found.srv.id === 'srv-geral' ? '' : btn('invite', 'user-plus', 'Convidar pessoas')}${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${sino()}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`));
 }
 
 // ---------------- barra do usuário ----------------
@@ -552,6 +553,7 @@ function bindSocketEvents(sock) {
   });
   sock.on('app:version', ({ version, force }) => { if (force || version !== S.loadedVersion) updateAvailable(force); });
   sock.on('support:changed', onSupportChanged);
+  sock.on('ideias:novidade', onMuralNovidade);
   sock.on('app:announcement', (a) => { S.announcement = a; renderAnnouncement(); });
   sock.on('app:notice', showNotice);
   sock.on('app:backup', lembrarBackup);
@@ -606,7 +608,8 @@ const ACTIONS = {
   'edit-profile': () => openSettings('profile'),
   'hide-steps': () => { safeSet(`dgr_passos_${S.me.id}`, '1'); renderHome(); renderSidebar(); },
   'support-server': () => openServer('srv-geral'),
-  'read-rules': () => openChannel('ch-regras'),
+  'read-rules': () => lerRegras(),
+  'mural': () => openMural(),
   'accept-rules': (el) => aceitarRegras(el),
   'support-kind': (el) => openSupport({ kind: el.dataset.kind }),
   'mobile-menu': () => document.querySelector('.app')?.classList.toggle('sidebar-open')
@@ -681,7 +684,7 @@ function quickSwitcher() {
   const acoes = [
     ['Adicionar amigo', 'user-plus', () => addFriendDialog()], ['Criar servidor', 'plus', () => createServerDialog()], ['Entrar com convite', 'link', () => joinServerDialog()],
     ['Mudar o tema', 'palette', () => openSettings('appearance')], ['Editar perfil', 'pencil', () => openSettings('profile')], ['Testar o microfone', 'mic', () => openSettings('voice')],
-    ['Falar com a equipe', 'hand', () => openSupport()], ['Loja', 'shopping-bag', () => openShop()], ['Planos GR', 'gem', () => openGR()], ['Configurações', 'settings', () => openSettings()]
+    ['Falar com a equipe', 'hand', () => openSupport()], ['Mural de ideias', 'sparkles', () => openMural()], ['Loja', 'shopping-bag', () => openShop()], ['Planos GR', 'gem', () => openGR()], ['Configurações', 'settings', () => openSettings()]
   ].map(([label, ic, go]) => ({ acao: true, label: traduzir(label), sub: traduzir('ação'), ic, novas: 0, go }));
   // sem nada digitado: o que tem mensagem nova, as últimas conversas e algumas ações
   const inicio = [...items.filter(i => i.novas), ...items.filter(i => !i.novas && !i.canal).slice(0, 5), ...acoes.slice(0, 4)].slice(0, 10);

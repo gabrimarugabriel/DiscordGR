@@ -143,6 +143,7 @@ function defaultUserFields() {
     settings: { friendRequests: 'everyone', quemFala: 'servidores' },
     silenciados: {}, // servidor ou conversa -> até quando (0 = até a pessoa ligar de novo)
     regras: 0, // quando aceitou as regras do servidor de suporte
+    muralVisto: 0, // quando abriu "O que há de novo" no Mural de ideias
     profileColors: null,
     ips: [], devices: [], lastSeen: 0, globalMuteUntil: 0, notices: []
   };
@@ -202,6 +203,39 @@ function montarSuporte(db, main) {
   const ids = new Set(novos.map(c => c.id));
   main.channels = [...novos, ...main.channels.filter(c => !ids.has(c.id))];
   db.meta.suporte = 1;
+}
+
+// Segunda versão dos textos dos canais (com o Mural de ideias). Só vale se todos os canais ainda
+// estão como o app criou: se alguém da equipe mudou, criou, apagou ou moveu um, nada é tocado.
+function revisarSuporte(db, main) {
+  db.meta.suporte = 2;
+  const separado = main.channels.some(c => c.id === 'ch-duvidas'); // o "geral" já tinha conversa e ficou à parte
+  const duvidas = ['dúvidas', 'Pergunte como usar o app. Quem souber, responde.', 0];
+  const fabrica = [
+    ['ch-bem-vindo', 'announcement', 'comece-aqui', 'Para que serve este servidor', 0],
+    ['ch-regras', 'announcement', 'regras', 'Leia e aceite para poder escrever', 0],
+    ['ch-anuncios', 'announcement', 'novidades', 'O que mudou no NiteGR', 0],
+    [separado ? 'ch-duvidas' : 'ch-geral', 'text', ...duvidas],
+    ['ch-ajuda', 'text', 'ajuda-com-erros', 'Algo travou ou não funciona? Conte o que aconteceu e em qual aparelho.', 5],
+    ['ch-ideias', 'text', 'ideias-de-update', 'Uma ideia por mensagem. Reaja com 👍 nas que você também quer.', 30],
+    ['ch-reclamacoes', 'text', 'reclamações', 'Conte o que incomodou, com respeito. Se for particular, use Falar com a equipe.', 10],
+    ...(separado ? [['ch-geral', 'text', 'geral', 'Conversa livre', 0]] : []),
+    ['ch-staff', 'text', 'staff', '', 0],
+    ['ch-voz-1', 'voice', 'Atendimento por voz', '', 0],
+    ['ch-voz-2', 'voice', 'Sala 2', '', 0]
+  ];
+  const igual = main.channels.length === fabrica.length && main.channels.every((c, i) => {
+    const [id, type, name, topic, slowmode] = fabrica[i], cargos = (c.allowedRoles || []).join();
+    return c.id === id && c.type === type && c.name === name && (c.topic || '') === topic && (Number(c.slowmode) || 0) === slowmode
+      && (id === 'ch-staff' ? c.isPrivate && cargos === 'role-admin,role-mod' : !c.isPrivate && !cargos);
+  });
+  if (!igual) return;
+  const canal = (id) => main.channels.find(c => c.id === id);
+  canal('ch-bem-vindo').topic = 'O que tem aqui e onde pedir ajuda';
+  canal('ch-anuncios').topic = 'O que mudou no NiteGR. Só a equipe publica aqui.';
+  canal('ch-ideias').topic = 'Converse sobre as ideias. Para pedir e votar, abra o Mural de ideias.';
+  canal('ch-staff').topic = 'Só a equipe vê este canal';
+  canal('ch-voz-2').name = 'Conversa por voz';
 }
 
 // ---------- migração do formato antigo (usuários indexados por @username) ----------
@@ -337,7 +371,7 @@ function normalize(db) {
   if (!db.meta.nextUserId) db.meta.nextUserId = Math.max(0, ...Object.keys(db.users || {}).map(Number)) + 1;
   if (!db.meta.botToken) db.meta.botToken = crypto.randomBytes(18).toString('hex');
   for (const key of ['users', 'sessions', 'messages', 'uploads']) if (!db[key] || typeof db[key] !== 'object') db[key] = {};
-  for (const key of ['servers', 'groups', 'reports', 'platformBans', 'adminLog', 'shopItems', 'flags', 'tickets']) if (!Array.isArray(db[key])) db[key] = [];
+  for (const key of ['servers', 'groups', 'reports', 'platformBans', 'adminLog', 'shopItems', 'flags', 'tickets', 'ideias']) if (!Array.isArray(db[key])) db[key] = [];
   if (!Array.isArray(db.meta.hiddenItems)) db.meta.hiddenItems = [];
   // pedidos Pix pendentes: mesma versão de banco, sem migração e sem tocar nas contas
   if (!Array.isArray(db.meta.pixOrders)) db.meta.pixOrders = [];
@@ -360,6 +394,7 @@ function normalize(db) {
   const main = db.servers.find(s => s.id === 'srv-geral');
   if (main && ['Zênite GR', 'DiscordGR'].includes(main.name)) main.name = 'NiteGR';
   if (main && !db.meta.suporte) montarSuporte(db, main);
+  if (main && db.meta.suporte < 2) revisarSuporte(db, main);
   for (const s of db.servers) {
     s.roles = s.roles || createDefaultRoles();
     s.members = s.members || {};

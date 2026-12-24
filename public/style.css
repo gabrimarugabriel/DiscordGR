@@ -1848,6 +1848,46 @@ input[type=color].accent-custom { width: 52px; height: 34px; border-radius: var(
   .sup-envio { flex-direction: column; align-items: stretch; }
 }
 
+/* ---------- mural de ideias e página de entrada do suporte ---------- */
+.sup-pagina h3 { margin: 26px 0 12px; font-size: 1.4rem; }
+.sup-passo { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 18px; border-radius: 0 var(--r-lg) var(--r-lg) var(--r-lg); background: var(--accent-2); color: #1c2a26; font-weight: 600; }
+.sup-passo .btn { flex-shrink: 0; }
+.chat-wrap:has(.sup-pagina) .jump { display: none; } /* cobriria o texto que a pessoa veio ler */
+.ped-corpo [data-por-mural] { justify-self: start; }
+.sup-canais { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; }
+.sup-canal { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border-radius: var(--r); background: var(--bg1); text-align: start; transition: background .16s; }
+.sup-canal:hover { background: var(--bg3); }
+.sup-canal svg { flex-shrink: 0; margin-top: 3px; color: var(--accent-text); }
+.sup-canal b, .sup-canal small { display: block; }
+.sup-canal b { font-family: var(--display); font-size: 1.06rem; }
+.sup-canal small { color: var(--text2); font-size: .92rem; }
+.side-mural { background: var(--bg3); color: var(--text); }
+.side-mural small { color: var(--text2); }
+.ponto-novo { width: 10px; height: 10px; margin-inline-start: auto; flex-shrink: 0; border-radius: 50%; background: var(--punch); }
+.tab .ponto-novo { margin-inline-start: 2px; }
+.mural-abas { display: flex; gap: 6px; margin-bottom: 14px; }
+#mural-nova { margin-bottom: 14px; }
+.ideia-nova { padding: 16px; border-radius: var(--r-lg); background: var(--bg1); }
+.ideia-nova .field:first-child { margin-top: 0; }
+#mural-lista { display: grid; gap: 8px; }
+.ideia { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 14px; padding: 14px; border-radius: var(--r-lg) var(--r-lg) var(--r-lg) 4px; background: var(--bg1); }
+.ideia h3 { font-size: 1.16rem; line-height: 1.2; overflow-wrap: anywhere; }
+.ideia p { margin-top: 4px; color: var(--text2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ideia-pe { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 8px; }
+.ideia-pe small { color: var(--text2); }
+.ideia .ped-fala { margin-top: 10px; }
+.ideia-voto { display: grid; justify-items: center; align-content: center; align-self: start; min-height: 68px; padding: 6px 4px; border-radius: var(--r); background: var(--bg4); color: var(--text); transition: background .14s; }
+.ideia-voto b { font: 800 1.2rem/1 var(--display); }
+.ideia-voto small { font-size: .78rem; }
+.ideia-voto:hover:not(:disabled) { background: var(--accent-tint); }
+.ideia-voto.on { background: var(--accent); color: var(--on-accent); }
+.ideia-voto:disabled { opacity: 1; cursor: default; }
+.parecida { display: grid; grid-template-columns: 62px minmax(0, 1fr); align-items: center; gap: 12px; margin-bottom: 8px; padding: 8px; border-radius: var(--r); background: var(--bg3); }
+.parecida b, .parecida span small { overflow-wrap: anywhere; }
+.parecida span small { display: block; color: var(--text2); }
+.mural .empty { padding: 24px 0; }
+@media (max-width: 600px) { .sup-passo { flex-direction: column; align-items: stretch; } }
+
 /* recorte da câmera e barra de baixo do iPhone (em PC estes valores são zero) */
 .auth { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .modal-backdrop, .ligacao { padding-top: max(10px, env(safe-area-inset-top)); padding-bottom: max(10px, env(safe-area-inset-bottom)); }

@@ -11,7 +11,7 @@
     "build": "node scripts/build.js",
     "banco": "node scripts/banco.js",
     "moderacao:instalar": "npm install --no-save @tensorflow/tfjs@^4.22.0 nsfwjs@^4.3.0 sharp@^0.35.5 @huggingface/transformers@^4.3.2",
-    "test": "node tests/cliente.js && node tests/moderacao.js && node tests/planos.js && node tests/regras.js && node tests/convite.js && node tests/persistencia.js && node tests/banco-antigo.js && node tests/integracao.js && node tests/durabilidade.js && node tests/seguranca.js && node tests/restauracao.js && node tests/idiomas.js && node tests/naolidas.js && node tests/hoje.js && node tests/visitante.js",
+    "test": "node tests/cliente.js && node tests/moderacao.js && node tests/planos.js && node tests/regras.js && node tests/convite.js && node tests/persistencia.js && node tests/banco-antigo.js && node tests/integracao.js && node tests/durabilidade.js && node tests/seguranca.js && node tests/restauracao.js && node tests/idiomas.js && node tests/naolidas.js && node tests/hoje.js && node tests/visitante.js && node tests/ideias.js",
     "test:telas": "node tests/telas.js"
   },
   "engines": {
