@@ -138,7 +138,11 @@ if (document.documentElement.classList.contains('iphone')) (() => {
   const inspecionar = admInspect;
   admInspect = async function (id) {
     const antes = A.inspectId, r = await inspecionar(id);
-    if (A.inspectId && A.inspectId !== antes) $('.adm-profile')?.scrollIntoView({ block: 'start', behavior: semMovimento.matches ? 'auto' : 'smooth' });
+    if (A.inspectId && A.inspectId !== antes) {
+      // scrollIntoView empurraria o app inteiro para cima junto
+      const pagina = $('#view-admin'), ficha = $('.adm-profile');
+      if (ficha) pagina.scrollTo({ top: pagina.scrollTop + ficha.getBoundingClientRect().top - pagina.getBoundingClientRect().top - 8, behavior: semMovimento.matches ? 'auto' : 'smooth' });
+    }
     return r;
   };
 
@@ -268,7 +272,13 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     caixa.insertAdjacentHTML('afterbegin', `<header class="set-topo"><button type="button" class="painel-volta">Voltar</button><b>${esc(titulo)}</b></header>`);
     caixa.classList.toggle('so-lista', lista);
     caixa.querySelector('.set-topo .painel-volta').onclick = () => { document.activeElement?.blur?.(); caixa.classList.add('so-lista'); };
-    caixa.querySelector('.settings-nav').addEventListener('click', (e) => { if (e.target.closest('[data-stab], [data-sstab], [data-ajuste]')) caixa.classList.remove('so-lista'); });
+    caixa.querySelector('.settings-nav').addEventListener('click', (e) => {
+      if (!e.target.closest('[data-stab], [data-sstab], [data-ajuste]')) return;
+      caixa.classList.remove('so-lista');
+      // o ajuste buscado foi procurado com a página ainda escondida: só agora dá para rolar até ele
+      const conteudo = caixa.querySelector('.settings-content'), achado = conteudo.querySelector('.achado');
+      if (achado) conteudo.scrollTop += achado.getBoundingClientRect().top - conteudo.getBoundingClientRect().top - 24;
+    });
   }
   openSettings = function (aba) { ajustes(aba); emDuasTelas(settingsModal, 'Configurações', !aba); };
   openServerSettings = function (id, aba, uid) { ajustesServidor(id, aba, uid); if (srvSettings) emDuasTelas(srvSettings.modal, 'Configurações do servidor', !aba); };
