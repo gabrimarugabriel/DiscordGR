@@ -12,6 +12,9 @@ São três passos: baixar, publicar, restaurar.
 3. Clique em **Baixar backup**.
 4. Confira se o arquivo está na pasta de downloads. O nome começa com `nitegr-completo` e termina em `.tar`.
 
+   **Só na primeira atualização a partir do NiteGR 4 antigo:** o arquivo começa com `nitegr-` e termina em `.db`. Ele traz
+   contas, senhas, amigos, servidores e mensagens, mas não as fotos e os anexos. Dos próximos em diante vem tudo.
+
 Faça isso logo antes de publicar. O que for escrito depois do download não volta.
 
 No iPhone, toque em **Guardar arquivo** e escolha **Salvar em Arquivos**.
@@ -31,7 +34,7 @@ Não publique se o passo 1 deu erro.
    Se você definiu a chave do dono no Render (`NITEGR_CHAVE_DONO`), ela também é pedida aqui.
 5. Clique em **Restaurar** e depois em **Continuar**.
 
-As outras pessoas voltam com o mesmo ID e a mesma senha.
+As outras pessoas voltam com o mesmo número e a mesma senha.
 
 ## Se algo sair diferente
 
