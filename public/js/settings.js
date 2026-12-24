@@ -52,6 +52,7 @@ function showSettingsTab(tab) {
   stopMicTest();
   stopKeyCapture();
   settingsModal.el.querySelectorAll('[data-stab]').forEach(b => b.classList.toggle('active', b.dataset.stab === tab));
+  settingsModal.el.querySelector('[data-stab].active').scrollIntoView({ block: 'nearest', inline: 'center' }); // em tela estreita as abas rolam de lado
   const box = settingsModal.el.querySelector('#settings-content');
   box.scrollTop = 0;
   const renderers = { profile: settingsProfile, security: settingsSecurity, privacy: settingsPrivacy, voice: settingsVoice, appearance: settingsAppearance, notifications: settingsNotifications, keys: settingsKeys, about: settingsAbout };
@@ -289,8 +290,8 @@ async function settingsVoice(box) {
       <label class="switch-row"><span><b>Supressão de ruído</b><small class="muted">Reduz teclado, ventilador e barulho de fundo.</small></span><input type="checkbox" class="switch" id="v-ns" ${voice.noiseSuppression ? 'checked' : ''} /></label>
       <label class="switch-row"><span><b>Apertar para falar</b><small class="muted">Seu microfone só abre enquanto você segura a tecla (${esc(keyLabel(voice.keys.ptt))}).</small></span><input type="checkbox" class="switch" id="v-ptt" ${voice.ptt ? 'checked' : ''} /></label>
     </section>
-    <section class="set-sec"><h3>Volume geral <b id="v-master-lbl">${Math.round(audioEngine.masterVolume * 100)}%</b></h3><input type="range" id="v-master" min="0" max="200" value="${Math.round(audioEngine.masterVolume * 100)}" /></section>
-    <section class="set-sec"><div class="row between"><h3>Equalizador</h3><label class="switch-row inline"><input type="checkbox" class="switch" id="v-eq" ${eqOn ? 'checked' : ''} /></label></div>
+    <section class="set-sec"><h3>Volume geral <b id="v-master-lbl">${Math.round(audioEngine.masterVolume * 100)}%</b></h3><input type="range" id="v-master" aria-label="Volume geral" min="0" max="200" value="${Math.round(audioEngine.masterVolume * 100)}" /></section>
+    <section class="set-sec"><div class="row between"><h3>Equalizador</h3><label class="switch-row inline"><input type="checkbox" class="switch" id="v-eq" aria-label="Equalizador" ${eqOn ? 'checked' : ''} /></label></div>
       <div class="chips">${[['flat', 'Padrão'], ['bass', 'Graves'], ['voice', 'Voz clara'], ['fps', 'Passos (FPS)']].map(([k, l]) => `<button class="chip" data-eq="${k}">${l}</button>`).join('')}</div>
       <div class="eq">${['60 Hz', '230 Hz', '910 Hz', '3,6 kHz', '14 kHz'].map((l, i) => `<label><input type="range" class="eq-band" min="-12" max="12" value="${bands[i]}" orient="vertical" /><span>${l}</span></label>`).join('')}</div></section>
     <section class="set-sec"><h3>Radar de áudio 3D</h3><p class="muted small">No modo 3D, arraste as pessoas para escolher de onde a voz delas vem.</p><canvas id="v-radar" width="260" height="260" class="radar"></canvas></section>`;

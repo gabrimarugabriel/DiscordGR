@@ -62,7 +62,7 @@ html.iphone .msg .msg-tools { display: none !important; }
 html.iphone .composer-area { padding: 0 8px calc(6px + var(--baixo)); }
 html.iphone.teclado .composer-area { padding-bottom: 6px; }
 html.iphone .composer .tool { width: 40px; min-height: 44px; }
-html.iphone .composer:focus-within :is(#btn-poll, #btn-record) { display: none; }
+html.iphone .composer:has(textarea:focus) :is(#btn-poll, #btn-record) { display: none; }
 html.iphone .side-panel { position: fixed; inset: 0; z-index: 50; width: auto; padding: var(--cima) 0 var(--baixo); border-radius: 0; animation: tela-entra .28s var(--mola); }
 html.iphone .painel-volta { display: flex; align-items: center; gap: 10px; flex-shrink: 0; width: 100%; height: 50px; padding: 0 18px; color: var(--accent-text); font-weight: 600; font-size: 1.06rem; text-align: left; }
 html.iphone .painel-volta::before { content: ""; width: 11px; height: 11px; border: solid; border-width: 0 0 3px 3px; transform: rotate(45deg); }
@@ -94,6 +94,7 @@ html.iphone .modal-foot .btn { flex: 1; min-height: 50px; }
 html.iphone .modal .ghost-icon { min-width: 44px; min-height: 44px; }
 
 html.iphone .toasts { top: calc(var(--cima) + 8px); bottom: auto; left: 12px; right: 12px; }
+html.iphone #auth-idioma { font-size: 16px !important; }
 html.iphone .auth { height: var(--alt); top: var(--topo); bottom: auto; padding-top: var(--cima); padding-bottom: var(--baixo); }
 @media (prefers-reduced-motion: reduce) {
   html.iphone :is(.main, .abas, .menu, .popover, .modal, .side-panel, .msg) { transition: none !important; animation: none !important; }

@@ -32,7 +32,10 @@ let traduzir = (t) => t;
 
 if (IDIOMA !== 'pt') (() => {
   let exatos = new Map(), moldes = [], prontos = new Map();
-  const NAO = '.msg:not(.system) .msg-content, .uname, .ped-fala, .side-item.dm .side-name, .me-name, textarea, pre, code, script, style, [data-nt]';
+  // nomes de pessoas, servidores e grupos, e tudo o que alguém escreveu
+  const NAO = '.msg:not(.system) .msg-content, .uname, .ped-fala, .side-item.dm .side-name, .me-name, textarea, pre, code, script, style, [data-nt], ' +
+    '.fr-text b, .tb-title h1[data-user], .activity-card b, .af-card b, .pick-item > span, .mm-who b, .settings-user b, .adm-user > span, .voice-user > span:not(.live), ' +
+    '.msg-ref b, .msg-ref:not(.fwd) span, .poll-q strong, .poll-opt span, .thread-root, .thread-msg > div > div:last-child, .result b, .result-text, .pc-status, .pc-sec > p, [data-open-dm] .side-sub, .rail-name';
   const ATRIBUTOS = ['title', 'placeholder', 'aria-label', 'alt'];
   const letras = /[A-Za-zÀ-ú]/;
 

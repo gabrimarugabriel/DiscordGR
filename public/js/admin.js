@@ -188,6 +188,7 @@ function drawServerSettings() {
   if (!srv) return srvSettings.modal.close();
   const el = srvSettings.modal.el;
   el.querySelectorAll('[data-sstab]').forEach(b => b.classList.toggle('active', b.dataset.sstab === srvSettings.tab));
+  el.querySelector('[data-sstab].active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   const box = el.querySelector('#ss-content');
   const scroll = box.scrollTop;
   ({ overview: ssOverview, roles: ssRoles, members: ssMembers, invites: ssInvites, bans: ssBans, reports: ssReports, audit: ssAudit })[srvSettings.tab](box, srv);
@@ -252,7 +253,7 @@ function ssRoles(box, srv) {
         <h3>Permissões</h3>
         <div class="perm-list">${S.permissions.map(p => `<label class="switch-row ${p === 'ADMINISTRATOR' && !isOwner ? 'locked' : ''}"><span><b>${esc(PERM_INFO[p]?.[0] || p)}</b><small class="muted">${esc(PERM_INFO[p]?.[1] || '')}</small></span><input type="checkbox" class="switch" value="${p}" ${role.permissions.includes(p) ? 'checked' : ''} ${p === 'ADMINISTRATOR' && !isOwner && !role.permissions.includes(p) ? 'disabled' : ''} /></label>`).join('')}</div>
         <div class="row between sticky-foot">
-          <div class="row gap">${role.id !== 'role-everyone' ? `<button class="btn sm" id="re-up">${icon('arrow-up', 14)}</button><button class="btn sm" id="re-down">${icon('arrow-down', 14)}</button><button class="btn sm danger" id="re-del">Apagar cargo</button>` : ''}</div>
+          <div class="row gap">${role.id !== 'role-everyone' ? `<button class="btn sm" id="re-up" title="Subir">${icon('arrow-up', 14)}</button><button class="btn sm" id="re-down" title="Descer">${icon('arrow-down', 14)}</button><button class="btn sm danger" id="re-del">Apagar cargo</button>` : ''}</div>
           <button class="btn primary" id="re-save">Salvar cargo</button></div>
       </div>` : ''}
     </div>`;
@@ -281,7 +282,7 @@ function ssMembers(box, srv) {
       return `<div class="mm-row ${srvSettings.focusUid === u ? 'focus' : ''}">
         <div class="mm-who" data-user="${esc(u)}">${avatarHtml(u, 34, { status: true })}<div><b>${esc(prof(u).displayName)}</b><small class="muted">#${esc(u)}${srv.ownerId === u ? ' · dono' : ''}${timed ? ` · de castigo até ${fmtTime(srv.timeouts[u])}` : ''}</small></div></div>
         <div class="mm-roles">${roles.map(r => { const has = srv.members[u].includes(r.id); return `<button class="role-chip toggle ${has ? 'on' : ''}" style="--rc:${esc(r.color)}" ${canRoles ? `data-toggle-role="${esc(r.id)}" data-uid="${esc(u)}"` : 'disabled'}>${has ? icon('check', 12) : icon('plus', 12)}${esc(r.name)}</button>`; }).join('')}</div>
-        ${u !== S.me.id && u !== srv.ownerId ? `<button class="ghost-icon" data-mm-more="${esc(u)}">${icon('ellipsis', 18)}</button>` : '<span></span>'}
+        ${u !== S.me.id && u !== srv.ownerId ? `<button class="ghost-icon" data-mm-more="${esc(u)}" title="Mais">${icon('ellipsis', 18)}</button>` : '<span></span>'}
       </div>`;
     }).join('')}</div>`;
   const f = $('#mm-filter', box);

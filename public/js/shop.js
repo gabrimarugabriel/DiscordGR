@@ -124,7 +124,7 @@ function itemDetail(id) {
         <p>${esc(item.desc)}</p>
         <div class="price-line">${icon('gem', 18)}<b>${fmtNum(pr.price)}</b>${pr.discounted ? `<s>${fmtNum(pr.original)}</s>` : ''}</div>
         ${owned ? `<p class="owned-tag">${icon('check', 14)} Você já tem este item</p>` : ''}
-        ${friends.length && !item.grOnly ? `<div class="gift-box"><span class="muted small">Dar de presente</span><div class="row gap"><select id="gift-to">${friends.map(f => `<option value="${esc(f)}">${esc(prof(f).displayName)} #${esc(f)}</option>`).join('')}</select><button class="btn sm" id="gift-btn">${icon('gift', 15)} Presentear</button></div></div>` : ''}
+        ${friends.length && !item.grOnly ? `<div class="gift-box"><span class="muted small">Dar de presente</span><div class="row gap"><select id="gift-to" aria-label="Dar de presente">${friends.map(f => `<option value="${esc(f)}">${esc(prof(f).displayName)} #${esc(f)}</option>`).join('')}</select><button class="btn sm" id="gift-btn">${icon('gift', 15)} Presentear</button></div></div>` : ''}
       </div></div>`,
     onMount: (m) => {
       m.el.querySelectorAll('[data-play]').forEach(b => b.onclick = () => playItemSound(b.dataset.play));

@@ -374,7 +374,7 @@ async function admBans(body) {
     <article class="adm-card">
       <header>${icon('gavel', 17)}<h3>Banir por IP ou serial</h3><span class="muted small">Para quem não tem conta ou criou várias</span></header>
       <div class="row gap wrap"><input id="mb-ip" placeholder="IP (ex.: 192.168.0.25)" /><input id="mb-dev" placeholder="Serial do PC" />
-        <select id="mb-dur">${DURATIONS.filter(d => d[0] !== 'custom').map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
+        <select id="mb-dur" aria-label="Duração">${DURATIONS.filter(d => d[0] !== 'custom').map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
         <input id="mb-reason" placeholder="Motivo" class="grow" /><button class="btn danger" id="mb-go">Banir</button></div>
     </article>
     <div id="ban-list" class="ban-list"><div class="msg-loading">${icon('loader-circle', 20, 'spin')}</div></div>
@@ -558,12 +558,12 @@ async function admPlatform(body) {
   const st = res.stats, am = res.automod, ms = res.automodStatus;
   const stat = (label, value, ic) => `<div class="stat">${icon(ic, 18)}<b>${value}</b><span>${esc(label)}</span></div>`;
   const statusTxt = (x) => ({ pronto: '<span class="ok-text">pronto</span>', carregando: 'carregando…', erro: `<span class="err-text">erro</span>`, desligado: 'desligado', 'não instalado': 'não instalado (opcional)', 'em espera': 'em espera (carrega só quando uma imagem é enviada)' }[x.status] || x.status) + (x.error && x.status !== 'não instalado' ? ` <small class="muted">(${esc(x.error)})</small>` : '');
-  const actSel = (k) => `<select id="am-${k}-act">${[['ban', 'Banir permanentemente'], ['block', 'Só bloquear a imagem'], ['off', 'Não verificar']].map(([v, l]) => `<option value="${v}" ${am[k].action === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const actSel = (k) => `<select id="am-${k}-act" aria-label="O que fazer">${[['ban', 'Banir permanentemente'], ['block', 'Só bloquear a imagem'], ['off', 'Não verificar']].map(([v, l]) => `<option value="${v}" ${am[k].action === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   body.innerHTML = `<div class="adm-page">
     <div class="stats">${stat('Contas', fmtNum(st.users), 'users')}${stat('Online agora', fmtNum(st.online), 'radio')}${stat('Novas hoje', fmtNum(st.newToday), 'user-plus')}${stat('Servidores', fmtNum(st.servers), 'server')}${stat('Mensagens', fmtNum(st.messages), 'message-square')}${stat('Arquivos', fmtSize(st.uploadsBytes), 'hard-drive')}${stat('Com GR', fmtNum(st.grActive), 'gem')}${stat('Banidos agora', fmtNum(st.bansActive), 'gavel')}</div>
     <div class="adm-grid2">
       <article class="adm-card">
-        <header>${icon('shield-alert', 17)}<h3>Moderação automática de imagens</h3><label class="switch-row inline"><input type="checkbox" class="switch" id="am-on" ${am.enabled ? 'checked' : ''} /></label></header>
+        <header>${icon('shield-alert', 17)}<h3>Moderação automática de imagens</h3><label class="switch-row inline"><input type="checkbox" class="switch" id="am-on" aria-label="Moderação automática de imagens" ${am.enabled ? 'checked' : ''} /></label></header>
         ${[ms.sexual, ms.gore].some(x => x.status === 'não instalado') ? '<p class="note small">' + icon('info', 14) + '<span>As bibliotecas de análise não estão instaladas neste servidor, então as imagens passam sem verificação. Isso não é um erro: são opcionais e grandes. Para usar, rode <code>npm run moderacao:instalar</code> na pasta do projeto e reinicie.</span></p>' : ''}
         <p class="muted small">Analisa toda imagem enviada (anexos, avatares, banners e ícones de servidor) antes de ela aparecer. ADMs não são analisados. Os modelos de IA só sobem quando a primeira imagem é enviada e descarregam sozinhos após 3 min sem uso — assim o servidor fica leve.</p>
         <div class="am-row"><div><b>Conteúdo sexual</b><small class="muted">Modelo NSFWJS · ${statusTxt(ms.sexual)}</small></div>${actSel('sexual')}<label class="am-th"><span>Sensibilidade</span><input type="range" id="am-sexual-th" min="0.5" max="0.99" step="0.01" value="${am.sexual.threshold}" /><b id="am-sexual-v">${Math.round(am.sexual.threshold * 100)}%</b></label></div>
@@ -582,7 +582,7 @@ async function admPlatform(body) {
         <div class="row end"><button class="btn primary" id="na-send">Enviar aviso</button></div>
       </article>
       ${S.me.id === '1' ? `<article class="adm-card">
-        <header>${icon('phone', 17)}<h3>Ligação de aviso</h3><label class="switch-row inline"><input type="checkbox" class="switch" id="lig-on" ${res.ligarNoErro ? 'checked' : ''} /></label></header>
+        <header>${icon('phone', 17)}<h3>Ligação de aviso</h3><label class="switch-row inline"><input type="checkbox" class="switch" id="lig-on" aria-label="Ligação de aviso" ${res.ligarNoErro ? 'checked' : ''} /></label></header>
         <p class="muted small">Se o banco parar de gravar, o servidor der erro ou o app falhar para alguém, o NiteGR toca aqui como uma chamada e uma voz conta o que houve. Só toca com o app aberto. Com ele fechado, você vê a ligação perdida quando voltar.</p>
         <div class="row end"><button class="btn" id="lig-teste">${icon('phone', 15)} Me liga pra testar</button></div>
       </article>` : ''}

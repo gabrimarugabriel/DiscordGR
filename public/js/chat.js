@@ -948,7 +948,7 @@ function renderThreadPanel(panel) {
   if (!msg) { S.panel = null; panel.classList.add('hidden'); return; }
   const name = msg.isBot ? msg.botName : prof(msg.authorId).displayName;
   const field = keepField('thread-input', msg.id);
-  panel.innerHTML = `<header class="panel-head">${icon('messages-square', 18)}<h3>Tópico</h3><button class="ghost-icon" id="thread-close">${icon('x', 18)}</button></header>
+  panel.innerHTML = `<header class="panel-head">${icon('messages-square', 18)}<h3>Tópico</h3><button class="ghost-icon" id="thread-close" title="Fechar">${icon('x', 18)}</button></header>
     <div class="panel-scroll thread">
       <div class="thread-root"><b>${esc(name)}</b><div>${renderMarkdown(msg.content || '(anexo)', mdCtx())}</div></div>
       ${(msg.thread || []).map(t => `<div class="thread-msg">${avatarHtml(t.authorId, 28)}<div><div>${nameHtml(t.authorId, { withBadges: false })} <span class="msg-time">${esc(fmtStamp(t.createdAt))}</span></div><div>${renderMarkdown(t.content, mdCtx())}</div></div></div>`).join('') || '<p class="muted small pad">Nenhuma resposta ainda.</p>'}
@@ -987,7 +987,7 @@ function renderPinsPanel(panel) {
   const channelId = S.activeChannelId;
   const known = chat.pins?.channelId === channelId;
   const pins = known ? chat.pins.list : currentList().filter(m => m.pinned).reverse();
-  panel.innerHTML = `<header class="panel-head">${icon('pin', 18)}<h3>Fixadas</h3><button class="ghost-icon" data-act="pins">${icon('x', 18)}</button></header>
+  panel.innerHTML = `<header class="panel-head">${icon('pin', 18)}<h3>Fixadas</h3><button class="ghost-icon" data-act="pins" title="Fechar">${icon('x', 18)}</button></header>
     <div class="panel-scroll">${pins.length ? pins.map(m => `<button class="result" data-jump-to="${esc(m.id)}">${avatarHtml(m.authorId, 28)}<div><div><b>${esc(m.isBot ? m.botName : prof(m.authorId).displayName)}</b> <span class="msg-time">${esc(fmtStamp(m.createdAt))}</span></div><div class="result-text">${renderMarkdown((m.content || '(anexo)').slice(0, 300), mdCtx())}</div></div></button>`).join('')
       : known ? emptyState('pin', 'Nada fixado', 'Clique com o botão direito numa mensagem e escolha Fixar.') : `<div class="msg-loading">${icon('loader-circle', 22, 'spin')}</div>`}</div>`;
   panel.querySelectorAll('[data-jump-to]').forEach(b => b.onclick = () => scrollToMessage(b.dataset.jumpTo));
@@ -1004,7 +1004,7 @@ function renderPinsPanel(panel) {
 
 function renderSearchPanel(panel) {
   const field = keepField('search-input', S.activeChannelId);
-  panel.innerHTML = `<header class="panel-head">${icon('search', 18)}<h3>Buscar</h3><button class="ghost-icon" data-act="search">${icon('x', 18)}</button></header>
+  panel.innerHTML = `<header class="panel-head">${icon('search', 18)}<h3>Buscar</h3><button class="ghost-icon" data-act="search" title="Fechar">${icon('x', 18)}</button></header>
     <form id="search-form" class="panel-search"><input id="search-input" placeholder="Buscar neste canal" value="${esc(chat.searchQuery)}" /></form>
     <div class="panel-scroll" id="search-results">${chat.searchQuery ? searchResultsHtml() : '<p class="muted small pad">Digite pelo menos 2 letras e aperte Enter.</p>'}</div>`;
   $('#search-form').onsubmit = async (e) => {
