@@ -23,6 +23,8 @@ async function admHoje(body) {
   const r = await rpc('admin:hoje', {}, { silent: true });
   if (vez !== hojeVez || A.tab !== 'hoje' || !body.isConnected) return;
   if (!r.ok) { body.innerHTML = `<p class="muted pad">${esc(r.error === 'timeout' ? 'O servidor não respondeu. Tente de novo em alguns segundos.' : r.error)}</p>`; return; }
+  await Promise.all([...r.pix, ...r.denuncias.map(d => ({ uid: d.targetId })), ...r.pedidos, ...r.bloqueios].filter(x => x.uid).map(x => comPerfil(x.uid))); // as fotos, antes de desenhar
+  if (vez !== hojeVez || A.tab !== 'hoje' || !body.isConnected) return;
   S.pendencias = r.pendencias;
   renderRail();
   const n = r.pendencias, total = numeroAdm();
@@ -30,13 +32,15 @@ async function admHoje(body) {
     ${total ? `<h2 class="hoje-titulo">${total === 1 ? 'Uma coisa espera por você' : `${total} coisas esperam por você`}</h2>` : emptyState('clock', 'Tudo em dia. Pode descansar.', 'Pagamentos, denúncias e pedidos de ajuda aparecem aqui quando chegarem.')}
     ${r.saude.semChave ? hojeChaveHtml() : ''}
     ${n.pix ? hojeCartao(n.pix, n.pix === 1 ? 'pagamento para conferir' : 'pagamentos para conferir', 'pix', 'Conferir', `<p class="muted small">Abra o extrato do seu banco e procure o valor. Só aprove depois de ver o dinheiro na conta.</p>
-      ${r.pix.map(o => hojeLinha(o.uid, o.name, `${Number(o.amount).toLocaleString(LOCAL, { style: 'currency', currency: 'BRL' })} · ${o.plano} · ${o.txid || ''}`, o.paidAt)).join('')}`) : ''}
+      ${r.pix.map(o => hojeLinha(o.uid, o.name, `${Number(o.amount).toLocaleString(LOCAL, { style: 'currency', currency: 'BRL' })} · ${o.plano} · ${o.txid || ''}`, o.paidAt, '', 'pix')).join('')}`) : ''}
     ${n.denuncias ? hojeCartao(n.denuncias, n.denuncias === 1 ? 'denúncia' : 'denúncias', '', '', r.denuncias.map(hojeDenunciaHtml).join('') + (n.denuncias > r.denuncias.length ? '<p class="muted small">Estas são as mais antigas. As outras aparecem quando você resolver estas.</p>' : '')) : ''}
     ${n.pedidos ? hojeCartao(n.pedidos, n.pedidos === 1 ? 'pedido de ajuda' : 'pedidos de ajuda', 'support', 'Responder', r.pedidos.map(t => hojeLinha(t.uid, t.name, t.title, t.createdAt, t.id)).join('')) : ''}
     ${n.bloqueios ? `<article class="adm-card"><header>${icon('shield-alert', 17)}<h3>Imagens bloqueadas nas últimas 24 horas</h3></header>
       <p class="muted small">O app já cuidou disso sozinho. Só olhe se achar que foi engano.</p>
       ${r.bloqueios.map(f => hojeLinha(f.uid, f.name, `${HOJE_VEREDITO[f.verdict] || f.verdict} · ${f.banido ? 'conta banida' : 'imagem recusada'}`, f.createdAt)).join('')}
       <div class="row end"><button class="btn sm" data-aba-adm="${r.bloqueios.some(f => f.banido) ? 'bans' : 'platform'}">Ver as imagens</button></div></article>` : ''}
+    ${r.ideias.abertas ? `<article class="adm-card hoje-espera"><header>${icon('sparkles', 17)}<h3>Mural de ideias</h3><button class="btn sm" data-act="mural">Abrir o mural</button></header>
+      <p><span>${r.ideias.abertas === 1 ? 'Uma ideia sem resposta.' : `${r.ideias.abertas} ideias sem resposta.`}</span> <span>A mais pedida:</span> <b data-nt>${esc(r.ideias.topo)}</b></p></article>` : ''}
     <article class="adm-card"><header>${icon('activity', 17)}<h3>Saúde</h3></header>${hojeSaudeHtml(r.saude)}</article>
     <article class="adm-card"><header>${icon('chart-column', 17)}<h3>Últimos 14 dias</h3></header>
       ${hojeBarras('Contas novas', 'Quantas pessoas criaram conta em cada dia.', r.dias, 'contas')}
@@ -48,7 +52,7 @@ async function admHoje(body) {
 
 const hojeCartao = (n, nome, aba, acao, dentro) => `<article class="adm-card hoje-espera">
   <header><b class="hoje-numero">${n}</b><h3>${nome}</h3>${aba ? `<button class="btn sm primary" data-aba-adm="${aba}">${acao}</button>` : ''}</header>${dentro}</article>`;
-const hojeLinha = (uid, nome, texto, quando, pedido = '') => `<button class="hoje-linha" ${pedido ? `data-pedido="${esc(pedido)}"` : `data-conta="${esc(uid)}"`}>
+const hojeLinha = (uid, nome, texto, quando, pedido = '', aba = '') => `<button class="hoje-linha" ${aba ? `data-aba-adm="${aba}"` : pedido ? `data-pedido="${esc(pedido)}"` : `data-conta="${esc(uid)}"`}>
   ${uid ? avatarHtml(uid, 32) : `<span class="hoje-sem-login">${icon('key-round', 17)}</span>`}
   <span class="hoje-texto"><span>${nome ? `<b data-nt>${esc(nome)}</b> <small data-nt>#${esc(uid)}</small>` : '<b>Sem login</b>'}</span><span>${esc(texto)}</span></span><small class="muted">${esc(fmtStamp(quando))}</small></button>`;
 
