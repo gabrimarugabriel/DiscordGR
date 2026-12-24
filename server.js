@@ -3342,7 +3342,10 @@ io.on('connection', (socket) => {
     const minha = ligacaoDe(me.id);
     // os dois ligaram ao mesmo tempo: vira uma ligação só, já atendida
     if (minha && !minha.ativa && minha.de === id) return atender(minha, me);
-    if (minha) return fail('Você já está em uma ligação.');
+    // fechou o app no meio da ligação e voltou: a antiga não prende quem já não está nela
+    const nela = minha && (!minha.ativa || Array.from(voiceRooms.get(minha.canal)?.keys() || []).some(sid => io.sockets.sockets.get(sid)?.data.uid === me.id));
+    if (nela) return fail('Você já está em uma ligação.');
+    if (minha) encerrarLigacao(minha, 'caiu');
     const seguidas = (insistencia.get(`${me.id}>${id}`) || []).filter(t => now() - t < 5 * 60000);
     if (seguidas.length >= 5) return fail('Você já ligou várias vezes. Espere alguns minutos antes de tentar de novo.');
     const canal = 'dm:' + [me.id, id].sort((a, b) => a - b).join(':');
