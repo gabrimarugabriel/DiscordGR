@@ -609,6 +609,10 @@ button.vp-aviso:hover { background: var(--bg5); }
 
 .embed { max-width: 440px; margin-top: 6px; overflow: hidden; border-radius: var(--r); }
 .embed iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; }
+.embed-fora { display: flex; align-items: center; gap: 10px; max-width: 100%; margin-top: 6px; padding: 10px 14px; border-radius: var(--r); background: var(--bg3); color: var(--text2); text-align: start; }
+.embed-fora:hover { background: var(--bg4); color: var(--text); }
+.embed-fora span { min-width: 0; }
+.embed-fora small { display: block; overflow: hidden; color: var(--text3); text-overflow: ellipsis; white-space: nowrap; }
 .embed-img { display: block; max-width: 100%; max-height: 320px; border-radius: var(--r); cursor: zoom-in; }
 .atts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .att-media { position: relative; max-width: 420px; overflow: hidden; border-radius: var(--r); background: var(--bg3); }
@@ -991,6 +995,9 @@ button.vp-aviso:hover { background: var(--bg5); }
 .settings-content h2 + .set-sec { border-top: 0; padding-top: 0; }
 .set-sec > p { margin-bottom: 12px; }
 .set-sec > :is(.row, select, input) + :is(p, div) { margin-top: 10px; }
+.apagar-conta h3 { margin-bottom: 4px; font-size: 1.05rem; }
+.apagar-lista { margin: 0 0 14px; padding-inline-start: 20px; color: var(--text2); list-style: disc; }
+.apagar-conta .check { margin-bottom: 14px; }
 .danger-zone { display: flex; flex-direction: column; gap: 16px; }
 .card-row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; }
 .pw-change { max-width: 480px; }

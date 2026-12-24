@@ -659,6 +659,8 @@ function bindGlobalClicks() {
     if (user && !t.closest('.popover') && !t.closest('[data-no-profile]')) return openProfilePopover(user.dataset.user, user.getBoundingClientRect());
     const sp = t.closest('[data-spoiler]');
     if (sp && !sp.classList.contains('revealed')) return sp.classList.add('revealed');
+    const deFora = t.closest('[data-de-fora]');
+    if (deFora) { deForaLiberados.add(deFora.dataset.deFora); return renderMessages(); }
     const zoom = t.closest('[data-zoom]');
     if (zoom) return abrirFoto(zoom);
     const copyCode = t.closest('[data-copy-code]');

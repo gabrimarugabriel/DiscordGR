@@ -82,12 +82,26 @@ function isEmojiOnly(raw) {
   return /^(\p{Extended_Pictographic}|\p{Emoji_Component}|‍|️|\s)+$/u.test(t) && /\p{Extended_Pictographic}/u.test(t);
 }
 
+// Carregar uma imagem de outro site mostra o endereço IP de quem lê para o dono do site. Com a opção
+// desligada em Privacidade, a imagem (ou o vídeo) só é pedida quando a pessoa toca.
+const deForaLiberados = new Set();
+function seguraDeFora(url) {
+  if (S.me?.settings?.imagensDeFora !== false || deForaLiberados.has(url)) return false;
+  try { return new URL(url).origin !== new URL(S.serverUrl || location.href, location.href).origin; } catch { return true; }
+}
+function botaoDeFora(url, texto) {
+  let site = '';
+  try { site = new URL(url).hostname; } catch {}
+  return `<button type="button" class="embed-fora" data-de-fora="${escapeHtml(url)}">${icon('image', 18)}<span><b>${texto}</b><small data-nt>${escapeHtml(site)}</small></span></button>`;
+}
+
 function extractEmbeds(rawText) {
   if (!rawText) return '';
   let html = '';
   const yt = rawText.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
-  if (yt) html += `<div class="embed"><iframe src="https://www.youtube.com/embed/${yt[1]}" title="YouTube" loading="lazy" frameborder="0" allow="encrypted-media; picture-in-picture" allowfullscreen></iframe></div>`;
+  const video = yt && `https://www.youtube.com/embed/${yt[1]}`;
+  if (yt) html += seguraDeFora(video) ? botaoDeFora(video, 'Toque para carregar o vídeo') : `<div class="embed"><iframe src="${video}" title="YouTube" loading="lazy" frameborder="0" allow="encrypted-media; picture-in-picture" allowfullscreen></iframe></div>`;
   const img = rawText.match(/https?:\/\/[^\s"'<>]+\.(?:png|jpe?g|gif|webp)(?:\?[^\s"'<>]*)?/i);
-  if (img && safeUrl(img[0])) html += `<div class="embed"><img src="${escapeHtml(img[0])}" class="embed-img" alt="" loading="lazy" decoding="async" data-zoom /></div>`;
+  if (img && safeUrl(img[0])) html += seguraDeFora(img[0]) ? botaoDeFora(img[0], 'Toque para carregar a imagem') : `<div class="embed"><img src="${escapeHtml(img[0])}" class="embed-img" alt="" loading="lazy" decoding="async" data-zoom /></div>`;
   return html;
 }

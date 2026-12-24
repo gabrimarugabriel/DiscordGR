@@ -206,6 +206,8 @@ function comPerfil(id) {
   return new Promise(ok => { perfis.espera.push({ id, pronto: (v) => { ok(v); return false; } }); setTimeout(() => ok(false), 3000); });
 }
 function prof(uid) {
+  // quem apagou a conta: o nome vem daqui para sair no idioma de quem lê
+  if (S.profiles[uid]?.apagada) return { ...S.profiles[uid], displayName: traduzir('Conta apagada') };
   if (!S.profiles[uid]) pedirPerfil(uid);
   return S.profiles[uid] || { id: String(uid), displayName: `#${uid}`, avatar: '', equipped: {}, status: 'offline', gr: 'none' };
 }

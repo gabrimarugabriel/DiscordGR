@@ -3,13 +3,13 @@
 
 // ---------- baixar ----------
 // No iPhone o app não tem pasta de downloads: o arquivo sai pela folha de compartilhar.
-function entregarArquivo(blob, nome) {
+function entregarArquivo(blob, nome, titulo = 'Backup pronto') {
   const file = new File([blob], nome, { type: blob.type || 'application/octet-stream' });
   if (document.documentElement.classList.contains('iphone') && navigator.canShare?.({ files: [file] })) {
     return new Promise((resolve) => {
       let guardou = false;
       openModal({
-        title: 'Backup pronto', size: 'sm',
+        title: titulo, size: 'sm',
         body: '<p class="muted">Toque em Guardar arquivo e escolha Salvar em Arquivos.</p>',
         actions: [{ label: 'Agora não' }, {
           label: 'Guardar arquivo', kind: 'primary',
