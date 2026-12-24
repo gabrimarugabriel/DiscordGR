@@ -1166,6 +1166,7 @@ const sharesServer = (a, b, main = true) => db.servers.some(s => (main || s.id !
 function addMember(srv, uid) {
   if (srv.members[uid]) return false;
   srv.members[uid] = ['role-everyone'];
+  if (db.users[uid]) for (const c of srv.channels) leituraDe(db.users[uid]).canais[c.id] = now(); // o que é de antes de entrar não conta como novo
   return true;
 }
 
@@ -1266,6 +1267,58 @@ function attachmentsFrom(uid, list) {
   }
   return out;
 }
+
+// ---------- até onde cada pessoa leu ----------
+// Fica na conta: o que chegou com o app fechado aparece como novo ao abrir, em qualquer aparelho.
+// "desde" vale para os canais sem registro; quem já usava o app começa com tudo lido.
+function leituraDe(u) {
+  if (!u.lidos) u.lidos = { desde: now(), canais: {} };
+  return u.lidos;
+}
+function naoLidas(u, ctx) {
+  const lidos = leituraDe(u), desde = Math.max(lidos.canais[ctx.id] || 0, lidos.desde);
+  const list = db.messages[ctx.id] || [];
+  const r = { count: 0, mention: 0, primeira: null };
+  for (let i = list.length - 1; i >= 0 && list[i].createdAt > desde && r.count < 500; i--) {
+    const m = list[i];
+    if ((m.authorId === u.id && !m.isBot && !m.isSystem) || u.blocked.includes(m.authorId)) continue;
+    r.count++;
+    r.primeira = m.id;
+    if (ctx.kind === 'dm' || m.replyTo?.authorId === u.id || m.content?.includes(`<@${u.id}>`) || /(^|[^\w])@(everyone|here)\b/.test(m.content || '')) r.mention++;
+  }
+  return r;
+}
+function marcarLido(u, ctx, quando = Infinity) {
+  const ultima = (db.messages[ctx.id] || []).at(-1), lidos = leituraDe(u);
+  // sem mensagem nova não há o que gravar
+  if (!ultima || ultima.createdAt <= Math.max(lidos.canais[ctx.id] || 0, lidos.desde)) return false;
+  // a hora é a da mensagem, não a de agora: outra que chegue neste mesmo instante continua nova
+  lidos.canais[ctx.id] = Math.max(lidos.canais[ctx.id] || 0, Math.min(quando, ultima.createdAt));
+  if (Object.keys(lidos.canais).length > 400) for (const id of Object.keys(lidos.canais)) if (!db.messages[id]) delete lidos.canais[id];
+  scheduleSave();
+  return true;
+}
+function todasNaoLidas(u) {
+  const ids = [
+    ...db.servers.filter(s => s.members[u.id] && !s.bans.includes(u.id)).flatMap(s => s.channels.map(c => c.id)),
+    ...db.groups.filter(g => g.members.includes(u.id)).map(g => g.id),
+    ...u.dms.map(o => 'dm:' + [u.id, o].sort((a, b) => a - b).join(':'))
+  ];
+  const out = [];
+  for (const id of ids) {
+    if (!db.messages[id]?.length) continue;
+    const ctx = resolveChannel(id);
+    if (!canRead(u.id, ctx)) continue;
+    const r = naoLidas(u, ctx);
+    if (r.count) out.push({ channelId: id, count: r.count, mention: r.mention, serverId: ctx.srv?.id || null });
+  }
+  return out;
+}
+
+// Figurinha: a mensagem guarda só a marca; nome que não existe é recusado
+const MARCA_FIGURINHA = /^\[figurinha:([^\]\n]*)\]$/;
+const ehFigurinha = (texto) => catalog.FIGURINHAS.includes(MARCA_FIGURINHA.exec(texto || '')?.[1]);
+const figurinhaRuim = (texto) => MARCA_FIGURINHA.test(texto) && !ehFigurinha(texto);
 
 function trimChannel(channelId) {
   const list = db.messages[channelId];
@@ -1492,6 +1545,7 @@ io.on('connection', (socket) => {
       servers: serversFor(uid),
       groups: db.groups.filter(g => g.members.includes(uid)),
       voiceStates: voiceStatesForUser(uid),
+      naoLidas: todasNaoLidas(u),
       shop: shopPayload(),
       permissions: ALL_PERMISSIONS,
       games: GAMES,
@@ -2021,6 +2075,7 @@ io.on('connection', (socket) => {
     if (g.members.includes(id)) return fail('Essa pessoa já está no grupo.');
     if (g.members.length >= 10) return fail('Grupos têm no máximo 10 pessoas.');
     g.members.push(id);
+    leituraDe(db.users[id]).canais[g.id] = now();
     scheduleSave();
     pushGroups(g.members);
     systemMessage(resolveChannel(g.id), `**${me.displayName}** adicionou **${db.users[id].displayName}**.`);
@@ -2042,13 +2097,29 @@ io.on('connection', (socket) => {
     for (const room of socket.rooms) if (room.startsWith('channel:')) socket.leave(room);
     socket.join(`channel:${ctx.id}`);
     const list = db.messages[ctx.id] || [];
-    return ok({ channelId: ctx.id, messages: list.slice(-PAGE), hasMore: list.length > PAGE });
+    const novas = naoLidas(me, ctx);
+    if (data.lendo !== false && marcarLido(me, ctx)) socket.to(`user:${me.id}`).emit('channel:read', { channelIds: [ctx.id] });
+    return ok({ channelId: ctx.id, messages: list.slice(-PAGE), hasMore: list.length > PAGE, novas: novas.count ? { id: novas.primeira, count: novas.count } : null });
   }, { limit: 40 });
+
+  // leu até uma mensagem do canal aberto, ou o servidor inteiro ("marcar tudo como lido")
+  on('channel:read', (data, me) => {
+    const srv = data.serverId ? findServer(str(data.serverId, 60)) : null;
+    const alvos = (srv ? srv.channels.map(c => c.id) : [data.channelId]).map(resolveChannel).filter(ctx => canRead(me.id, ctx));
+    const ate = !srv && alvos[0] && data.ate ? findMessage(alvos[0].id, data.ate)?.createdAt : Infinity;
+    if (!alvos.length || !ate) return fail('Canal não encontrado.');
+    const lidos = alvos.filter(ctx => marcarLido(me, ctx, ate)).map(ctx => ctx.id);
+    if (lidos.length) socket.to(`user:${me.id}`).emit('channel:read', { channelIds: lidos });
+  }, { limit: 30 });
 
   on('channel:history', (data, me) => {
     const ctx = resolveChannel(data.channelId);
     if (!canRead(me.id, ctx)) return fail('Você não tem acesso a este canal.');
     const list = db.messages[ctx.id] || [];
+    if (data.after) { // para baixo: completa o intervalo depois de pular para uma mensagem antiga
+      const i = list.findIndex(m => m.id === str(data.after, 40));
+      return ok({ messages: i < 0 ? [] : list.slice(i + 1, i + 1 + PAGE), hasMore: i >= 0 && i + 1 + PAGE < list.length });
+    }
     const idx = list.findIndex(m => m.id === str(data.before, 40));
     const end = idx < 0 ? 0 : idx;
     return ok({ messages: list.slice(Math.max(0, end - PAGE), end), hasMore: end - PAGE > 0 });
@@ -2064,13 +2135,24 @@ io.on('connection', (socket) => {
     const ctx = resolveChannel(data.channelId);
     if (!canRead(me.id, ctx)) return fail('Você não tem acesso a este canal.');
     const q = str(data.query, 80).trim();
-    if (q.length < 2) return ok({ results: [] });
+    const de = data.authorId ? parseId(data.authorId) : null;
+    const tem = ['image', 'link', 'file'].includes(data.has) ? data.has : null;
+    if (q.length < 2 && ((!de && !tem) || q)) return ok({ results: [] }); // só com filtro dá para buscar sem texto
+    const imagem = (a) => String(a.type).startsWith('image/');
+    const serve = (m) => {
+      if (de && (m.authorId !== de || m.isBot || m.isSystem)) return false;
+      if (tem === 'image') return (m.attachments || []).some(imagem) || /https?:\/\/\S+\.(png|jpe?g|gif|webp)\b/i.test(m.content || '');
+      if (tem === 'file') return (m.attachments || []).some(a => !imagem(a));
+      return tem !== 'link' || /https?:\/\/\S/i.test(m.content || '');
+    };
     // procura em todo o histórico do canal, da mais nova para a mais antiga, sem ligar para acentos
     const words = fold(q).split(/\s+/).filter(Boolean).slice(0, 8);
     const list = db.messages[ctx.id] || [];
     const results = [];
     for (let i = list.length - 1; i >= 0 && results.length < 40; i--) {
-      if (!list[i].content) continue;
+      if (!serve(list[i])) continue;
+      if (!words.length) { results.push(list[i]); continue; }
+      if (!list[i].content || ehFigurinha(list[i].content)) continue;
       const text = fold(list[i].content);
       if (words.every(w => text.includes(w))) results.push(list[i]);
     }
@@ -2125,6 +2207,7 @@ io.on('connection', (socket) => {
       poll = { question, multi: !!data.poll.multi, options: options.map((text, i) => ({ id: 'o' + i, text, votes: [] })) };
     }
     if (!content && !attachments.length && !poll) return fail('Mensagem vazia.');
+    if (figurinhaRuim(content)) return fail('Esta figurinha não existe.');
 
     // começar conversa com muita gente que não é amiga é o jeito mais comum de spam
     if (ctx.kind === 'dm' && !isPlatformAdmin(me.id) && !(db.messages[ctx.id] || []).length && !me.friends.includes(ctx.members.find(m => m !== me.id)) &&
@@ -2195,6 +2278,8 @@ io.on('connection', (socket) => {
     if (err) return fail(err);
     const content = cleanMentions(ctx, me, str(data.content, tierInfo(me).messageLength).trim());
     if (!content && !msg.attachments?.length) return fail('A mensagem não pode ficar vazia.');
+    if (ehFigurinha(msg.content)) return fail('Figurinhas não podem ser editadas.');
+    if (figurinhaRuim(content)) return fail('Esta figurinha não existe.');
     const much = textQuota(me.id, content.length);
     if (much) return fail(much);
     msg.content = content;
@@ -2252,6 +2337,7 @@ io.on('connection', (socket) => {
     if (err) return fail(err);
     const content = cleanMentions(ctx, me, str(data.content, 2000).trim());
     if (!content) return fail('Resposta vazia.');
+    if (figurinhaRuim(content)) return fail('Esta figurinha não existe.');
     if (!msg.thread) msg.thread = [];
     // o tópico viaja inteiro com a mensagem, para todo mundo do canal, a cada resposta ou reação
     if (msg.thread.length >= 500 || msg.thread.reduce((a, t) => a + t.content.length, 0) + content.length > 60000) return fail('Este tópico atingiu o limite de respostas.');

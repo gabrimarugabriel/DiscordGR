@@ -15,6 +15,8 @@ function safeUrl(url) {
 
 function renderMarkdown(rawText, ctx = {}) {
   if (!rawText) return '';
+  const figurinha = figurinhaDe(rawText);
+  if (figurinha) return figurinhaHtml(figurinha);
   const profiles = ctx.profiles || {};
   const channels = ctx.channels || [];
   const placeholders = [];

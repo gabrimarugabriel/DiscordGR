@@ -135,7 +135,7 @@ function serverMenu(el, srv = activeServer(), x, y) {
     { label: 'Convidar pessoas', icon: 'user-plus', fn: () => inviteDialog(srv) },
     (canI('MANAGE_SERVER', srv) || canI('MANAGE_ROLES', srv) || canI('BAN_MEMBERS', srv) || canI('KICK_MEMBERS', srv)) && { label: 'Configurações do servidor', icon: 'settings', fn: () => openServerSettings(srv.id) },
     canI('MANAGE_CHANNELS', srv) && { label: 'Criar canal', icon: 'plus', fn: () => channelDialog(srv, null, 'text') },
-    { label: 'Marcar tudo como lido', icon: 'check', fn: () => { for (const [cid, u] of S.unread) if (u.serverId === srv.id) S.unread.delete(cid); renderAll(); } },
+    { label: 'Marcar tudo como lido', icon: 'check', fn: () => { for (const [cid, u] of S.unread) if (u.serverId === srv.id) S.unread.delete(cid); rpc('channel:read', { serverId: srv.id }, { silent: true }); renderAll(); } },
     !owner && srv.id !== 'srv-geral' && '-',
     !owner && srv.id !== 'srv-geral' && { label: 'Sair do servidor', icon: 'log-out', danger: true, fn: async () => { if (await confirmDialog('Sair do servidor', `Sair de "${srv.name}"? Você só volta com um convite.`, { ok: 'Sair', danger: true })) rpc('server:leave', { serverId: srv.id }); } }
   ];

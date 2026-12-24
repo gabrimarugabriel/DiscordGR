@@ -132,9 +132,11 @@ const asset = (p) => (!p ? '' : /^(https?:|data:|blob:)/.test(p) ? p : S.serverU
 const uploadUrl = (id) => `${S.serverUrl}/uploads/${id}`;
 
 // ---------- formatação ----------
-function fmtTime(ts) { return new Date(ts).toLocaleTimeString(LOCAL, { hour: '2-digit', minute: '2-digit' }); }
+// Os formatadores são criados uma vez: criar um por mensagem era o que mais pesava em conversa longa.
+const formatos = { hora: new Intl.DateTimeFormat(LOCAL, { hour: '2-digit', minute: '2-digit' }), data: new Intl.DateTimeFormat(LOCAL), completo: new Intl.DateTimeFormat(LOCAL, { dateStyle: 'short', timeStyle: 'medium' }), relativo: new Intl.RelativeTimeFormat(LOCAL, { numeric: 'auto' }) };
+function fmtTime(ts) { return formatos.hora.format(ts); }
 // "hoje", "ontem", "em 3 dias" no idioma da pessoa
-const relativo = (n, unidade) => { const t = new Intl.RelativeTimeFormat(LOCAL, { numeric: 'auto' }).format(n, unidade); return t[0].toLocaleUpperCase(LOCAL) + t.slice(1); };
+const relativo = (n, unidade) => { const t = formatos.relativo.format(n, unidade); return t[0].toLocaleUpperCase(LOCAL) + t.slice(1); };
 function fmtDay(ts) {
   const d = new Date(ts), today = new Date();
   const y = new Date(); y.setDate(today.getDate() - 1);
@@ -143,8 +145,9 @@ function fmtDay(ts) {
   return d.toLocaleDateString(LOCAL, { day: 'numeric', month: 'long', year: d.getFullYear() !== today.getFullYear() ? 'numeric' : undefined });
 }
 function fmtStamp(ts) {
-  const day = fmtDay(ts);
-  return (day === relativo(0, 'day') || day === relativo(-1, 'day') ? `${day}${IDIOMA === 'pt' ? ' às ' : ' '}` : `${new Date(ts).toLocaleDateString(LOCAL)} `) + fmtTime(ts);
+  const dia = new Date(ts).toDateString(), ontem = new Date(Date.now()); ontem.setDate(ontem.getDate() - 1);
+  const perto = dia === new Date().toDateString() ? relativo(0, 'day') : dia === ontem.toDateString() ? relativo(-1, 'day') : '';
+  return (perto ? `${perto}${IDIOMA === 'pt' ? ' às ' : ' '}` : `${formatos.data.format(ts)} `) + fmtTime(ts);
 }
 function fmtSize(b) {
   if (b < 1024) return `${b} B`;
@@ -391,27 +394,62 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- emoji picker ----------
-const EMOJI_SETS = {
-  'Rostos': '😀 😃 😄 😁 😆 😅 🤣 😂 🙂 😉 😊 😇 🥰 😍 🤩 😘 😋 😛 😜 🤪 🤗 🤭 🤫 🤔 🫡 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 😮‍💨 😌 😔 😪 😴 😷 🤒 🥵 🥶 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 🥺 🥹 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 💀 🤡 👻 👽 🤖 💩',
-  'Gestos': '👍 👎 👊 ✊ 🤛 🤜 👏 🙌 🫶 👐 🤲 🤝 🙏 ✌️ 🤞 🫰 🤟 🤘 👌 🤌 🤏 👈 👉 👆 👇 ☝️ ✋ 🤚 🖐️ 🖖 👋 🤙 💪 🫡 👀 🧠',
-  'Coisas': '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❤️‍🔥 💯 💥 💫 ⭐ 🌟 ✨ ⚡ 🔥 🎉 🎊 🎁 🏆 🥇 🎮 🕹️ 🎧 🎤 🎵 🎶 📌 📎 🔗 💎 👑 🚀 🛸 🌈 ☀️ 🌙 ☁️ 🌧️ ❄️ 🍕 🍔 🍟 🌮 🍿 🍩 🍪 🍫 ☕ 🧃 🍺',
-  'Símbolos': '✅ ❌ ⚠️ ❓ ❗ 💤 🆗 🆒 🆕 🔴 🟠 🟡 🟢 🔵 🟣 ⚫ ⚪ ➕ ➖ ➗ ✖️ 💲 ♻️ 🔒 🔓 🔔 🔕'
-};
-function openEmojiPicker(anchorRect, onPick) {
-  const recents = safeJson('dgr_recent_emojis', ['👍', '😂', '❤️', '🔥', '👀', '🎉']);
-  const section = (title, list) => `<div class="emoji-sec"><div class="emoji-title">${esc(title)}</div><div class="emoji-grid">${list.map(e => `<button class="emoji" data-emoji="${esc(e)}">${e}</button>`).join('')}</div></div>`;
-  const html = `<input class="emoji-search" placeholder="Buscar categoria…" /><div class="emoji-scroll">${section('Recentes', recents)}${Object.entries(EMOJI_SETS).map(([t, l]) => section(t, l.split(' '))).join('')}</div>`;
-  const el = openPopover(anchorRect, html, { cls: 'emoji-pop', side: 'top' });
-  el.querySelector('.emoji-search').oninput = (e) => {
-    const q = e.target.value.toLowerCase();
-    el.querySelectorAll('.emoji-sec').forEach(s => { s.style.display = !q || s.querySelector('.emoji-title').textContent.toLowerCase().includes(q) ? '' : 'none'; });
+const semAcento = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+// [emoji, palavras] de todas as categorias, montado na primeira busca
+let emojiIndice = null;
+function buscarEmojis(texto) {
+  emojiIndice ||= Object.entries(EMOJI_LISTA).flatMap(([categoria, linhas]) => linhas.split('\n').map(l => {
+    const [emoji, ...palavras] = l.trim().split(' ');
+    return [emoji, palavras, semAcento(categoria)];
+  }));
+  const termos = semAcento(texto).trim().split(/\s+/);
+  // palavra igual vem antes de "começa com": "sol" mostra o sol antes de "solitário"
+  const nota = ([emoji, palavras, categoria]) => termos.reduce((n, t) => n < 0 ? n
+    : emoji === t || palavras[0] === t ? n + 4 : palavras.includes(t) ? n + 3 : palavras.some(p => p.startsWith(t)) ? n + 2 : t.length > 2 && categoria.includes(t) ? n + 1 : -1, 0);
+  const vistos = new Set();
+  return emojiIndice.map(e => [e[0], nota(e)]).filter(([e, n]) => n > 0 && !vistos.has(e) && vistos.add(e))
+    .sort((x, y) => y[1] - x[1]).map(([e]) => e).slice(0, 64);
+}
+const emojisRecentes = () => safeArray('dgr_recent_emojis', ['👍', '😂', '❤️', '🔥', '👀', '🎉']);
+function lembrarEmoji(em) { safeJsonSet('dgr_recent_emojis', [em, ...emojisRecentes().filter(x => x !== em)].slice(0, 24)); }
+
+// aoFigurinha: quem passa ganha a aba de figurinhas (só faz sentido no compositor, não em reações)
+function openEmojiPicker(anchorRect, onPick, { aoFigurinha = null } = {}) {
+  const grade = (list) => `<div class="emoji-grid">${list.map(e => `<button type="button" class="emoji" data-emoji="${esc(e)}">${esc(e)}</button>`).join('')}</div>`;
+  const section = (title, list) => `<div class="emoji-sec"><div class="emoji-title">${esc(title)}</div>${grade(list)}</div>`;
+  const todos = section('Recentes', emojisRecentes()) + Object.entries(EMOJI_LISTA).map(([t, l]) => section(t, l.split('\n').map(x => x.trim().split(' ')[0]))).join('');
+  const primeira = aoFigurinha && safeGet('dgr_aba_emoji') === 'figurinhas' ? 'figurinhas' : 'emojis';
+  const abas = !aoFigurinha ? '' : `<div class="emoji-abas" role="tablist"><button type="button" role="tab" data-aba-emoji="emojis">${icon('smile', 16)}Emojis</button><button type="button" role="tab" data-aba-emoji="figurinhas">${icon('sticker', 16)}Figurinhas</button></div>`;
+  const figurinhas = !aoFigurinha ? '' : `<div data-parte="figurinhas" class="fig-grade ${primeira === 'emojis' ? 'hidden' : ''}">${Object.entries(FIGURINHAS).map(([id, [nome]]) => `<button type="button" data-figurinha="${id}" title="${esc(nome)}">${figurinhaHtml(id, 72)}</button>`).join('')}</div>`;
+  const el = openPopover(anchorRect, `${abas}<div data-parte="emojis" class="${primeira === 'emojis' ? '' : 'hidden'}"><input class="emoji-search" placeholder="Buscar emoji" autocomplete="off" /><div class="emoji-scroll">${todos}</div></div>${figurinhas}`, { cls: 'emoji-pop', side: 'top' });
+  const rolo = el.querySelector('.emoji-scroll'), busca = el.querySelector('.emoji-search');
+  const escolher = (em) => { lembrarEmoji(em); onPick(em); closePop(); };
+  busca.oninput = () => {
+    const achados = busca.value.trim() ? buscarEmojis(busca.value) : null;
+    rolo.innerHTML = !achados ? todos : achados.length ? grade(achados) : '<p class="muted small pad">Nenhum emoji encontrado.</p>';
+    rolo.scrollTop = 0;
   };
-  el.querySelectorAll('[data-emoji]').forEach(b => b.onclick = () => {
-    const em = b.dataset.emoji;
-    safeJsonSet('dgr_recent_emojis', [em, ...recents.filter(x => x !== em)].slice(0, 16));
-    onPick(em);
-    closePop();
+  busca.onkeydown = (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const primeiro = busca.value.trim() && rolo.querySelector('[data-emoji]');
+    if (primeiro) escolher(primeiro.dataset.emoji);
+  };
+  const abrirAba = (aba) => {
+    if (aoFigurinha) safeSet('dgr_aba_emoji', aba);
+    el.querySelectorAll('[data-parte]').forEach(p => p.classList.toggle('hidden', p.dataset.parte !== aba));
+    el.querySelectorAll('[data-aba-emoji]').forEach(b => b.setAttribute('aria-selected', b.dataset.abaEmoji === aba));
+  };
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-emoji], [data-figurinha], [data-aba-emoji]');
+    if (!b) return;
+    if (b.dataset.emoji) return escolher(b.dataset.emoji);
+    if (b.dataset.figurinha) { closePop(); return aoFigurinha(b.dataset.figurinha); }
+    abrirAba(b.dataset.abaEmoji);
   });
+  abrirAba(primeira);
+  // no celular o foco abriria o teclado por cima dos emojis
+  if (!matchMedia('(pointer: coarse)').matches) busca.focus();
 }
 
 // ---------- imagens ----------
@@ -473,14 +511,85 @@ async function copyText(text, label = 'Copiado!') {
 
 function download(name, text) {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+  a.href = URL.createObjectURL(text instanceof Blob ? text : new Blob([text], { type: 'text/plain;charset=utf-8' }));
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-function lightbox(src) {
-  openModal({ cls: 'lightbox', body: `<img src="${esc(src)}" alt="" /><a class="btn" href="${esc(src)}" download target="_blank" rel="noopener">${icon('download', 16)} Abrir original</a>` });
+// Visor de fotos: passa por todas as fotos carregadas da conversa, com botões, setas do teclado ou o dedo.
+// Spoiler que ainda não foi aberto fica de fora.
+function abrirFoto(img) {
+  const todas = img.closest('#messages') ? $$('#messages img[data-zoom]').filter(el => !el.closest('.spoiler-media:not(.revealed)')) : [img];
+  lightbox(todas.map(el => ({ src: el.currentSrc || el.src, nome: el.alt })), Math.max(0, todas.indexOf(img)));
+}
+function lightbox(fotos, atual = 0) {
+  openModal({
+    cls: 'lightbox',
+    body: `<div class="lb-palco"><img alt="" draggable="false" /></div>
+      <div class="lb-barra">
+        <button class="ghost-icon virado" data-lb="-1" title="Foto anterior">${icon('chevron-right', 22)}</button><span class="lb-conta" data-nt></span><button class="ghost-icon" data-lb="1" title="Próxima foto">${icon('chevron-right', 22)}</button>
+        <button class="btn sm" data-lb-baixar>${icon('download', 16)} Baixar</button>
+        <a class="ghost-icon" data-lb-original target="_blank" rel="noopener" title="Abrir original">${icon('maximize', 18)}</a>
+        <button class="ghost-icon" data-close title="Fechar">${icon('x', 20)}</button>
+      </div>`,
+    onMount: (m) => {
+      const palco = m.el.querySelector('.lb-palco'), img = palco.querySelector('img');
+      const mostrar = (i) => {
+        if (i < 0 || i >= fotos.length) return;
+        atual = i;
+        img.src = fotos[i].src;
+        img.alt = fotos[i].nome || '';
+        m.el.querySelector('.lb-conta').textContent = `${i + 1} / ${fotos.length}`;
+        m.el.querySelector('[data-lb-original]').href = fotos[i].src;
+        m.el.querySelector('[data-lb="-1"]').disabled = i === 0;
+        m.el.querySelector('[data-lb="1"]').disabled = i === fotos.length - 1;
+        for (const j of [i - 1, i + 1]) if (fotos[j]) new Image().src = fotos[j].src; // a vizinha já chega pronta
+      };
+      m.el.classList.toggle('uma-so', fotos.length < 2);
+      m.el.querySelectorAll('[data-lb]').forEach(b => b.onclick = () => mostrar(atual + Number(b.dataset.lb)));
+      m.el.querySelector('[data-lb-baixar]').onclick = () => baixarFoto(fotos[atual]);
+      // no documento: ao chegar na última foto o botão desliga e o foco sai da janela
+      const setas = (e) => {
+        if (!m.el.isConnected) return document.removeEventListener('keydown', setas);
+        if (modalStack[modalStack.length - 1] !== m) return;
+        if (e.key === 'ArrowLeft') mostrar(atual - 1);
+        if (e.key === 'ArrowRight') mostrar(atual + 1);
+      };
+      document.addEventListener('keydown', setas);
+      // dedo: para os lados troca de foto, para baixo fecha
+      let inicio = null;
+      const andou = (t) => [t.clientX - inicio.clientX, t.clientY - inicio.clientY];
+      palco.addEventListener('touchstart', (e) => { inicio = e.touches.length === 1 ? e.touches[0] : null; }, { passive: true });
+      palco.addEventListener('touchmove', (e) => {
+        if (!inicio || e.touches.length !== 1) { inicio = null; img.style.transform = ''; return; }
+        const [dx, dy] = andou(e.touches[0]);
+        img.style.transform = Math.abs(dx) > Math.abs(dy) ? `translateX(${dx}px)` : `translateY(${Math.max(0, dy)}px)`;
+      }, { passive: true });
+      palco.addEventListener('touchend', (e) => {
+        img.style.transform = '';
+        if (!inicio) return;
+        const [dx, dy] = andou(e.changedTouches[0]);
+        inicio = null;
+        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) mostrar(atual + (dx < 0 ? 1 : -1));
+        else if (dy > 90) m.close();
+      });
+      mostrar(atual);
+    }
+  });
+}
+async function baixarFoto({ src, nome }) {
+  try {
+    const r = await fetch(src);
+    if (!r.ok) throw new Error(String(r.status));
+    const blob = await r.blob();
+    const arquivo = new File([blob], nome || `foto.${(blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg')}`, { type: blob.type });
+    // no iPhone link de baixar não funciona dentro do app: a folha de compartilhar tem "Salvar imagem"
+    if (document.documentElement.classList.contains('iphone') && navigator.canShare?.({ files: [arquivo] })) return await navigator.share({ files: [arquivo] });
+    download(arquivo.name, blob);
+  } catch (e) {
+    if (e.name !== 'AbortError') window.open(src, '_blank', 'noopener'); // foto de outro site: o navegador não deixa ler
+  }
 }
 
 // notificações do sistema quando a janela está em segundo plano
