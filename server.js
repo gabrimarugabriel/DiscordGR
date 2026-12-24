@@ -586,6 +586,13 @@ app.get('/download', (req, res) => {
   res.download(file, APP_EXE, { dotfiles: 'allow' });
 });
 
+// app do iPhone: vai para o computador, que instala pelo Sideloadly
+const IPA = path.join(ROOT, 'download', 'NiteGR-iPhone.ipa');
+app.get('/download/iphone', (req, res) => {
+  if (!fs.existsSync(IPA)) return res.status(404).send('O app do iPhone ainda não está neste servidor.');
+  res.download(IPA, 'NiteGR-iPhone.ipa', { dotfiles: 'allow' });
+});
+
 // ---------- voz: STUN/TURN (sem TURN, chamadas entre redes diferentes falham) ----------
 const DEFAULT_STUN = 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302';
 const STUN_URLS = String(env('STUN') ?? DEFAULT_STUN).split(',').map(s => s.trim()).filter(Boolean);
@@ -1755,6 +1762,7 @@ io.on('connection', (socket) => {
       minShell: MIN_SHELL_VERSION,
       installer: latestInstaller() ? '/download' : null,
       installerHash: installerHash(),
+      iphoneApp: fs.existsSync(IPA) ? '/download/iphone' : null,
       announcement: db.meta.announcement,
       notices,
       me: privateUser(db.users[uid]),

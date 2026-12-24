@@ -638,6 +638,9 @@ function settingsAbout(box) {
       <p class="muted">Um arquivo só, não precisa instalar.</p>
       <a class="btn primary" href="${esc(S.serverUrl + S.installer)}" target="_blank" rel="noopener">${icon('download', 16)} Baixar NiteGR.exe</a>
       ${S.installerHash ? `<p class="muted small">SHA-256 <code>${esc(S.installerHash.slice(0, 16))}…</code> <button class="link small" id="ab-hash">Copiar</button></p>` : ''}</section>` : ''}
+    ${S.iphoneApp && !appShell ? `<section class="set-sec"><h3>Aplicativo para iPhone</h3>
+      <p class="muted">Baixe no computador e instale com o Sideloadly, usando o seu Apple ID.</p>
+      <a class="btn" href="${esc(S.serverUrl + S.iphoneApp)}" target="_blank" rel="noopener">${icon('download', 16)} Baixar para iPhone</a></section>` : ''}
     ${appShell ? '' : `<section class="set-sec"><h3>No celular</h3>
       <p class="muted">Use o menu do navegador e escolha “Adicionar à tela inicial” ou “Instalar aplicativo”. Ele abre em tela cheia, com ícone próprio.</p>
       <button class="btn sm ${installPrompt ? '' : 'hidden'}" id="ap-install">${icon('download', 15)} Instalar agora</button></section>`}`;

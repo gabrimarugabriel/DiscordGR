@@ -20,6 +20,7 @@ function bootApp(data) {
   S.fileLimitMB = data.me.fileLimitMB || data.fileLimitMB || 500;
   S.installer = data.installer;
   S.installerHash = data.installerHash;
+  S.iphoneApp = data.iphoneApp;
   S.release = data.release || '';
   // sistema de atualização: guarda a versão com que esta tela foi carregada
   if (!S.loadedVersion) S.loadedVersion = data.appVersion;
