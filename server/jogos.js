@@ -30,8 +30,8 @@ function linhaDe(casas, i) {
 // Partida vinda de um backup: só o que é conhecido e está no formato certo, ou null.
 function conferir(j) {
   const uid = (v) => typeof v === 'string' && /^\d{1,9}$/.test(v), lado = (v) => v === 'a' || v === 'b';
-  if (!j || typeof j !== 'object' || j.tipo !== 'quatro' || !uid(j.a) || !(j.b === null || uid(j.b)) || !/^[ab.]{42}$/.test(j.casas)) return null;
-  if (!lado(j.vez) || !lado(j.comeca) || !(j.fim === null || FINS.includes(j.fim)) || !(j.em > 0)) return null;
+  if (!j || typeof j !== 'object' || j.tipo !== 'quatro' || !uid(j.a) || !(j.b === null || uid(j.b)) || typeof j.casas !== 'string' || !/^[ab.]{42}$/.test(j.casas)) return null;
+  if (!lado(j.vez) || !lado(j.comeca) || !(j.fim === null || FINS.includes(j.fim)) || typeof j.em !== 'number' || !(j.em > 0)) return null;
   const casa = (i) => Number.isInteger(i) && i >= 0 && i < 42;
   return {
     tipo: 'quatro', a: j.a, b: j.b, para: uid(j.para) ? j.para : null, casas: j.casas, vez: j.vez, comeca: j.comeca, fim: j.fim,

@@ -46,7 +46,8 @@ function ics(c, agora = Date.now()) {
 
 // Cartão vindo de um backup: devolve só o que é conhecido e está no formato certo, ou null.
 function conferir(c) {
-  if (!c || typeof c !== 'object' || typeof c.titulo !== 'string' || !c.titulo || !CHAVE.test(c.chave)) return null;
+  if (!c || typeof c !== 'object' || typeof c.titulo !== 'string' || !c.titulo || typeof c.chave !== 'string' || !CHAVE.test(c.chave)) return null;
+  if (typeof c.inicio !== 'number' || typeof c.minutos !== 'number') return null; // hora em texto quebraria o calendário
   if (!(c.inicio > 0 && c.inicio < 8e12) || !(c.minutos >= 1 && c.minutos <= 1440)) return null;
   const respostas = {};
   for (const [uid, r] of Object.entries(c.respostas || {})) if (/^\d{1,9}$/.test(uid) && RESPOSTAS.includes(r)) respostas[uid] = r;
@@ -124,9 +125,11 @@ function criar(s) {
     msg.content = porExtenso(c);
     lista.delete(c.chave);
     s.mudou(ctx, msg);
-    s.systemMessage(ctx, `O combinado **${emNegrito(c.titulo)}** foi cancelado.`);
+    // bloqueado, silenciado ou de castigo: o cartão muda, mas a conversa não recebe mensagem por causa dele
+    if (!s.interactError(me.id, ctx)) s.systemMessage(ctx, `O combinado **${emNegrito(c.titulo)}** foi cancelado.`);
   }
-  const emNegrito = (t) => semChamar(t.replace(/[*_~`|\\<>[\]]/g, ''));
+  // vai numa mensagem do Sistema: sem marcação nem link que dê para tocar
+  const emNegrito = (t) => semChamar(t.replace(/[*_~`|\\<>[\]]/g, '').replace(/:\/\//g, ': //'));
 
   // chamado pelo relógio: avisa uma vez só, 10 minutos antes. O que passou com o servidor desligado fica sem aviso.
   function avisar() {
@@ -138,6 +141,7 @@ function criar(s) {
       if (!e) continue;
       c.avisado = true;
       s.mudou(e.ctx, msg);
+      if (e.ctx.kind === 'dm' && s.interactError(msg.authorId, e.ctx)) continue; // os dois não se falam mais
       const min = Math.max(1, Math.round(falta / MIN));
       for (const [uid, r] of Object.entries(c.respostas)) if (r !== 'nao' && s.isOnline(uid) && s.canRead(uid, e.ctx)) s.emitToUser(uid, 'app:notify', { text: `${c.titulo} começa em ${min} min.` });
       s.systemMessage(e.ctx, `O combinado **${emNegrito(c.titulo)}** começa em ${min} min.`);
