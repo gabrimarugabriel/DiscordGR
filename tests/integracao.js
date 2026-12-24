@@ -125,7 +125,7 @@ function postUpload(token, key) {
     const s = await connect(HTTP); sockets.push(s);
     const reg = await emit(s, 'auth:register', { displayName: 'Teste2FA', passwordMode: 'fixed', password: 'SenhaForte123' });
     checks.registro = !!reg.ok;
-    checks.nomeEVersao = hj.name === 'NiteGR' && hj.release === require('../package.json').version;
+    checks.nomeEVersao = hj.name === 'NiteGR' && hj.release === require('../server/ambiente').VERSION;
     await emit(s, 'auth:resume', { token: reg.token });
 
     const nonce = 'teste-idempotente-1';

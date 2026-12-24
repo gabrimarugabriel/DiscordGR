@@ -1,4 +1,4 @@
-# NiteGR 4.0
+# NiteGR 1.0 beta
 
 Conversas, chamadas, transmissão de tela, comunidades, loja e planos com Pix.
 

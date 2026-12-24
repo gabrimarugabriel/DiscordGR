@@ -14,6 +14,6 @@ const ROOT = env('RAIZ') ? path.resolve(env('RAIZ'))
   : fs.existsSync(path.join(__dirname, 'public')) ? __dirname
     : path.join(__dirname, '..');
 
-const VERSION = require('../package.json').version;
+const VERSION = require('../package.json').version.replace(/^(\d+\.\d+)\.0-/, '$1 '); // 1.0.0-beta aparece como 1.0 beta
 
 module.exports = { env, ROOT, VERSION };
