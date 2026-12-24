@@ -145,6 +145,19 @@ function friendRow(uid, kind) {
     <div class="fr-actions">${actions}</div></div>`;
 }
 
+// Quem ainda não tem amigos vê o que dá para fazer agora, em vez de uma lista vazia.
+function inicioVazio() {
+  return `<section class="comeco">
+      <div class="comeco-desenho">${DESENHOS.gato}</div>
+      <div><h2>Traga alguém para conversar</h2>
+        <p>Mande o seu link. Quem abrir te adiciona com um clique, mesmo que ainda precise criar a conta.</p>
+        <div class="row gap wrap"><button class="btn primary" data-act="copy-friend-link">${icon('link', 16)} Copiar meu link</button><button class="btn" data-act="add-friend">${icon('user-plus', 16)} Tenho o número de alguém</button></div></div>
+    </section>
+    <section class="comeco-servidor"><header><h2>Monte um lugar para a turma</h2><button class="link" data-act="join-server">${icon('link', 15)} Tenho um convite</button></header>
+      <div class="modelos">${Object.entries(MODELOS_DE_SERVIDOR).filter(([k]) => k !== 'vazio').map(([k, [nome, ic, desc]]) => `<button class="modelo m-${k}" data-act="new-server" data-modelo="${k}">${icon(ic, 22)}<b>${nome}</b><small>${desc}</small></button>`).join('')}</div>
+    </section>`;
+}
+
 // Aparece até a pessoa terminar os quatro passos ou mandar esconder.
 function primeirosPassos() {
   const passos = [
@@ -156,7 +169,7 @@ function primeirosPassos() {
   const feitos = passos.filter(p => p[3]).length;
   if (feitos === passos.length || safeGet(`dgr_passos_${S.me.id}`)) return '';
   return `<section class="passos"><header><h3>Primeiros passos</h3><span>${feitos}/${passos.length}</span><button class="ghost-icon xs" data-act="hide-steps" title="Esconder">${icon('x', 16)}</button></header>
-    <div class="passos-lista">${passos.map(([act, ic, nome, ok]) => `<button class="passo ${ok ? 'feito' : ''}" data-act="${act}">${icon(ok ? 'check' : ic, 20)}<span>${nome}</span></button>`).join('')}</div></section>`;
+    <div class="passos-lista" role="list">${passos.map(([act, ic, nome, ok]) => `<button class="passo ${ok ? 'feito' : ''}" data-act="${act}">${icon(ok ? 'check' : ic, 20)}<span>${nome}</span></button>`).join('')}</div></section>`;
 }
 
 function renderHome() {
@@ -164,11 +177,12 @@ function renderHome() {
   const me = S.me;
   const tab = S.homeTab;
   let list = [], title = '', empty = null;
-  if (tab === 'online') { list = me.friends.filter(f => prof(f).status !== 'offline').map(f => friendRow(f, 'friend')); title = `Online agora: ${list.length}`; empty = ['users', 'Ninguém online agora', 'Quando seus amigos entrarem, eles aparecem aqui.']; }
+  if (tab === 'online') { list = me.friends.filter(f => prof(f).status !== 'offline').map(f => friendRow(f, 'friend')); title = `Online agora: ${list.length}`; empty = ['users', 'Ninguém online agora', 'Quando seus amigos entrarem, eles aparecem aqui. Mandar mensagem dá do mesmo jeito.']; }
   if (tab === 'all') { list = [...me.friends].sort((a, b) => prof(a).displayName.localeCompare(prof(b).displayName)).map(f => friendRow(f, 'friend')); title = `Seus amigos: ${list.length}`; empty = ['user-plus', 'Nenhum amigo ainda', 'Peça o ID de alguém e clique em Adicionar amigo.']; }
   if (tab === 'pending') { list = [...me.incoming.map(f => friendRow(f, 'incoming')), ...me.outgoing.map(f => friendRow(f, 'outgoing'))]; title = `Pedidos: ${list.length}`; empty = ['clock', 'Nenhum pedido pendente', 'Pedidos enviados e recebidos aparecem aqui.']; }
   if (tab === 'blocked') { list = me.blocked.map(f => friendRow(f, 'blocked')); title = `Bloqueados: ${list.length}`; empty = ['ban', 'Ninguém bloqueado', 'Pessoas bloqueadas não podem falar com você.']; }
 
+  const sozinho = !me.friends.length && ['online', 'all'].includes(tab);
   const active = me.friends.filter(f => prof(f).richPresence && prof(f).status !== 'offline');
   const inVoice = [];
   for (const [cid, users] of Object.entries(S.voiceStates)) for (const u of users) if (me.friends.includes(u.uid)) inVoice.push({ uid: u.uid, cid });
@@ -180,25 +194,26 @@ function renderHome() {
       <div class="id-banner">
         <div><div class="id-number sm">#${esc(me.id)}</div></div>
         <p class="muted small">Esse número é só seu. Passa pra galera te adicionar.</p>
-        <button class="btn sm" data-copy-id="${esc(me.id)}">${icon('copy', 15)} Copiar</button>
+        <div class="row gap wrap"><button class="btn sm" data-copy-id="${esc(me.id)}">${icon('copy', 15)} Copiar</button>${sozinho ? '' : `<button class="btn sm" data-act="copy-friend-link">${icon('link', 15)} Copiar link</button>`}</div>
       </div>
-      ${primeirosPassos()}
-      <div class="list-title">${esc(title)}</div>
-      <div class="friend-list">${list.join('') || emptyState(empty[0], empty[1], empty[2], tab !== 'blocked' ? `<button class="btn primary" data-act="add-friend">${icon('user-plus', 16)} Adicionar amigo</button>` : '')}</div>
+      ${sozinho ? inicioVazio() : `<div class="list-title">${esc(title)}</div>
+      <div class="friend-list">${list.join('') || emptyState(empty[0], empty[1], empty[2], tab === 'online' ? '<button class="btn" data-home-tab="all">Ver todos os amigos</button>' : tab !== 'blocked' ? `<button class="btn primary" data-act="add-friend">${icon('user-plus', 16)} Adicionar amigo</button>` : '')}</div>`}
     </div>
     <aside class="home-aside">
       <div class="daily ${claimed ? 'done' : ''}">
-        <div class="daily-top">${icon('gift', 22)}<div><b>Cristais do dia</b><small>${me.daily?.streak || 0} ${me.daily?.streak === 1 ? 'dia seguido' : 'dias seguidos'}</small></div></div>
+        <div class="daily-top">${icon('gift', 22)}<div><b>Cristais do dia</b><small>${!me.daily?.streak ? 'Comece sua sequência hoje' : `${me.daily.streak} ${me.daily.streak === 1 ? 'dia seguido' : 'dias seguidos'}`}</small></div></div>
         <div class="streak">${[1, 2, 3, 4, 5, 6, 7].map(d => `<i class="${(me.daily?.streak || 0) >= d && (claimed || d < (me.daily?.streak || 0) + 1) ? 'on' : ''}"></i>`).join('')}</div>
         <button class="btn ${claimed ? '' : 'primary'} wide" id="daily-btn" ${claimed ? 'disabled' : ''}>${claimed ? 'Volte amanhã' : 'Pegar cristais'}</button>
       </div>
-      <h3 class="aside-title">Ativo agora</h3>
-      ${active.length || inVoice.length ? [...inVoice.map(v => `<div class="activity-card" data-user="${esc(v.uid)}">${avatarHtml(v.uid, 32, { status: true })}<div><b>${esc(prof(v.uid).displayName)}</b><small>${icon('volume-2', 12)} em ${esc(findChannel(v.cid)?.ch.name || 'call')}</small></div></div>`),
+      ${primeirosPassos()}
+      ${sozinho ? '' : `<h3 class="aside-title">Ativo agora</h3>`}
+      ${sozinho ? '' : active.length || inVoice.length ? [...inVoice.map(v => `<div class="activity-card" data-user="${esc(v.uid)}">${avatarHtml(v.uid, 32, { status: true })}<div><b>${esc(prof(v.uid).displayName)}</b><small>${icon('volume-2', 12)} em ${esc(findChannel(v.cid)?.ch.name || 'call')}</small></div></div>`),
         ...active.map(f => `<div class="activity-card" data-user="${esc(f)}">${avatarHtml(f, 32, { status: true })}<div><b>${esc(prof(f).displayName)}</b><small>${icon('swords', 12)} ${esc(prof(f).richPresence.game)}</small></div></div>`)].join('')
         : '<p class="muted small">Está tudo quieto. Quando amigos jogarem ou entrarem em call, aparece aqui.</p>'}
     </aside>
   </div>`;
   hydrateIcons(view);
+  tornarTeclavel(view);
   view.querySelectorAll('[data-copy-id]').forEach(b => b.onclick = () => copyText(`#${b.dataset.copyId}`, 'ID copiado.'));
   const db = view.querySelector('#daily-btn');
   if (db) db.onclick = claimDaily;
@@ -224,12 +239,12 @@ async function claimDaily() {
 }
 
 // Adicionar amigo pelo ID, com prévia de quem é antes de enviar
-function addFriendDialog() {
+function addFriendDialog(id = '') {
   let found = null, timer = null;
   openModal({
     title: 'Adicionar amigo', size: 'sm',
     body: `<p class="muted">Digite o ID da pessoa. Ela recebe o pedido na hora.</p>
-      <div class="id-input big"><span>#</span><input id="af-id" inputmode="numeric" maxlength="9" placeholder="ID" autocomplete="off" /></div>
+      <div class="id-input big"><span>#</span><input id="af-id" inputmode="numeric" maxlength="9" placeholder="ID" autocomplete="off" aria-label="ID" value="${esc(id)}" /></div>
       <div id="af-preview" class="af-preview"></div>`,
     onMount: (m) => {
       const inp = m.el.querySelector('#af-id');
@@ -250,8 +265,13 @@ function addFriendDialog() {
         }, 300);
       };
       inp.onkeydown = (e) => { if (e.key === 'Enter') m.el.querySelector('[data-modal-action="1"]').click(); };
+      if (id) inp.oninput();
     },
-    actions: [{ label: 'Cancelar' }, { label: 'Enviar pedido', kind: 'primary', fn: async (m) => (await rpc('friends:request', { id: m.el.querySelector('#af-id').value })).ok }]
+    actions: [{ label: 'Cancelar' }, { label: 'Enviar pedido', kind: 'primary', fn: async (m) => {
+      const res = await rpc('friends:request', { id: m.el.querySelector('#af-id').value });
+      if (res.ok) pedirAvisos();
+      return res.ok;
+    } }]
   });
 }
 
@@ -321,4 +341,5 @@ function renderMembersPanel(panel) {
     </div>`;
   };
   panel.innerHTML = `<div class="panel-scroll members-list">${ordered.map(g => `<div class="members-title"><span>${esc(g.title)}</span><span>${g.list.length}</span></div>${g.list.sort((a, b) => prof(a).displayName.localeCompare(prof(b).displayName)).map(u => row(u, g.off)).join('')}`).join('')}</div>`;
+  tornarTeclavel(panel);
 }
