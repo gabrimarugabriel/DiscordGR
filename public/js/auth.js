@@ -157,7 +157,7 @@ async function resumeSession() {
   resumeInFlight = true;
   let res;
   try {
-    res = await rpc('auth:resume', { token: S.token }, { silent: true });
+    res = await rpc('auth:resume', { token: S.token, perfis: 'aos-poucos' }, { silent: true });
   } catch (e) {
     res = { ok: false, error: String(e && e.message || e) };
   } finally {

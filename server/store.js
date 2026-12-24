@@ -140,7 +140,8 @@ function defaultUserFields() {
     friends: [], incoming: [], outgoing: [], blocked: [], notes: {}, dms: [],
     recoveryCodes: [], totp: null, gr: { tier: 'none', expiresAt: 0, lifetime: false },
     daily: { last: '', streak: 0 },
-    settings: { friendRequests: 'everyone' },
+    settings: { friendRequests: 'everyone', quemFala: 'servidores' },
+    silenciados: {}, // servidor ou conversa -> até quando (0 = até a pessoa ligar de novo)
     regras: 0, // quando aceitou as regras do servidor de suporte
     profileColors: null,
     ips: [], devices: [], lastSeen: 0, globalMuteUntil: 0, notices: []

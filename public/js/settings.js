@@ -17,7 +17,7 @@ const SETTINGS_TABS = [
 const AJUSTES = [
   ['profile', 'Trocar avatar', 'foto imagem'], ['profile', 'Trocar banner', 'capa'], ['profile', 'Nome de exibição', 'apelido'], ['profile', 'Sobre mim', 'bio'], ['profile', 'Status personalizado', ''], ['profile', 'Cores do cartão', ''],
   ['security', 'Senha', 'trocar password'], ['security', 'Códigos de recuperação', 'esqueci'], ['security', 'Verificação em duas etapas', '2fa totp'], ['security', 'Aparelhos conectados', 'sessões sair'],
-  ['privacy', 'Quem pode te mandar pedido de amizade', ''], ['privacy', 'Bloqueados', ''],
+  ['privacy', 'Quem pode te mandar mensagem', 'estranho conversa particular dm'], ['privacy', 'Quem pode te mandar pedido de amizade', ''], ['privacy', 'Bloqueados', ''],
   ['voice', 'Microfone', 'mic'], ['voice', 'Saída de áudio', 'fone caixa som'], ['voice', 'Teste do microfone', ''], ['voice', 'Supressão de ruído', 'barulho'], ['voice', 'Apertar para falar', 'ptt'], ['voice', 'Volume geral', ''], ['voice', 'Equalizador', ''], ['voice', 'Radar de áudio 3D', ''],
   ['appearance', 'Idioma', 'language lingua inglês espanhol'], ['appearance', 'Tema', 'claro escuro cor modo'], ['appearance', 'Cor de destaque', ''], ['appearance', 'Fonte', 'letra'], ['appearance', 'Tamanho do texto', 'letra grande zoom'], ['appearance', 'Fundo do chat', 'papel de parede'], ['appearance', 'Densidade das mensagens', 'compacto'], ['appearance', 'Estilo das mensagens', 'balões lista'], ['appearance', 'Cantos', ''], ['appearance', 'Efeitos', 'animação movimento'], ['appearance', 'Modo leve', 'lento travando pc fraco'],
   ['notifications', 'Avisos na área de trabalho', ''], ['notifications', 'Som de menção e mensagem direta', 'barulho'], ['notifications', 'Sons da chamada', 'call'], ['notifications', 'Volume dos avisos', ''],
@@ -304,13 +304,20 @@ async function loadSessions() {
 // ---------------- privacidade ----------------
 function settingsPrivacy(box) {
   const fr = S.me.settings?.friendRequests || 'everyone';
+  const fala = S.me.settings?.quemFala || 'servidores';
   box.innerHTML = `<h2>Privacidade</h2>
+    <section class="set-sec"><h3>Quem pode te mandar mensagem</h3>
+      <div class="radio-list">
+        ${[['amigos', 'Só amigos'], ['servidores', 'Amigos e quem está em um servidor comigo']].map(([v, l]) => `<label class="radio"><input type="radio" name="pv-fala" value="${v}" ${fala === v ? 'checked' : ''} /> ${l}</label>`).join('')}
+      </div>
+      <p class="muted small">O servidor de suporte não conta, porque todo mundo está nele. Quem você já respondeu continua podendo falar com você.</p></section>
     <section class="set-sec"><h3>Quem pode te mandar pedido de amizade</h3>
       <div class="radio-list">
         ${[['everyone', 'Qualquer pessoa com seu ID'], ['mutual', 'Só quem está em um servidor em comum'], ['none', 'Ninguém']].map(([v, l]) => `<label class="radio"><input type="radio" name="pv-fr" value="${v}" ${fr === v ? 'checked' : ''} /> ${l}</label>`).join('')}
       </div></section>
     <section class="set-sec"><h3>Bloqueados</h3><p class="muted">${S.me.blocked.length ? `Pessoas bloqueadas: ${S.me.blocked.length}.` : 'Você não bloqueou ninguém.'} <button class="link" id="pv-blocked">Ver lista</button></p></section>`;
   $$('input[name=pv-fr]').forEach(r => r.onchange = () => rpc('profile:update', { friendRequests: r.value }).then(x => x.ok && toast('Preferência salva.')));
+  $$('input[name=pv-fala]').forEach(r => r.onchange = () => rpc('profile:update', { quemFala: r.value }).then(x => x.ok && toast('Preferência salva.')));
   $('#pv-blocked').onclick = () => { settingsModal?.close(); goHome('blocked'); };
 }
 

@@ -852,6 +852,27 @@ function allProfiles() {
   return map;
 }
 
+// Ao entrar vão só as pessoas com quem a conta tem algo a ver. As outras o app pede quando
+// precisa mostrar (profiles:get). App antigo, que não sabe pedir, continua recebendo todas.
+function perfisDe(u) {
+  const ids = new Set([u.id, ...platformAdmins(), ...u.friends, ...u.incoming, ...u.outgoing, ...u.blocked, ...u.dms]);
+  const autores = (id) => { for (const m of (db.messages[id] || []).slice(-PAGE)) { ids.add(m.authorId); if (m.replyTo) ids.add(m.replyTo.authorId); } };
+  for (const g of db.groups) if (g.members.includes(u.id)) { g.members.forEach(m => ids.add(m)); autores(g.id); }
+  for (const s of db.servers) {
+    if (!s.members[u.id] || s.bans.includes(u.id)) continue;
+    // no servidor de suporte está todo mundo: dele vai só quem tem cargo e quem escreveu há pouco
+    for (const [m, cargos] of Object.entries(s.members)) if (s.id !== 'srv-geral' || cargos.length > 1) ids.add(m);
+    for (const c of s.channels) if (c.type !== 'voice' && canViewChannel(s, c, u.id)) autores(c.id);
+  }
+  for (const sala of Object.values(voiceStatesForUser(u.id))) for (const v of sala) ids.add(v.uid);
+  const map = { [SYSTEM_ID]: systemProfile() };
+  for (const id of ids) if (own(db.users, id)) map[id] = publicProfile(db.users[id]);
+  return map;
+}
+
+// silêncios que ainda valem
+const silenciosDe = (u) => Object.fromEntries(Object.entries(u.silenciados || {}).filter(([, ate]) => ate === 0 || ate > now()));
+
 function privateUser(u) {
   return {
     ...publicProfile(u),
@@ -867,6 +888,7 @@ function privateUser(u) {
     dms: u.dms,
     daily: u.daily,
     settings: u.settings,
+    silenciados: silenciosDe(u),
     regras: u.regras || 0,
     profileColors: u.profileColors,
     grInfo: { tier: grTier(u), expiresAt: u.gr.expiresAt, lifetime: !!u.gr.lifetime },
@@ -1185,8 +1207,8 @@ function addAudit(srv, actorId, action) {
   srv.auditLog = srv.auditLog.slice(0, 120);
 }
 
-// main = false deixa de fora o servidor de suporte, onde todo mundo está
-const sharesServer = (a, b, main = true) => db.servers.some(s => (main || s.id !== 'srv-geral') && s.members[a] && s.members[b]);
+// o servidor de suporte não conta: todo mundo está nele
+const sharesServer = (a, b) => db.servers.some(s => s.id !== 'srv-geral' && s.members[a] && s.members[b]);
 
 function addMember(srv, uid) {
   if (srv.members[uid]) return false;
@@ -1224,6 +1246,17 @@ function canRead(uid, ctx) {
 const TICKET_KINDS = ['duvida', 'ajuda', 'reclamacao', 'ideia'];
 const TICKET_STATUS = ['novo', 'analisando', 'feito', 'recusado'];
 
+// Quem ainda não é amigo só escreve se a outra pessoa deixa gente dos mesmos servidores falar com ela,
+// ou se ela já escreveu nesta conversa. A própria mensagem não abre a porta.
+const SEM_AMIZADE = 'Vocês ainda não são amigos. Mande um pedido de amizade para conversar.';
+function podeFalar(uid, other, channelId) {
+  if (isPlatformAdmin(uid) || db.users[uid].friends.includes(other)) return true;
+  if (db.users[other].settings?.quemFala !== 'amigos' && sharesServer(uid, other)) return true;
+  return (db.messages[channelId] || []).some(m => m.authorId === other && !m.isSystem);
+}
+// o app usa a marca para oferecer o pedido de amizade no lugar de só mostrar o erro
+const recusa = (error) => ({ ok: false, error, ...(error === SEM_AMIZADE && { precisaAmizade: true }) });
+
 function writeError(uid, ctx) {
   if (!canRead(uid, ctx)) return 'Você não tem acesso a este canal.';
   const mu = db.users[uid]?.globalMuteUntil || 0;
@@ -1239,7 +1272,7 @@ function writeError(uid, ctx) {
     const me = db.users[uid], them = db.users[other];
     if (me.blocked.includes(other)) return 'Você bloqueou esta pessoa. Desbloqueie para conversar.';
     if (them.blocked.includes(uid)) return 'Não é possível enviar mensagens para esta pessoa.';
-    if (!me.friends.includes(other) && !sharesServer(uid, other)) return 'Vocês precisam ser amigos ou estar no mesmo servidor.';
+    if (!podeFalar(uid, other, ctx.id)) return SEM_AMIZADE;
   }
   return null;
 }
@@ -1303,13 +1336,15 @@ function leituraDe(u) {
 function naoLidas(u, ctx) {
   const lidos = leituraDe(u), desde = Math.max(lidos.canais[ctx.id] || 0, lidos.desde);
   const list = db.messages[ctx.id] || [];
-  const r = { count: 0, mention: 0, primeira: null };
+  const r = { count: 0, mention: 0, direta: 0, primeira: null };
   for (let i = list.length - 1; i >= 0 && list[i].createdAt > desde && r.count < 500; i--) {
     const m = list[i];
     if ((m.authorId === u.id && !m.isBot && !m.isSystem) || u.blocked.includes(m.authorId)) continue;
     r.count++;
     r.primeira = m.id;
-    if (ctx.kind === 'dm' || m.replyTo?.authorId === u.id || m.content?.includes(`<@${u.id}>`) || /(^|[^\w])@(everyone|here)\b/.test(m.content || '')) r.mention++;
+    const direta = !!m.content?.includes(`<@${u.id}>`); // a única que aparece num canal silenciado
+    if (direta) r.direta++;
+    if (ctx.kind === 'dm' || m.replyTo?.authorId === u.id || direta || /(^|[^\w])@(everyone|here)\b/.test(m.content || '')) r.mention++;
   }
   return r;
 }
@@ -1335,7 +1370,7 @@ function todasNaoLidas(u) {
     const ctx = resolveChannel(id);
     if (!canRead(u.id, ctx)) continue;
     const r = naoLidas(u, ctx);
-    if (r.count) out.push({ channelId: id, count: r.count, mention: r.mention, serverId: ctx.srv?.id || null });
+    if (r.count) out.push({ channelId: id, count: r.count, mention: r.mention, direta: r.direta, serverId: ctx.srv?.id || null });
   }
   return out;
 }
@@ -1580,7 +1615,7 @@ io.on('connection', (socket) => {
     return token;
   }
 
-  function attach(uid, sessionKey) {
+  function attach(uid, sessionKey, { todos = true } = {}) {
     if (socket.data.uid !== uid) {
       socket.data.uid = uid;
       socket.join([`user:${uid}`, 'contas']);
@@ -1618,7 +1653,7 @@ io.on('connection', (socket) => {
       announcement: db.meta.announcement,
       notices,
       me: privateUser(db.users[uid]),
-      profiles: allProfiles(),
+      profiles: todos ? allProfiles() : perfisDe(u),
       servers: serversFor(uid),
       groups: db.groups.filter(g => g.members.includes(uid)),
       voiceStates: voiceStatesForUser(uid),
@@ -1842,7 +1877,7 @@ io.on('connection', (socket) => {
     s.shell = shellVersion;
     s.expiresAt = now() + SESSION_TTL;
     s.device = ua;
-    return ok(attach(s.uid, key));
+    return ok(attach(s.uid, key, { todos: data.perfis !== 'aos-poucos' }));
   }, { auth: false, limit: 10 });
 
   on('auth:logout', () => {
@@ -1958,6 +1993,7 @@ io.on('connection', (socket) => {
       me.richPresence = game ? { game, startedAt: me.richPresence?.game === game ? me.richPresence.startedAt : now() } : null;
     }
     if (data.friendRequests !== undefined && ['everyone', 'mutual', 'none'].includes(data.friendRequests)) me.settings.friendRequests = data.friendRequests;
+    if (data.quemFala !== undefined && ['amigos', 'servidores'].includes(data.quemFala)) me.settings.quemFala = data.quemFala;
     if (data.profileColors !== undefined) {
       if (data.profileColors === null) me.profileColors = null;
       else if (tierInfo(me).customTheme && Array.isArray(data.profileColors) && data.profileColors.length === 2 && data.profileColors.every(isHex)) me.profileColors = data.profileColors;
@@ -2009,6 +2045,29 @@ io.on('connection', (socket) => {
     return ok({ added, streak: me.daily.streak });
   }, { limit: 5, flush: true });
 
+  // perfis que não vieram ao entrar
+  on('profiles:get', (data) => {
+    const profiles = {};
+    for (const id of Array.isArray(data.ids) ? data.ids.slice(0, 500) : []) if (own(db.users, id)) profiles[id] = publicProfile(db.users[id]);
+    return ok({ profiles });
+  }, { limit: 30 });
+
+  // silenciar um servidor, canal, conversa ou grupo: 1 h, 8 h, 0 = até ligar de novo, null = voltar a avisar
+  on('mute:set', (data, me) => {
+    const alvo = str(data.alvo, 120), srv = findServer(alvo);
+    if (srv ? !srv.members[me.id] : !canRead(me.id, resolveChannel(alvo))) return fail('Conversa não encontrada.');
+    if (![60, 480, 0, null].includes(data.minutos)) return fail('Tempo inválido.');
+    const atuais = silenciosDe(me);
+    delete atuais[alvo];
+    if (data.minutos !== null) {
+      if (Object.keys(atuais).length >= 200) return fail('Você já silenciou 200 conversas. Ligue os avisos de alguma antes.');
+      atuais[alvo] = data.minutos ? now() + data.minutos * 60000 : 0;
+    }
+    me.silenciados = atuais;
+    scheduleSave();
+    pushMe(me.id);
+  });
+
   // ---------------- AMIGOS (por ID) ----------------
   on('friends:lookup', (data, me) => {
     const id = parseId(data.id);
@@ -2040,10 +2099,11 @@ io.on('connection', (socket) => {
     if (target.blocked.includes(me.id)) return fail('Não foi possível enviar o pedido.');
     if (me.incoming.includes(id)) return acceptFriend(me, id); // ela já tinha pedido: vira amizade
     if (target.settings.friendRequests === 'none') return fail('Esta pessoa não está aceitando pedidos de amizade.');
-    if (target.settings.friendRequests === 'mutual' && !sharesServer(me.id, id, false)) return fail('Esta pessoa só aceita pedidos de quem está em um servidor em comum.');
+    if (target.settings.friendRequests === 'mutual' && !sharesServer(me.id, id)) return fail('Esta pessoa só aceita pedidos de quem está em um servidor em comum.');
     if (me.outgoing.includes(id)) return fail('Pedido já enviado. Aguarde a resposta.');
     if (me.outgoing.length >= 100) return fail('Você tem pedidos pendentes demais.');
     if (!cooldown(`pedido:${me.id}:${id}`, 30000)) return fail('Espere um pouco para pedir de novo a esta pessoa.');
+    if (!cota(`pedidos:${me.id}`, 20, 86400000)) return fail('Você já mandou 20 pedidos hoje. Tente de novo amanhã.');
     me.outgoing.push(id);
     target.incoming.push(me.id);
     scheduleSave();
@@ -2103,7 +2163,7 @@ io.on('connection', (socket) => {
     if (!id || !db.users[id] || id === me.id) return fail('Usuário inválido.');
     const channelId = 'dm:' + [me.id, id].sort((a, b) => a - b).join(':');
     const err = writeError(me.id, resolveChannel(channelId));
-    if (err && !(db.messages[channelId] || []).length) return fail(err);
+    if (err && !(db.messages[channelId] || []).length) return recusa(err);
     if (!me.dms.includes(id)) { me.dms.unshift(id); scheduleSave(); pushMe(me.id); }
     return ok({ channelId });
   });
@@ -2272,7 +2332,7 @@ io.on('connection', (socket) => {
     if (replay) return ok({ id: replay.id, duplicate: true });
     const ctx = resolveChannel(data.channelId);
     const err = writeError(me.id, ctx);
-    if (err) return fail(err);
+    if (err) return recusa(err);
     const limits = tierInfo(me);
     let content = str(data.content, limits.messageLength + 10).trim();
     if (content.length > limits.messageLength) return fail(`Mensagem longa demais (máx. ${limits.messageLength} caracteres).`);
@@ -2328,7 +2388,7 @@ io.on('connection', (socket) => {
     if (!orig) return fail('Mensagem original não encontrada.');
     const dst = resolveChannel(data.toChannelId);
     const err = writeError(me.id, dst) || slowmodeError(dst, me) || textQuota(me.id, (orig.content || '').length);
-    if (err) return fail(err);
+    if (err) return recusa(err);
     const authorName = orig.isBot ? orig.botName : (db.users[orig.authorId]?.displayName || 'Alguém');
     const msg = {
       id: msgId(), channelId: dst.id, authorId: me.id, content: cleanMentions(dst, me, orig.content || ''), replyTo: null,
@@ -2354,7 +2414,7 @@ io.on('connection', (socket) => {
     const { ctx, msg } = msgContext(data, me);
     if (!msg || msg.authorId !== me.id || msg.isSystem || msg.isBot) return fail('Você só pode editar suas mensagens.');
     const err = writeError(me.id, ctx); // castigo e silêncio também valem para editar
-    if (err) return fail(err);
+    if (err) return recusa(err);
     const content = cleanMentions(ctx, me, str(data.content, tierInfo(me).messageLength).trim());
     if (!content && !msg.attachments?.length) return fail('A mensagem não pode ficar vazia.');
     if (ehFigurinha(msg.content)) return fail('Figurinhas não podem ser editadas.');
@@ -2413,7 +2473,7 @@ io.on('connection', (socket) => {
     const { ctx, msg } = msgContext(data, me);
     if (!msg) return fail('Mensagem não encontrada.');
     const err = writeError(me.id, ctx);
-    if (err) return fail(err);
+    if (err) return recusa(err);
     const content = cleanMentions(ctx, me, str(data.content, 2000).trim());
     if (!content) return fail('Resposta vazia.');
     if (figurinhaRuim(content)) return fail('Esta figurinha não existe.');
