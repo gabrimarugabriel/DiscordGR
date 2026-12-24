@@ -308,6 +308,8 @@ async function settingsVoice(box) {
   if (!$('#v-mic')) return;
   fill($('#v-mic'), 'audioinput', safeGet('dgr_mic'), 'Microfone');
   fill($('#v-spk'), 'audiooutput', safeGet('dgr_speaker'), 'Saída');
+  // no iPhone quem escolhe a saída é o sistema
+  if (!('setSinkId' in (window.AudioContext || window.webkitAudioContext || {}).prototype)) { $('#v-spk').innerHTML = '<option>Escolhida pelo sistema</option>'; $('#v-spk').disabled = true; }
   $('#v-mic').onchange = (e) => { switchMic(e.target.value); toast('Microfone trocado.'); };
   $('#v-spk').onchange = (e) => { safeSet('dgr_speaker', e.target.value); audioEngine.setOutputDevice(e.target.value); toast('Saída de áudio trocada.'); };
   $('#v-ns').onchange = (e) => { setNoiseSuppression(e.target.checked); renderVoicePanel(); };

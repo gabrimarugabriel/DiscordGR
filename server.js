@@ -501,7 +501,7 @@ try {
 // ====================== ESTADO EM MEMÓRIA ======================
 const presence = new Map();       // uid -> Set(socketId)
 const idleUsers = new Set();      // ausentes automaticamente
-const voiceRooms = new Map();     // channelId -> Map(socketId -> {uid, muted, deafened, streaming, streamId})
+const voiceRooms = new Map();     // channelId -> Map(socketId -> {uid, muted, deafened, streaming, streamId}); ligação privada usa o id da conversa
 const cooldowns = new Map();
 const loginAttempts = new Map();  // chave -> {fails, until}
 const expiredTickets = new Map(); // ticket -> {uid, exp}
@@ -1126,10 +1126,11 @@ function voiceStateList(channelId) {
 
 function broadcastVoice(channelId) {
   const ctx = resolveChannel(channelId);
-  if (ctx && ctx.kind === 'server') deliver(ctx, 'voice:state', { channelId, serverId: ctx.srv.id, users: voiceStateList(channelId) });
+  if (ctx) deliver(ctx, 'voice:state', { channelId, serverId: ctx.srv?.id || null, users: voiceStateList(channelId) });
 }
 
-function leaveVoice(socket) {
+// caiu = a conexão se perdeu (ou o aparelho está voltando): numa ligação privada isso não desliga na hora
+function leaveVoice(socket, { caiu = false } = {}) {
   for (const [channelId, room] of voiceRooms) {
     if (!room.has(socket.id)) continue;
     room.delete(socket.id);
@@ -1138,7 +1139,56 @@ function leaveVoice(socket) {
     socket.emit('voice:left', { channelId });
     if (room.size === 0) voiceRooms.delete(channelId);
     broadcastVoice(channelId);
+    const lig = channelId.startsWith('dm:') && ligacaoAtiva(channelId);
+    if (lig) { if (caiu) esperarVolta(lig); else encerrarLigacao(lig, 'fim'); }
   }
+}
+
+// ---------- ligações privadas (entre dois amigos) ----------
+// tocando -> ativa -> apagada. O som usa a mesma sala de voz dos servidores, com o id da conversa (dm:a:b).
+// Os tempos só mudam nos testes.
+const TOQUE_MS = (Number(process.env.NITEGR_TOQUE_S) || 30) * 1000;
+const QUEDA_MS = (Number(process.env.NITEGR_QUEDA_S) || 25) * 1000;
+const ligacoes = new Map();       // id -> {id, de, para, sidDe, canal, ativa, desde, timer}
+const insistencia = new Map();    // "de>para" -> horários das ligações não atendidas
+const ligacaoDe = (uid) => Array.from(ligacoes.values()).find(l => l.de === uid || l.para === uid) || null;
+const ligacaoAtiva = (canal) => Array.from(ligacoes.values()).find(l => l.canal === canal && l.ativa) || null;
+const ligacaoPublica = (l) => ({ id: l.id, de: l.de, para: l.para, canal: l.canal, restam: Math.max(0, l.ate - now()) });
+
+function avisoDeLigacao(l, texto) {
+  for (const [uid, outro] of [[l.de, l.para], [l.para, l.de]]) {
+    const u = db.users[uid];
+    if (u && u.dms[0] !== outro) { u.dms = [outro, ...u.dms.filter(x => x !== outro)].slice(0, 100); pushMe(uid); }
+  }
+  systemMessage(resolveChannel(l.canal), texto);
+  trimChannel(l.canal);
+  scheduleSave();
+}
+function contarInsistencia(l) {
+  const chave = `${l.de}>${l.para}`;
+  insistencia.set(chave, [...(insistencia.get(chave) || []), now()].slice(-5));
+}
+function ligacaoPerdida(l) {
+  contarInsistencia(l);
+  avisoDeLigacao(l, `Ligação perdida de **${db.users[l.de]?.displayName || 'alguém'}**.`);
+}
+
+// motivo: fim, recusada, cancelada, sem-resposta, caiu
+function encerrarLigacao(l, motivo) {
+  if (!ligacoes.delete(l.id)) return;
+  clearTimeout(l.timer);
+  for (const sid of Array.from(voiceRooms.get(l.canal)?.keys() || [])) { const s = io.sockets.sockets.get(sid); if (s) leaveVoice(s); }
+  for (const uid of [l.de, l.para]) emitToUser(uid, 'call:end', { id: l.id, motivo });
+  if (l.desde) {
+    const min = Math.round((now() - l.desde) / 60000);
+    avisoDeLigacao(l, min < 1 ? 'Ligação encerrada. Durou menos de um minuto.' : min === 1 ? 'Ligação encerrada. Durou 1 minuto.' : `Ligação encerrada. Durou ${min} minutos.`);
+  } else if (motivo === 'cancelada' || motivo === 'sem-resposta') ligacaoPerdida(l);
+  else if (motivo === 'recusada') contarInsistencia(l);
+}
+// Quem caiu tem um tempo para voltar; se não voltar, a ligação acaba para os dois.
+function esperarVolta(l) {
+  clearTimeout(l.timer);
+  l.timer = setTimeout(() => { if ((voiceRooms.get(l.canal)?.size || 0) < 2) encerrarLigacao(l, 'caiu'); }, QUEDA_MS);
 }
 
 function voiceRoomOf(socketId) {
@@ -1150,7 +1200,7 @@ function voiceStatesForUser(uid) {
   const out = {};
   for (const channelId of voiceRooms.keys()) {
     const ctx = resolveChannel(channelId);
-    if (ctx && ctx.kind === 'server' && canViewChannel(ctx.srv, ctx.ch, uid)) out[channelId] = voiceStateList(channelId);
+    if (ctx && (ctx.kind === 'server' ? canViewChannel(ctx.srv, ctx.ch, uid) : ctx.members.includes(uid))) out[channelId] = voiceStateList(channelId);
   }
   return out;
 }
@@ -1270,6 +1320,8 @@ io.on('connection', (socket) => {
       notices.push({ text: 'Saiu o NiteGR novo para Windows. Baixe em Configurações › Sobre. Seu app atual continua funcionando.', from: 'NiteGR', createdAt: now() });
     }
     scheduleSave();
+    // quem abre o app enquanto alguém liga ainda pode atender
+    setTimeout(() => { const l = ligacaoDe(uid); if (l && !l.ativa && l.para === uid && u.status !== 'dnd') socket.emit('call:incoming', ligacaoPublica(l)); }, 400);
     return {
       appVersion: APP_VERSION,
       release: VERSION,
@@ -1703,6 +1755,8 @@ io.on('connection', (socket) => {
       other.incoming = other.incoming.filter(x => x !== me.id);
       other.outgoing = other.outgoing.filter(x => x !== me.id);
       pushMe(id);
+      const lig = ligacaoDe(me.id);
+      if (lig && [lig.de, lig.para].includes(id)) encerrarLigacao(lig, 'fim');
     }
     scheduleSave();
     pushMe(me.id);
@@ -2552,20 +2606,30 @@ io.on('connection', (socket) => {
   // ---------------- VOZ E WEBRTC ----------------
   on('voice:join', (data, me) => {
     const ctx = resolveChannel(data.channelId);
-    if (!ctx || ctx.kind !== 'server' || ctx.ch.type !== 'voice') return fail('Sala de voz não encontrada.');
-    if (!canViewChannel(ctx.srv, ctx.ch, me.id) || !hasPerm(ctx.srv, me.id, 'CONNECT_VOICE')) return fail('Sem permissão para entrar nesta sala.');
-    if (isTimedOut(ctx.srv, me.id)) return fail('Você está de castigo neste servidor.');
+    // conversa privada só vira sala de voz depois que os dois aceitaram a ligação
+    const lig = ctx?.kind === 'dm' && ctx.members.includes(me.id) ? ligacaoAtiva(ctx.id) : null;
+    if (!lig) {
+      if (!ctx || ctx.kind !== 'server' || ctx.ch.type !== 'voice') return fail(ctx?.kind === 'dm' ? 'Essa ligação já terminou.' : 'Sala de voz não encontrada.');
+      if (!canViewChannel(ctx.srv, ctx.ch, me.id) || !hasPerm(ctx.srv, me.id, 'CONNECT_VOICE')) return fail('Sem permissão para entrar nesta sala.');
+      if (isTimedOut(ctx.srv, me.id)) return fail('Você está de castigo neste servidor.');
+    }
+    // Um aparelho fica em uma sala só. Quando a internet pisca, a conexão velha ainda está na sala: ela sai aqui.
+    // Na ligação privada vale para a pessoa inteira, porque só cabem dois.
+    const velhas = Array.from(voiceRooms).flatMap(([id, room]) => Array.from(room).filter(([sid, st]) => sid !== socket.id && st.uid === me.id
+      && ((socket.data.device && io.sockets.sockets.get(sid)?.data.device === socket.data.device) || (lig && id === ctx.id))).map(([sid]) => [id, sid]));
+    for (const [id, sid] of velhas) { const s = io.sockets.sockets.get(sid); if (s) leaveVoice(s, { caiu: id === ctx.id }); }
     const target = voiceRooms.get(ctx.id);
     if (target && target.size >= 25 && !target.has(socket.id)) return fail('Esta sala está cheia (máx. 25).');
-    leaveVoice(socket);
+    leaveVoice(socket, { caiu: !!target?.has(socket.id) });
     if (!voiceRooms.has(ctx.id)) voiceRooms.set(ctx.id, new Map());
     const room = voiceRooms.get(ctx.id);
     const peers = Array.from(room.entries()).map(([socketId, s]) => ({ socketId, uid: s.uid, streaming: s.streaming, streamId: s.streamId }));
     room.set(socket.id, { uid: me.id, muted: !!data.muted, deafened: !!data.deafened, streaming: false, streamId: null });
     socket.join(`voice:${ctx.id}`);
-    socket.to(`voice:${ctx.id}`).emit('voice:peer-joined', { socketId: socket.id, uid: me.id });
+    socket.to(`voice:${ctx.id}`).emit('voice:peer-joined', { socketId: socket.id, uid: me.id, channelId: ctx.id });
     broadcastVoice(ctx.id);
-    return ok({ channelId: ctx.id, serverId: ctx.srv.id, peers, canStream: hasPerm(ctx.srv, me.id, 'STREAM_SCREEN') });
+    if (lig && room.size === 2) { clearTimeout(lig.timer); lig.desde ||= now(); }
+    return ok({ channelId: ctx.id, serverId: ctx.srv?.id || null, peers, canStream: !!lig || hasPerm(ctx.srv, me.id, 'STREAM_SCREEN'), segundos: lig?.desde ? Math.round((now() - lig.desde) / 1000) : 0 });
   }, { limit: 10 });
 
   on('voice:leave', () => leaveVoice(socket));
@@ -2578,7 +2642,7 @@ io.on('connection', (socket) => {
     if (data.deafened !== undefined) st.deafened = !!data.deafened;
     if (data.streaming !== undefined) {
       const ctx = resolveChannel(vr.channelId);
-      if (data.streaming && !hasPerm(ctx.srv, me.id, 'STREAM_SCREEN')) return fail('Sem permissão para transmitir a tela aqui.');
+      if (data.streaming && (!ctx || (ctx.kind === 'server' && !hasPerm(ctx.srv, me.id, 'STREAM_SCREEN')))) return fail('Sem permissão para transmitir a tela aqui.');
       // Clientes novos informam a qualidade; clientes antigos não enviam nada e seguem funcionando.
       if (data.streaming && data.quality) {
         const lim = tierInfo(me).stream || {};
@@ -2606,12 +2670,59 @@ io.on('connection', (socket) => {
     io.to(`voice:${vr.channelId}`).emit('voice:play-sound', { soundId, uid: me.id });
   }, { limit: 10 });
 
+  // ---------------- LIGAÇÕES PRIVADAS ----------------
+  on('call:start', (data, me) => {
+    const id = parseId(data.id);
+    const alvo = id && db.users[id];
+    if (!alvo || id === me.id) return fail('Usuário inválido.');
+    if (me.blocked.includes(id)) return fail('Você bloqueou esta pessoa. Desbloqueie para ligar.');
+    if (alvo.blocked.includes(me.id) || !me.friends.includes(id)) return fail('Só dá para ligar para quem é seu amigo.');
+    if ((me.globalMuteUntil || 0) > now()) return fail('Você foi silenciado pela equipe do NiteGR e não pode ligar agora.');
+    const minha = ligacaoDe(me.id);
+    // os dois ligaram ao mesmo tempo: vira uma ligação só, já atendida
+    if (minha && !minha.ativa && minha.de === id) return atender(minha, me);
+    if (minha) return fail('Você já está em uma ligação.');
+    const seguidas = (insistencia.get(`${me.id}>${id}`) || []).filter(t => now() - t < 5 * 60000);
+    if (seguidas.length >= 5) return fail('Você já ligou várias vezes. Espere alguns minutos antes de tentar de novo.');
+    const canal = 'dm:' + [me.id, id].sort((a, b) => a - b).join(':');
+    const l = { id: store.newId('lig'), de: me.id, para: id, sidDe: socket.id, canal, ativa: false, desde: 0, ate: now() + TOQUE_MS, timer: null };
+    if (ligacaoDe(id)) { ligacaoPerdida(l); return ok({ motivo: 'ocupado', canal }); }
+    if (alvo.status === 'dnd') { ligacaoPerdida(l); return ok({ motivo: 'nao-perturbe', canal }); }
+    // Offline e invisível tocam do mesmo jeito: assim a ligação não entrega quem está invisível.
+    ligacoes.set(l.id, l);
+    l.timer = setTimeout(() => encerrarLigacao(l, 'sem-resposta'), TOQUE_MS);
+    emitToUser(id, 'call:incoming', ligacaoPublica(l));
+    return ok({ ligacao: ligacaoPublica(l) });
+  }, { limit: 8 });
+
+  function atender(l, me) {
+    l.ativa = true;
+    insistencia.delete(`${l.de}>${l.para}`);
+    esperarVolta(l); // os dois têm esse tempo para entrar na sala
+    // o toque para nos outros aparelhos de quem atendeu
+    socket.to(`user:${me.id}`).emit('call:end', { id: l.id, motivo: 'outro-aparelho' });
+    io.to(l.sidDe).emit('call:accepted', { id: l.id, canal: l.canal });
+    return ok({ ligacao: ligacaoPublica(l), atendida: true });
+  }
+  on('call:accept', (data, me) => {
+    const l = ligacoes.get(str(data.id, 60));
+    if (!l || l.para !== me.id || l.ativa) return fail('Essa ligação já terminou.');
+    return atender(l, me);
+  });
+
+  // recusar, cancelar enquanto toca ou desligar
+  on('call:hangup', (data, me) => {
+    const l = ligacoes.get(str(data.id, 60));
+    if (!l || ![l.de, l.para].includes(me.id)) return ok();
+    encerrarLigacao(l, l.ativa ? 'fim' : l.para === me.id ? 'recusada' : 'cancelada');
+  });
+
   on('webrtc:signal', (data) => {
     const vr = voiceRoomOf(socket.id);
     const to = str(data.to, 40);
     if (!vr || !vr.room.has(to) || to === socket.id) return;
     const payload = { from: socket.id };
-    if (data.description && typeof data.description === 'object') payload.description = { type: str(data.description.type, 10), sdp: str(data.description.sdp, 200000) };
+    if (data.description && ['offer', 'answer'].includes(data.description.type)) payload.description = { type: str(data.description.type, 10), sdp: str(data.description.sdp, 200000) };
     if (data.candidate && typeof data.candidate === 'object') {
       const c = data.candidate;
       payload.candidate = { candidate: str(c.candidate, 1000), sdpMid: c.sdpMid == null ? null : str(c.sdpMid, 40), sdpMLineIndex: Number.isInteger(c.sdpMLineIndex) ? c.sdpMLineIndex : null, usernameFragment: c.usernameFragment == null ? undefined : str(c.usernameFragment, 300) };
@@ -3143,8 +3254,10 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
-    leaveVoice(socket);
+    leaveVoice(socket, { caiu: true });
     const uid = socket.data.uid;
+    const lig = uid && ligacaoDe(uid);
+    if (lig && !lig.ativa && lig.sidDe === socket.id) encerrarLigacao(lig, 'cancelada');
     if (!uid || !presence.has(uid)) return;
     presence.get(uid).delete(socket.id);
     if (presence.get(uid).size === 0) {
