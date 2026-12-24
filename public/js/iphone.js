@@ -119,6 +119,14 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     togglePanel(channelContextInfo()?.kind === 'dm' ? 'profile' : 'members');
   });
 
+  // as abas do painel ADM não cabem na tela: a escolhida vem para o meio
+  const painelAdm = renderAdmin;
+  renderAdmin = function (...a) {
+    const r = painelAdm(...a), aba = $('.adm-tab.active'), faixa = aba?.parentElement;
+    if (faixa) faixa.scrollLeft = aba.offsetLeft - (faixa.clientWidth - aba.offsetWidth) / 2;
+    return r;
+  };
+
   // ---------- painéis (membros, busca, fixadas, tópico) ocupam a tela toda ----------
   const painel = renderSidePanel;
   let painelAberto = null;
@@ -573,7 +581,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
   let corDoRelogio = '';
   function pintarRelogio() {
     const auth = $('#auth');
-    const topo = !auth.classList.contains('hidden') ? auth : html.classList.contains('call-aberta') ? call
+    const topo = !auth.classList.contains('hidden') ? $('.auth-art') : html.classList.contains('call-aberta') ? call
       : S.panel && !$('#side-panel').classList.contains('hidden') ? $('#side-panel') : html.dataset.tela === 'lista' ? $('.rail') : principal;
     const [r, gr, b] = (getComputedStyle(topo).backgroundColor.match(/[\d.]+/g) || [0, 0, 0]).map(Number);
     // folhas e janelas escurecem o que está atrás do relógio

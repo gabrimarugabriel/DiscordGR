@@ -193,6 +193,13 @@ html.iphone .pc-actions :is(.btn, .ghost-icon) { min-height: 46px; min-width: 46
 html.iphone .round-btn { min-width: 44px; min-height: 44px; }
 html.iphone .friend-row { min-height: 62px; }
 
+/* membros do servidor: nome e "…" na mesma linha, cargos embaixo */
+html.iphone .mm-row { grid-template-columns: minmax(0, 1fr) 44px; }
+html.iphone .mm-row .mm-roles { grid-area: 2 / 1 / 3 / 3; gap: 8px; }
+html.iphone .mm-row > :last-child { grid-area: 1 / 2; }
+html.iphone .role-chip.toggle { min-height: 44px; padding: 3px 14px; }
+html.iphone .adm-card > header h3 { flex: 1 1 60%; }
+
 /* ----- janelas ----- */
 html.iphone .modal-backdrop { inset: var(--topo) 0 auto; height: var(--alt); padding: calc(var(--cima) + 10px) 0 0; grid-template-rows: minmax(0, 1fr); place-items: end center; }
 html.iphone .modal:not(.lightbox) { width: 100%; max-width: 640px; max-height: 100%; padding-bottom: var(--baixo); border-radius: 22px 22px 0 0; outline: none; transition: transform .22s var(--mola); animation: folha-sobe .3s var(--mola); }
@@ -296,7 +303,13 @@ html.iphone .lig-acoes .round-btn { width: 72px; height: 72px; }
 
 /* ----- entrada ----- */
 html.iphone .auth { top: var(--topo); bottom: auto; height: var(--alt); padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
-html.iphone .auth-panel { padding: calc(var(--cima) + 22px) 24px calc(var(--baixo) + 24px); overscroll-behavior: contain; }
+html.iphone .auth { grid-template-rows: auto minmax(0, 1fr); }
+/* só as duas primeiras fileiras de azulejos da fachada, abaixo do relógio; somem com o teclado */
+html.iphone .auth-art { display: block; height: calc(var(--cima) + 33.33vw); }
+html.iphone .auth-art > svg { inset: var(--cima) 0 auto; height: 100vw; }
+html.iphone.teclado .auth-art { height: var(--cima); }
+html.iphone #auth-idioma { width: auto; max-width: 48%; font-size: 16px !important; }
+html.iphone .auth-panel { width: 100%; max-width: 560px; margin: 0 auto; padding: 22px 24px calc(var(--baixo) + 24px); overscroll-behavior: contain; }
 html.iphone .auth-form h1 { font-size: 2.5rem; }
 html.iphone .auth-links .link { min-height: 44px; }
 html.iphone .auth .ghost-icon { width: 44px; height: 44px; }
@@ -306,6 +319,9 @@ html.iphone .auth .ghost-icon { width: 44px; height: 44px; }
   html.iphone { --abas: calc(46px + var(--baixo) * .5); }
   html.iphone .abas { padding-bottom: calc(var(--baixo) * .5); }
   html.iphone .abas button { flex-direction: row; gap: 7px; }
+  html.iphone .abas .pill-badge { position: static; }
+  html.iphone .auth .auth-art { display: none; }
+  html.iphone .auth-panel { padding-top: calc(var(--cima) + 16px); }
   html.iphone .topbar, html.iphone .panel-head { height: 48px; }
   html.iphone .topbar:has(.tabs) { height: 48px; flex-wrap: nowrap; }
   html.iphone .topbar .tb-title:has(+ .tabs) { flex: 1 1 auto; height: auto; }
@@ -321,4 +337,7 @@ html.iphone .auth .ghost-icon { width: 44px; height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   html.iphone :is(.main, .abas, .menu, .popover, .modal, .side-panel, .msg, .tela-call, .settings-content, .fundo-folha) { transition: none !important; animation: none !important; }
+}
+@media (max-height: 700px) {
+  html.iphone .auth-art { height: calc(var(--cima) + 16.67vw); }
 }
