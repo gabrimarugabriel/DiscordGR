@@ -2,6 +2,8 @@
 // boot-guard.js só marca <html class="iphone"> quando o aparelho é um iPhone.
 if (document.documentElement.classList.contains('iphone')) (() => {
   const html = document.documentElement, app = $('#app'), principal = $('.main');
+  // árabe, persa e urdu leem da direita: voltar e responder trocam de lado junto com a tela
+  const lado = html.dir === 'rtl' ? -1 : 1;
   const TROCA = 280; // tempo da animação entre telas, igual ao do iphone.css
   const semMovimento = matchMedia('(prefers-reduced-motion: reduce)');
   let saindo = 0;
@@ -168,7 +170,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     if (semMovimento.matches) return fim();
     document.activeElement?.blur?.();
     el.classList.add('indo');
-    el.style.transform = 'translateX(100%)';
+    el.style.transform = `translateX(${100 * lado}%)`;
     setTimeout(fim, 220);
   }
   // achar uma mensagem na busca ou nas fixadas leva até ela, então o painel sai da frente
@@ -506,6 +508,8 @@ if (document.documentElement.classList.contains('iphone')) (() => {
   }
   function soltar() { if (g) { limparAlvo(g); g = null; } }
 
+  const naBorda = (t) => (lado > 0 ? t.clientX : innerWidth - t.clientX) < 26;
+
   function comecar(e) {
     soltar();
     if (e.touches.length !== 1) return;
@@ -531,7 +535,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
       if (!janela.el.contains(el)) return;
       const topo = el.closest('.modal-head, .set-topo');
       const caixa = janela.el.querySelector('.settings-layout:not(.so-lista)');
-      if (caixa && t.clientX < 26) { g.modo = 'voltar'; g.alvo = caixa.querySelector('.settings-content'); }
+      if (caixa && naBorda(t)) { g.modo = 'voltar'; g.alvo = caixa.querySelector('.settings-content'); }
       else if (topo && janela.dismissable) { g.modo = 'fechar'; g.alvo = janela.el; }
       return;
     }
@@ -539,7 +543,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     if (html.classList.contains('call-aberta')) {
       if (noTopo(el, call)) { g.modo = 'fechar'; g.alvo = call; }
     } else if (html.dataset.tela === 'conversa') {
-      if (t.clientX < 26) { g.modo = 'voltar'; g.alvo = S.panel ? $('#side-panel') : principal; return; }
+      if (naBorda(t)) { g.modo = 'voltar'; g.alvo = S.panel ? $('#side-panel') : principal; return; }
       const linha = el.closest('#messages .msg[data-mid]');
       if (linha && !linha.matches('.system, .blocked, .editing') && !el.closest('audio, video') && !rolaDeLado(el, linha)) { g.modo = 'responder'; g.alvo = linha; }
     }
@@ -562,10 +566,11 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     if (g.segurou) { if (e.cancelable) e.preventDefault(); return; }
     if (e.touches.length !== 1) return soltar();
     const t = e.touches[0], agora = performance.now();
-    g.vx = (t.clientX - g.x - g.dx) / Math.max(1, agora - (g.antes || g.quando));
+    const dx = (t.clientX - g.x) * lado;
+    g.vx = (dx - g.dx) / Math.max(1, agora - (g.antes || g.quando));
     g.vy = (t.clientY - g.y - g.dy) / Math.max(1, agora - (g.antes || g.quando));
     g.antes = agora;
-    g.dx = t.clientX - g.x;
+    g.dx = dx;
     g.dy = t.clientY - g.y;
     const andou = Math.hypot(g.dx, g.dy);
     if (andou > 9) clearTimeout(g.espera);
@@ -583,10 +588,10 @@ if (document.documentElement.classList.contains('iphone')) (() => {
       if (g.modo === 'responder') g.alvo.insertAdjacentHTML('beforeend', `<span class="seta-responder">${icon('reply', 18)}</span>`);
     }
     if (e.cancelable) e.preventDefault(); // o gesto já é nosso: a tela não rola junto
-    if (g.modo === 'voltar') g.alvo.style.transform = `translate3d(${Math.max(0, g.dx)}px, 0, 0)`;
+    if (g.modo === 'voltar') g.alvo.style.transform = `translate3d(${Math.max(0, g.dx) * lado}px, 0, 0)`;
     if (g.modo === 'fechar' || g.modo === 'folha') g.alvo.style.transform = `translate3d(0, ${Math.max(0, g.dy)}px, 0)`;
     if (g.modo === 'responder') {
-      g.alvo.style.transform = `translate3d(${Math.max(-76, Math.min(0, g.dx))}px, 0, 0)`;
+      g.alvo.style.transform = `translate3d(${Math.max(-76, Math.min(0, g.dx)) * lado}px, 0, 0)`;
       g.alvo.classList.toggle('vai-responder', g.dx < -56);
     }
   }
@@ -610,7 +615,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     if (!preso) return;
     if (modo === 'voltar' && passou(dx, vx)) {
       if (alvo.matches('.settings-content')) alvo.closest('.settings-layout').querySelector('.painel-volta').click();
-      else if (alvo.id === 'side-panel') { alvo.style.transform = `translateX(${dx}px)`; void alvo.offsetWidth; fecharPainel(); }
+      else if (alvo.id === 'side-panel') { alvo.style.transform = `translateX(${dx * lado}px)`; void alvo.offsetWidth; fecharPainel(); }
       else voltar();
     }
     if (modo === 'fechar' && passou(dy, vy)) {
