@@ -245,11 +245,11 @@ function toast(text, kind = 'info') {
 
 // ---------- modais ----------
 const modalStack = [];
-function openModal({ title = '', body = '', size = '', actions = [], onMount, onClose, dismissable = true, cls = '' }) {
+function openModal({ title = '', label = title, body = '', size = '', actions = [], onMount, onClose, dismissable = true, cls = '' }) {
   const previousFocus = document.activeElement;
   const wrap = document.createElement('div');
   wrap.className = 'modal-backdrop';
-  wrap.innerHTML = `<div class="modal ${size} ${cls}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+  wrap.innerHTML = `<div class="modal ${size} ${cls}" role="dialog" aria-modal="true" aria-label="${esc(label)}">
       ${title ? `<header class="modal-head"><h2>${esc(title)}</h2>${dismissable ? `<button class="ghost-icon" data-close aria-label="Fechar">${icon('x', 18)}</button>` : ''}</header>` : ''}
       <div class="modal-body">${body}</div>
       ${actions.length ? `<footer class="modal-foot">${actions.map((a, i) => `<button class="btn ${a.kind || ''}" data-modal-action="${i}">${esc(a.label)}</button>`).join('')}</footer>` : ''}
@@ -336,9 +336,10 @@ function openMenu(x, y, items, { header = '' } = {}) {
   closeMenu();
   const el = document.createElement('div');
   el.className = 'menu';
+  el.setAttribute('role', 'menu');
   el.innerHTML = header + items.filter(Boolean).map((it, i) => it === '-' ? '<div class="menu-sep"></div>'
     : it.html ? `<div class="menu-html">${it.html}</div>`
-    : `<button class="menu-item ${it.danger ? 'danger' : ''}" data-i="${i}">${it.icon ? icon(it.icon, 16) : ''}<span>${esc(it.label)}</span>${it.hint ? `<kbd>${esc(it.hint)}</kbd>` : ''}</button>`).join('');
+    : `<button role="menuitem" class="menu-item ${it.danger ? 'danger' : ''}" data-i="${i}">${it.icon ? icon(it.icon, 16) : ''}<span>${esc(it.label)}</span>${it.hint ? `<kbd>${esc(it.hint)}</kbd>` : ''}</button>`).join('');
   document.body.appendChild(el);
   const list = items.filter(Boolean);
   el.querySelectorAll('.menu-item').forEach(b => b.onclick = (e) => { const it = list[Number(b.dataset.i)]; closeMenu(); it.fn?.(e); });
@@ -346,6 +347,15 @@ function openMenu(x, y, items, { header = '' } = {}) {
   el.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
   el.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
   openMenuEl = el;
+  // aberto pelo teclado: o foco entra no menu, as setas andam e Esc devolve o foco
+  const antes = document.activeElement;
+  const pontos = $$('.menu-item', el);
+  el.onkeydown = (e) => {
+    const passo = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (passo) { e.preventDefault(); pontos[(pontos.indexOf(document.activeElement) + passo + pontos.length) % pontos.length]?.focus(); }
+    if (e.key === 'Escape') antes?.focus?.();
+  };
+  if (antes?.matches?.(':focus-visible') && !antes.matches('input, textarea, select')) pontos[0]?.focus();
   return el;
 }
 document.addEventListener('mousedown', (e) => { if (openMenuEl && !openMenuEl.contains(e.target)) closeMenu(); });
