@@ -17,7 +17,9 @@ services:
       - key: NODE_ENV
         value: production
       # ---------------------------------------------------------------
-      # Para manter contas, mensagens e anexos entre deploys/restarts,
+      # No plano grátis o disco é apagado a cada deploy/restart. Antes de publicar,
+      # siga docs/ATUALIZAR-SEM-PERDER.md (baixar o backup e restaurar depois).
+      # Para manter contas, mensagens e anexos sem isso,
       # use um plano pago com disco persistente e descomente abaixo:
       #
       # disk:

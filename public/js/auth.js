@@ -13,6 +13,7 @@ function showAuth() {
   $('#auth').classList.remove('hidden');
   $('#app').classList.add('hidden');
   showAuthForm('login');
+  oferecerRestauracao();
   const idInput = $('#login-id');
   if (idInput && !idInput.value) idInput.value = lastUsedId();
   if (idInput?.value) setTimeout(() => $('#login-password')?.focus(), 30);

@@ -21,6 +21,7 @@ function bootApp(data) {
   checkShellVersion(data.minShell);
   S.announcement = data.announcement;
   renderAnnouncement();
+  lembrarBackup(data.lembreteBackup);
   (data.notices || []).forEach(showNotice);
   S.voiceStates = data.voiceStates || {};
   S.iceServers = data.voice?.iceServers || null;
@@ -435,6 +436,7 @@ function bindSocketEvents(sock) {
   sock.on('support:changed', onSupportChanged);
   sock.on('app:announcement', (a) => { S.announcement = a; renderAnnouncement(); });
   sock.on('app:notice', showNotice);
+  sock.on('app:backup', lembrarBackup);
   sock.on('app:ligacao', receberLigacao);
   sock.on('auth:banned', (ban) => { S.authTerminated = true; voiceHardReset(); showBanScreen(ban); });
   sock.on('admin:flag', ({ text }) => { if (S.me?.isPlatformAdmin) toast(text, 'error'); });

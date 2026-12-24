@@ -14,6 +14,7 @@ const store = require('./server/store');
 const catalog = require('./server/catalog');
 const moderation = require('./server/moderation');
 const pix = require('./server/pix');
+const restauracao = require('./server/restauracao');
 
 const database = require('./server/database');
 
@@ -55,7 +56,9 @@ function bootDatabase() {
   return { db: loaded.db, migrated: loaded.migrated, persist, importedFrom: from, pendingCols };
 }
 
-const { db, migrated, persist, importedFrom, pendingCols } = bootDatabase();
+const boot = bootDatabase();
+const { db, migrated, importedFrom, pendingCols } = boot;
+let persist = boot.persist; // muda quando um backup é restaurado
 
 let saveTimer = null, saveFailing = false, retryTimer = null;
 let lastFullScan = 0;
@@ -147,6 +150,11 @@ const PAGE = 50;
 const BACKUP_HOURS = Math.max(1, Number(env('BACKUP_HORAS')) || 2);
 // Hospedagens que jogam o disco fora no restart: o app avisa o ADM a baixar um backup.
 const EPHEMERAL_HOST = !!(process.env.RENDER || process.env.FLY_APP_NAME || process.env.RAILWAY);
+// Nessas hospedagens só um disco contratado, montado à parte, guarda os dados de verdade.
+// NITEGR_DISCO=fixo ou NITEGR_DISCO=volatil decide na mão.
+const DISCO_VOLATIL = env('DISCO') ? env('DISCO') === 'volatil' : EPHEMERAL_HOST && (() => {
+  try { return fs.statSync(database.DATA_DIR).dev === fs.statSync(ROOT).dev; } catch { return true; }
+})();
 // HTTPS opcional na LAN: NITEGR_HTTPS=1 gera um certificado autoassinado
 const HTTPS_PORT = Number(env('HTTPS_PORTA')) || 3443;
 const HTTPS_ENABLED = env('HTTPS') === '1' || !!(env('TLS_CERT') && env('TLS_KEY'));
@@ -359,11 +367,99 @@ app.get('/api/admin/backup', (req, res) => {
     const file = path.join(persist.backupDir, name);
     if (!fs.existsSync(file)) return res.status(500).json({ error: 'O backup não foi encontrado no disco.' });
     adminLog(u.id, 'Baixou um backup do banco de dados');
-    res.setHeader('Cache-Control', 'no-store');
-    res.download(file, name, { dotfiles: 'allow' }, (err) => { if (err && !res.headersSent) res.status(500).json({ error: 'Falha ao enviar o backup.' }); });
+    // no-transform: sem gzip, a barra de progresso e a conferência do tamanho continuam valendo
+    res.setHeader('Cache-Control', 'no-store, no-transform');
+    // só conta como baixado quando o arquivo saiu inteiro
+    res.on('finish', () => { if (res.statusCode === 200) { db.meta.backupBaixadoEm = now(); scheduleSave(); } });
+    if (req.query.completo === undefined || persist.driver === 'json') {
+      return res.download(file, name, { dotfiles: 'allow' }, (err) => { if (err && !res.headersSent) res.status(500).json({ error: 'Falha ao enviar o backup.' }); });
+    }
+    const pacote = restauracao.montarCompleto(db, file);
+    res.setHeader('Content-Type', 'application/x-tar');
+    res.setHeader('Content-Length', pacote.tamanho);
+    res.setHeader('Content-Disposition', `attachment; filename="${name.replace('nitegr-', 'nitegr-completo-').replace(/-download\.db$/, '.tar')}"`);
+    res.setHeader('X-NiteGR-Anexos', pacote.anexos);
+    res.setHeader('X-NiteGR-Anexos-Fora', pacote.fora);
+    pacote.fluxo.on('error', (e) => { console.error('[backup]', e.message); res.destroy(); });
+    res.on('close', () => pacote.fluxo.destroy());
+    pacote.fluxo.pipe(res);
   } catch (e) {
     if (!res.headersSent) res.status(500).json({ error: 'Não foi possível gerar o backup: ' + e.message });
   }
+});
+
+// ---------- restaurar um backup ----------
+// O lembrete é só para o dono e só em hospedagem que perde o disco.
+const inicioDosDados = () => db.meta.backupBaixadoEm || db.meta.createdAt || 0;
+const lembreteBackup = (uid) => (uid === '1' && DISCO_VOLATIL && now() - inicioDosDados() > 86400000 ? { baixadoEm: db.meta.backupBaixadoEm || 0 } : null);
+setInterval(() => { const l = lembreteBackup('1'); if (l && isOnline('1')) emitToUser('1', 'app:backup', l); }, 3600000).unref();
+
+// Põe um banco já conferido no lugar do atual. Roda de uma vez só, sem nenhum await: ninguém
+// consegue escrever no meio. Se algo falhar, o banco de antes continua em uso.
+function trocarBanco(novo, resumo, { vazio }) {
+  if (!writeNow()) throw new Error('o banco atual não está gravando');
+  const copia = persist.backup('antes-de-restaurar');
+
+  // Sessões: quem estava conectado no dia do backup continua. As de agora saem, porque o mesmo ID
+  // pode ser de outra pessoa. E a sessão que alguém encerrou depois do backup não volta a valer.
+  if (!vazio) for (const [k, s] of Object.entries(novo.sessions)) {
+    const agora = db.users[s.uid];
+    if (agora && agora.createdAt === novo.users[s.uid].createdAt && !db.sessions[k]) delete novo.sessions[k];
+  }
+  if (!Array.isArray(novo.meta.extraAdmins)) novo.meta.extraAdmins = [];
+  novo.meta.backupBaixadoEm = resumo.ultimaAtividade || 0;
+  novo.adminLog.unshift({ id: msgId(), actorId: '1', action: `Restaurou um backup (${resumo.contas} contas, ${resumo.mensagens} mensagens)`, targetId: null, createdAt: now() });
+
+  const bans = novo.platformBans;
+  const pronto = database.writeLoose(novo, {
+    isAdmin: (uid) => isFixedAdmin(uid) || novo.meta.extraAdmins.includes(String(uid)),
+    isBanned: (uid) => bans.some(b => banIsActive(b) && b.account && b.uid === uid)
+  });
+  const abrir = () => { persist = database.createPersistence(persistCtx); return persist.load().db; };
+  let lido;
+  try {
+    persist.swapFile(pronto);
+    lido = store.normalize(abrir());
+    if (Object.keys(lido.users).length !== resumo.contas) throw new Error('o banco novo não abriu com todas as contas');
+  } catch (e) {
+    console.error('[restauração] falhou, voltando ao banco de antes:', e.message);
+    persist.close();
+    // se o arquivo pronto ainda existe, a troca não chegou a acontecer e o banco de antes está no lugar
+    if (!fs.existsSync(pronto)) {
+      for (const ext of ['-wal', '-shm']) fs.rmSync(database.DB_PATH + ext, { force: true });
+      fs.copyFileSync(path.join(persist.backupDir, copia), pronto);
+      fs.renameSync(pronto, database.DB_PATH);
+    }
+    abrir();
+    throw e;
+  }
+
+  // os módulos e as funções guardam a referência de "db": troca o conteúdo, não o objeto
+  for (const k of Object.keys(db)) delete db[k];
+  Object.assign(db, lido, { version: store.DB_VERSION });
+  if (!Array.isArray(db.meta.extraAdmins)) db.meta.extraAdmins = [];
+  for (const m of [presence, voiceRooms, expiredTickets, sendNonces, uploadKeys, uploadWindow]) m.clear();
+  idleUsers.clear();
+  lastFullScan = 0;
+  writeNow();
+
+  // ninguém continua logado com a identidade antiga: o app recarrega e entra de novo sozinho
+  for (const sock of io.sockets.sockets.values()) {
+    sock.data.uid = sock.data.sessionKey = null;
+    for (const sala of sock.rooms) if (sala !== sock.id) sock.leave(sala);
+    sock.emit('app:version', { version: APP_VERSION, force: true });
+  }
+  setTimeout(() => { io.disconnectSockets(true); botNamespace.disconnectSockets(true); }, 400);
+  return { contas: Object.keys(db.users).length, servidores: db.servers.length, mensagens: Object.values(db.messages).reduce((a, l) => a + l.length, 0) };
+}
+restauracao.rotas(app, {
+  usuario: userFromBearer,
+  ip: (req) => normIp(req.ip || req.socket.remoteAddress),
+  contas: () => Object.keys(db.users).length,
+  hashDoDono: () => db.users['1']?.password?.hash,
+  livre: freeDiskBytes,
+  podeRestaurar: () => persist.driver !== 'json',
+  trocar: trocarBanco
 });
 
 // prova guardada pela moderação automática (só ADMs)
@@ -465,7 +561,7 @@ app.get('/api/health', (req, res) => res.json({
   saving: !saveFailing,
   ws: io.engine.clientsCount,
   db: persist.driver || 'json',
-  ephemeral: EPHEMERAL_HOST
+  ephemeral: DISCO_VOLATIL
 }));
 
 app.use((err, req, res, next) => {
@@ -1166,9 +1262,9 @@ function removeFromServerVoice(srv, uid) {
 }
 
 // ====================== BOTS (agora exigem token) ======================
-const BOT_TOKEN = process.env.BOT_TOKEN || db.meta.botToken;
+const botToken = () => process.env.BOT_TOKEN || db.meta.botToken; // muda se um backup for restaurado
 const botNamespace = io.of('/bots');
-botNamespace.use((sock, next) => (sock.handshake.auth?.token === BOT_TOKEN ? next() : next(new Error('Token de bot inválido'))));
+botNamespace.use((sock, next) => (sock.handshake.auth?.token === botToken() ? next() : next(new Error('Token de bot inválido'))));
 botNamespace.on('connection', (botSocket) => {
   const botName = cleanName(botSocket.handshake.auth?.botName || 'Bot', 24) || 'Bot';
   botSocket.on('message:send', (payload) => {
@@ -1287,7 +1383,8 @@ io.on('connection', (socket) => {
       permissions: ALL_PERMISSIONS,
       games: GAMES,
       fileLimitMB: fileLimitMB(u),
-      voice: { iceServers: iceServersFor(u.id) }
+      voice: { iceServers: iceServersFor(u.id) },
+      lembreteBackup: lembreteBackup(uid)
     };
   }
 
@@ -3160,7 +3257,7 @@ function dbInfo() {
   const backups = persist.listBackups();
   let counts = null;
   try { counts = persist.counts(); } catch {}
-  return { driver: persist.driver, path: persist.path, dataDir: persist.dataDir, backupDir: persist.backupDir, backups: backups.length, lastBackup: backups[0] || null, counts, saving: !saveFailing, keepBackups: persist.keepBackups, backupMirror: persist.backupMirror, backupHours: BACKUP_HOURS, ephemeral: EPHEMERAL_HOST };
+  return { driver: persist.driver, path: persist.path, dataDir: persist.dataDir, backupDir: persist.backupDir, backups: backups.length, lastBackup: backups[0] || null, counts, saving: !saveFailing, keepBackups: persist.keepBackups, backupMirror: persist.backupMirror, backupHours: BACKUP_HOURS, ephemeral: DISCO_VOLATIL, baixadoEm: db.meta.backupBaixadoEm || 0 };
 }
 
 // aplica no servidor o que foi mudado direto no arquivo (colunas da tabela "usuarios")
@@ -3250,9 +3347,18 @@ let closing = false;
 function shutdown() {
   if (closing) return;
   closing = true;
-  writeNow();
+  // Última gravação, com varredura completa: pega até o que alguém esqueceu de marcar como mudado.
+  // Disco ocupado por um instante não pode custar as últimas mensagens, por isso tenta de novo.
+  let gravou = false;
+  for (let i = 0; i < 5 && !gravou; i++) {
+    lastFullScan = 0;
+    gravou = writeNow();
+    if (!gravou) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+  }
+  clearTimeout(retryTimer);
   persist.close();
-  process.exit(0);
+  console.log(gravou ? '[banco] Tudo gravado. Servidor desligado.' : '[banco] O servidor desligou sem conseguir gravar as últimas mudanças.');
+  process.exit(gravou ? 0 : 1);
 }
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) { try { process.on(sig, shutdown); } catch {} }
 process.on('exit', () => { if (!closing) { try { persist.save(db); } catch {} } });
@@ -3333,6 +3439,6 @@ server.listen(PORT, '0.0.0.0', () => {
   store.rescueUploads(db).catch(e => console.error('[anexos]', e.message));
   console.log(`Banco de dados (${info.driver}): ${info.path}`);
   if (info.counts) console.log(`  ${info.counts.usuarios} contas, ${info.counts.servidores} servidores, ${info.counts.mensagens} mensagens. Backups em ${info.backupDir}`);
-  console.log(`Token para bots: ${BOT_TOKEN}`);
+  console.log(`Token para bots: ${botToken()}`);
 });
 startHttps();
