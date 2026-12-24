@@ -990,7 +990,7 @@ function renderPinsPanel(panel) {
   const pins = known ? chat.pins.list : currentList().filter(m => m.pinned).reverse();
   panel.innerHTML = `<header class="panel-head">${icon('pin', 18)}<h3>Fixadas</h3><button class="ghost-icon" data-act="pins">${icon('x', 18)}</button></header>
     <div class="panel-scroll">${pins.length ? pins.map(m => `<button class="result" data-jump-to="${esc(m.id)}">${avatarHtml(m.authorId, 28)}<div><div><b>${esc(m.isBot ? m.botName : prof(m.authorId).displayName)}</b> <span class="msg-time">${esc(fmtStamp(m.createdAt))}</span></div><div class="result-text">${renderMarkdown((m.content || '(anexo)').slice(0, 300), mdCtx())}</div></div></button>`).join('')
-      : known ? emptyState('pin', 'Nada fixado', 'Clique com o botão direito numa mensagem e escolha Fixar.') : `<div class="msg-loading">${icon('loader-circle', 22, 'spin')}</div>`}</div>`;
+      : known ? emptyState('pin', 'Nada fixado', document.documentElement.classList.contains('iphone') ? 'Segure uma mensagem e escolha Fixar.' : 'Clique com o botão direito numa mensagem e escolha Fixar.') : `<div class="msg-loading">${icon('loader-circle', 22, 'spin')}</div>`}</div>`;
   panel.querySelectorAll('[data-jump-to]').forEach(b => b.onclick = () => scrollToMessage(b.dataset.jumpTo));
   // a tela só tem as mensagens recentes: a lista completa vem do servidor
   if (!known && !chat.pinsLoading) {

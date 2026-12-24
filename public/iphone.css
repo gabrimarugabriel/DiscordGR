@@ -200,6 +200,9 @@ html.iphone .mm-row > :last-child { grid-area: 1 / 2; }
 html.iphone .role-chip.toggle { min-height: 44px; padding: 3px 14px; }
 html.iphone .adm-card > header h3 { flex: 1 1 60%; }
 
+/* o fundo do painel é o mesmo dos campos: sem isto o campo some */
+html.iphone #side-panel :is(#thread-input, #search-input) { background: var(--bg3); }
+
 /* ----- janelas ----- */
 html.iphone .modal-backdrop { inset: var(--topo) 0 auto; height: var(--alt); padding: calc(var(--cima) + 10px) 0 0; grid-template-rows: minmax(0, 1fr); place-items: end center; }
 html.iphone .modal:not(.lightbox) { width: 100%; max-width: 640px; max-height: 100%; padding-bottom: var(--baixo); border-radius: 22px 22px 0 0; outline: none; transition: transform .22s var(--mola); animation: folha-sobe .3s var(--mola); }
