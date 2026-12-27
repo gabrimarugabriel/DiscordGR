@@ -2,7 +2,11 @@
 // Usa o WebView2 que já vem no Windows, então o app é um único .exe pequeno.
 // A interface vem do servidor. Se a pasta "servidor" estiver ao lado do .exe,
 // o próprio app liga o servidor local (precisa do Node.js 22.13 ou mais novo).
+// Minimizado por um minuto, sem chamada nem nada em andamento, ele fecha o WebView2 inteiro e fica só
+// a janela vazia perguntando ao servidor se chegou algo (veja sono.rs e public/js/economia.js).
 #![windows_subsystem = "windows"]
+
+mod sono;
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -13,15 +17,15 @@ use std::{
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{atomic::{AtomicBool, AtomicU64, Ordering::SeqCst}, Arc, Mutex},
     time::{Duration, Instant},
 };
 use tao::{
     dpi::LogicalSize,
-    event::{Event, WindowEvent},
+    event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
-    platform::windows::{IconExtWindows, WindowBuilderExtWindows},
-    window::{Icon, Theme, WindowBuilder},
+    platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows},
+    window::{Icon, Theme, UserAttentionType, Window, WindowBuilder},
 };
 use windows_sys::Win32::{
     Foundation::{GetLastError, ERROR_ALREADY_EXISTS},
@@ -30,7 +34,7 @@ use windows_sys::Win32::{
 };
 use wry::{
     http::Response, MemoryUsageLevel, NewWindowResponse, PermissionKind, PermissionResponse,
-    WebContext, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows,
+    WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows,
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -39,11 +43,22 @@ const CONNECT_HTML: &str = include_str!("../../shell/connect.html");
 const CONNECT_ORIGIN: &str = "http://nitegr.localhost";
 const CLASS: &str = "NiteGRJanela";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// Uma atualização está sendo baixada: não é hora de fechar a página.
+static BUSY: AtomicBool = AtomicBool::new(false);
 
 enum Msg {
     Load(String),
     Eval(String),
     Restart,
+    /// a página diz se aceita dormir e como a pessoa quer ser avisada (null = não aceita)
+    Allow(Value),
+    /// o servidor respondeu à conferência: (tentativa, hora do servidor)
+    Checked(u64, i64),
+    /// a página guardou tudo e pode ser fechada
+    Sleep(u64),
+    /// chegou algo durante o sono: (sono, mensagens que merecem aviso, alguém está ligando)
+    News(u64, i64, bool),
+    Wake,
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -154,15 +169,18 @@ fn import_old_session(config: &mut Config, server: &str) {
 }
 
 // ---------- servidor ----------
-fn health(server: &str, timeout: u64) -> Option<Value> {
+fn agent(timeout: u64) -> Option<ureq::Agent> {
     let tls = native_tls::TlsConnector::new().ok()?;
-    let agent = ureq::AgentBuilder::new()
-        .tls_connector(Arc::new(tls))
-        .timeout(Duration::from_secs(timeout))
-        .redirects(0)
-        .build();
-    // "localhost" tenta IPv6 antes e pode perder 2 s por tentativa no Windows
-    let server = server.replacen("://localhost", "://127.0.0.1", 1);
+    Some(ureq::AgentBuilder::new().tls_connector(Arc::new(tls)).timeout(Duration::from_secs(timeout)).redirects(0).build())
+}
+
+/// "localhost" tenta IPv6 antes e pode perder 2 s por tentativa no Windows
+fn direct(server: &str) -> String {
+    server.replacen("://localhost", "://127.0.0.1", 1)
+}
+
+fn health(server: &str, timeout: u64) -> Option<Value> {
+    let (agent, server) = (agent(timeout)?, direct(server));
     let text = agent.get(&format!("{server}/api/health")).call().ok()?.into_string().ok()?;
     serde_json::from_str(&text).ok()
 }
@@ -351,13 +369,14 @@ fn connect_page(server: &str, error: Option<&str>) -> String {
     url
 }
 
-fn bridge_script(server: &str, config: &Config) -> String {
+fn bridge_script(server: &str, config: &Config, woke: bool) -> String {
     let info = json!({
         "shellVersion": VERSION,
         "deviceId": device_id(),
         "serverUrl": server,
         "platform": "webview2",
         "captureAudio": "excludeSelf",
+        "acordou": woke,
         "savedSession": {
             "token": config.data["sessions"][server]["token"].as_str().unwrap_or(""),
             "lastId": config.data["sessions"][server]["lastId"].as_str().unwrap_or("")
@@ -376,6 +395,8 @@ fn bridge_script(server: &str, config: &Config) -> String {
     ...{info},
     saveSession: (d) => send('session', d || {{}}),
     update: () => send('update'),
+    podeDormir: (d) => send('pode', d === true ? {{}} : d || null),
+    dormir: (vez) => send('dormir', vez),
     ollama: (chat) => new Promise(r => {{ const id = ++ollamaId; ollamaWait[id] = r; send('ollama', {{ id, chat }}); }}),
     setServerUrl: (u) => send('server', String(u || '')),
     retryConnect: () => new Promise(r => {{ waiting.push(r); send('retry'); }})
@@ -409,8 +430,7 @@ fn handle_ipc(body: &str, server: &str, config: &Arc<Mutex<Config>>, proxy: &Eve
             let _ = proxy.send_event(Msg::Restart);
         }
         Some("update") => {
-            static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            if BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            if BUSY.swap(true, SeqCst) {
                 return;
             }
             let proxy = proxy.clone();
@@ -426,10 +446,16 @@ fn handle_ipc(body: &str, server: &str, config: &Arc<Mutex<Config>>, proxy: &Eve
                     }
                     Err(e) => {
                         tell(json!({ "erro": e }));
-                        BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+                        BUSY.store(false, SeqCst);
                     }
                 }
             });
+        }
+        Some("pode") => {
+            let _ = proxy.send_event(Msg::Allow(msg["data"].clone()));
+        }
+        Some("dormir") => {
+            let _ = proxy.send_event(Msg::Sleep(msg["data"].as_u64().unwrap_or(0)));
         }
         // o Ollama deste computador: a página pede a lista de modelos (chat vazio) ou uma resposta
         Some("ollama") => {
@@ -546,56 +572,66 @@ fn main() {
         args += &format!(" --remote-debugging-port={port}");
     }
 
-    let script = bridge_script(&server, &config);
+    // --motor=OPÇÕES troca as opções do navegador; só nos testes de memória
+    if let Some(custom_args) = arg("motor").filter(|_| custom.is_some()) {
+        args += &format!(" {custom_args}");
+    }
+    let nap = arg("dormir").and_then(|s| s.parse().ok()).filter(|_| custom.is_some()).map_or(sono::DEPOIS, Duration::from_secs);
+
     let config = Arc::new(Mutex::new(config));
     let mut context = WebContext::new(Some(cache_dir.join("navegador")));
-    let (ipc_server, ipc_config, ipc_proxy) = (server.clone(), config.clone(), proxy.clone());
-    let nav_server = server.clone();
-    let webview = WebViewBuilder::new_with_web_context(&mut context)
-        .with_url(first)
-        .with_background_color((9, 10, 16, 255))
-        .with_initialization_script_for_main_only(script, true)
-        .with_custom_protocol("nitegr".into(), |_, _| {
-            Response::builder()
-                .header("Content-Type", "text/html; charset=utf-8")
-                .body(Cow::Borrowed(CONNECT_HTML.as_bytes()))
-                .unwrap()
-        })
-        .with_ipc_handler(move |req| {
-            let from = origin(&req.uri().to_string());
-            if from.as_deref() == Some(ipc_server.as_str()) || from.as_deref() == Some(CONNECT_ORIGIN) {
-                handle_ipc(req.body(), &ipc_server, &ipc_config, &ipc_proxy);
-            }
-        })
-        .with_navigation_handler(move |url| {
-            if url.starts_with("about:") || url.starts_with("nitegr:") {
-                return true;
-            }
-            let target = url.strip_prefix("blob:").unwrap_or(&url);
-            let from = origin(target);
-            if from.as_deref() == Some(nav_server.as_str()) || from.as_deref() == Some(CONNECT_ORIGIN) {
-                return true;
-            }
-            open_external(&url);
-            false
-        })
-        .with_new_window_req_handler(|url, _| {
-            open_external(&url);
-            NewWindowResponse::Deny
-        })
-        .with_permission_handler(|kind| match kind {
-            PermissionKind::Microphone
-            | PermissionKind::Camera
-            | PermissionKind::Notifications
-            | PermissionKind::Autoplay
-            | PermissionKind::AutomaticDownloads => PermissionResponse::Allow,
-            _ => PermissionResponse::Default,
-        })
-        .with_additional_browser_args(args)
-        .build(&window);
+    // chamada ao abrir e a cada vez que a janela acorda
+    let (page_server, page_config, page_proxy) = (server.clone(), config.clone(), proxy.clone());
+    let mut open_page = move |window: &Window, first: String, woke: bool| -> wry::Result<WebView> {
+        let script = bridge_script(&page_server, &page_config.lock().unwrap(), woke);
+        let (ipc_server, ipc_config, ipc_proxy) = (page_server.clone(), page_config.clone(), page_proxy.clone());
+        let nav_server = page_server.clone();
+        WebViewBuilder::new_with_web_context(&mut context)
+            .with_url(first)
+            .with_background_color((9, 10, 16, 255))
+            .with_initialization_script_for_main_only(script, true)
+            .with_custom_protocol("nitegr".into(), |_, _| {
+                Response::builder()
+                    .header("Content-Type", "text/html; charset=utf-8")
+                    .body(Cow::Borrowed(CONNECT_HTML.as_bytes()))
+                    .unwrap()
+            })
+            .with_ipc_handler(move |req| {
+                let from = origin(&req.uri().to_string());
+                if from.as_deref() == Some(ipc_server.as_str()) || from.as_deref() == Some(CONNECT_ORIGIN) {
+                    handle_ipc(req.body(), &ipc_server, &ipc_config, &ipc_proxy);
+                }
+            })
+            .with_navigation_handler(move |url| {
+                if url.starts_with("about:") || url.starts_with("nitegr:") {
+                    return true;
+                }
+                let target = url.strip_prefix("blob:").unwrap_or(&url);
+                let from = origin(target);
+                if from.as_deref() == Some(nav_server.as_str()) || from.as_deref() == Some(CONNECT_ORIGIN) {
+                    return true;
+                }
+                open_external(&url);
+                false
+            })
+            .with_new_window_req_handler(|url, _| {
+                open_external(&url);
+                NewWindowResponse::Deny
+            })
+            .with_permission_handler(|kind| match kind {
+                PermissionKind::Microphone
+                | PermissionKind::Camera
+                | PermissionKind::Notifications
+                | PermissionKind::Autoplay
+                | PermissionKind::AutomaticDownloads => PermissionResponse::Allow,
+                _ => PermissionResponse::Default,
+            })
+            .with_additional_browser_args(args.clone())
+            .build(window)
+    };
 
-    let webview = match webview {
-        Ok(w) => w,
+    let mut webview = match open_page(&window, first, false) {
+        Ok(w) => Some(w),
         Err(_) => {
             let text = wide("O NiteGR precisa do Microsoft Edge WebView2, que já vem no Windows 11.\n\nInstale o \"WebView2 Runtime\" pelo site da Microsoft e abra o NiteGR de novo.");
             unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), wide("NiteGR").as_ptr(), MB_ICONERROR) };
@@ -605,31 +641,144 @@ fn main() {
     };
 
     let mut low = false;
+    let mut allow = Value::Null; // o que a página combinou; null = não dormir
+    let mut next: Option<Instant> = None; // próxima tentativa de dormir
+    let mut since = 0; // hora do servidor em que a página foi fechada
+    let mut pending = 0; // mensagens avisadas durante o sono
+    // cada sono, e cada volta, tem um número: resposta atrasada de um sono que já acabou é ignorada
+    let turn = Arc::new(AtomicU64::new(1));
+    let reachable = Arc::new(AtomicBool::new(true));
+    let notifier = sono::Aviso::novo(window.hwnd());
     event_loop.run(move |event, _, flow| {
-        *flow = ControlFlow::Wait;
+        *flow = next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
         match event {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 window.set_visible(false);
+                notifier.tirar();
                 force_exit_later();
                 stop(&mut local);
                 *flow = ControlFlow::Exit;
             }
-            // minimizado: pede para o WebView2 devolver memória ao Windows (chamadas continuam)
+            // minimizado: pede para o WebView2 devolver memória ao Windows (chamadas continuam) e,
+            // um minuto depois, tenta dormir
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
                 let minimized = window.is_minimized();
                 if minimized != low {
                     low = minimized;
-                    let level = if low { MemoryUsageLevel::Low } else { MemoryUsageLevel::Normal };
-                    let _ = webview.set_memory_usage_level(level);
+                    turn.fetch_add(1, SeqCst);
+                    next = low.then(|| Instant::now() + nap);
+                    *flow = next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
+                    if let Some(w) = &webview {
+                        let level = if low { MemoryUsageLevel::Low } else { MemoryUsageLevel::Normal };
+                        let _ = w.set_memory_usage_level(level);
+                    } else if !low {
+                        // fora daqui: abrir a página no meio do redimensionamento confundiria a janela
+                        let _ = proxy.send_event(Msg::Wake);
+                    }
+                }
+            }
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
+                if next.is_none_or(|t| Instant::now() < t) {
+                    return;
+                }
+                // se a página não puder agora (chamada, música, envio), tenta de novo mais tarde
+                next = Some(Instant::now() + sono::DE_NOVO.min(nap));
+                *flow = ControlFlow::WaitUntil(next.unwrap());
+                if low && webview.is_some() && allow.is_object() && !BUSY.load(SeqCst) {
+                    let token = saved_token(&config, &server);
+                    let (server, turn, proxy) = (server.clone(), turn.load(SeqCst), proxy.clone());
+                    if !token.is_empty() {
+                        // só dorme se este servidor souber avisar o que chegar
+                        std::thread::spawn(move || {
+                            if let Some(now) = sono::conferir(&server, &token) {
+                                let _ = proxy.send_event(Msg::Checked(turn, now));
+                            }
+                        });
+                    }
+                }
+            }
+            Event::UserEvent(Msg::Allow(v)) => allow = v,
+            Event::UserEvent(Msg::Checked(t, now)) => {
+                if let Some(w) = webview.as_ref().filter(|_| low && t == turn.load(SeqCst)) {
+                    since = now;
+                    let _ = w.evaluate_script(&format!("window.niteVaiDormir && window.niteVaiDormir({t})"));
+                }
+            }
+            Event::UserEvent(Msg::Sleep(t)) => {
+                if webview.is_none() || !low || t != turn.load(SeqCst) || BUSY.load(SeqCst) {
+                    return;
+                }
+                webview = None; // fecha o WebView2 e todos os processos dele
+                next = None;
+                *flow = ControlFlow::Wait;
+                pending = 0;
+                let t = turn.fetch_add(1, SeqCst) + 1;
+                sono::devolver_memoria();
+                let token = saved_token(&config, &server);
+                let (server, turn, reachable, proxy) = (server.clone(), turn.clone(), reachable.clone(), proxy.clone());
+                std::thread::spawn(move || {
+                    sono::vigiar(&server, &token, since, &reachable, || turn.load(SeqCst) == t, |count, call| {
+                        let _ = proxy.send_event(Msg::News(t, count, call));
+                    })
+                });
+            }
+            Event::UserEvent(Msg::News(t, count, call)) => {
+                if webview.is_some() || t != turn.load(SeqCst) {
+                    return;
+                }
+                if call {
+                    // volta à tela; a página abre e toca a ligação
+                    window.set_minimized(false);
+                    window.set_focus();
+                    window.request_user_attention(Some(UserAttentionType::Critical));
+                } else {
+                    pending += count;
+                    window.set_title(&format!("({}) NiteGR", if pending > 99 { "99+".into() } else { pending.to_string() }));
+                    if allow["avisos"] == true {
+                        window.request_user_attention(Some(UserAttentionType::Informational));
+                        notifier.mostrar(&allow, pending);
+                    }
+                }
+            }
+            Event::UserEvent(Msg::Wake) => {
+                if webview.is_some() {
+                    return;
+                }
+                notifier.tirar();
+                window.set_title("NiteGR");
+                allow = Value::Null; // a página nova combina de novo
+                let url = || if reachable.load(SeqCst) { format!("{server}/") } else { connect_page(&server, None) };
+                // o navegador anterior pode ainda estar terminando de fechar
+                webview = (0..5).find_map(|i| {
+                    std::thread::sleep(Duration::from_millis(i * 300));
+                    open_page(&window, url(), true).ok()
+                });
+                match &webview {
+                    // minimizou de novo enquanto abria
+                    Some(w) if low => {
+                        let _ = w.set_memory_usage_level(MemoryUsageLevel::Low);
+                        next = Some(Instant::now() + nap);
+                        *flow = ControlFlow::WaitUntil(next.unwrap());
+                    }
+                    Some(_) => {}
+                    // sem o navegador não há o que mostrar: recomeça do zero
+                    None => {
+                        let _ = proxy.send_event(Msg::Restart);
+                    }
                 }
             }
             Event::UserEvent(Msg::Load(url)) => {
-                let _ = webview.load_url(&url);
+                if let Some(w) = &webview {
+                    let _ = w.load_url(&url);
+                }
             }
             Event::UserEvent(Msg::Eval(js)) => {
-                let _ = webview.evaluate_script(&js);
+                if let Some(w) = &webview {
+                    let _ = w.evaluate_script(&js);
+                }
             }
             Event::UserEvent(Msg::Restart) => {
+                notifier.tirar();
                 force_exit_later();
                 stop(&mut local);
                 if let Ok(exe) = std::env::current_exe() {
@@ -641,6 +790,10 @@ fn main() {
             _ => {}
         }
     });
+}
+
+fn saved_token(config: &Mutex<Config>, server: &str) -> String {
+    config.lock().unwrap().data["sessions"][server]["token"].as_str().unwrap_or("").to_string()
 }
 
 // se o encerramento travar, o processo preso impediria abrir o NiteGR de novo

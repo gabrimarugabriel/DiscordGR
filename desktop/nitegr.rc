@@ -2,8 +2,8 @@
 1 ICON "nitegr.ico"
 1 24 "nitegr.manifest"
 1 VERSIONINFO
-FILEVERSION 4,0,0,0
-PRODUCTVERSION 4,0,0,0
+FILEVERSION 4,2,0,0
+PRODUCTVERSION 4,2,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -11,8 +11,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "NiteGR"
       VALUE "ProductName", "NiteGR"
-      VALUE "FileVersion", "4.0.0"
-      VALUE "ProductVersion", "4.0.0"
+      VALUE "FileVersion", "4.2.0"
+      VALUE "ProductVersion", "4.2.0"
       VALUE "InternalName", "NiteGR"
       VALUE "OriginalFilename", "NiteGR.exe"
     END
