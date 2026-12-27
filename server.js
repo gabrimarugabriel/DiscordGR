@@ -20,10 +20,13 @@ const convite = require('./server/convite');
 const criarHoje = require('./server/hoje');
 const criarVisitante = require('./server/visitante');
 const criarMural = require('./server/ideias');
+const criarTemas = require('./server/temas');
 const { criar: criarCombinados } = require('./server/combinados');
 const { criar: criarJogos } = require('./server/jogos');
+const { criar: criarBots } = require('./server/bots');
 const limpezaDeAnexos = require('./server/limpeza');
 const saidaDeConta = require('./server/conta');
+const { criar: criarEspera } = require('./server/espera');
 
 const database = require('./server/database');
 const cofreDeDados = require('./server/cofre');
@@ -336,6 +339,68 @@ function saveImage(u, parsed, name) {
   w.bytes += parsed.buffer.length;
   return { url: `/uploads/${store.saveUploadBuffer(db, u.id, parsed.buffer, parsed.mime, name)}` };
 }
+// O tipo que o app informa pode ser falso: vale o que os primeiros bytes dizem.
+function tipoDaFoto(arquivo) {
+  const b = Buffer.alloc(12);
+  let fd = null;
+  try { fd = fs.openSync(arquivo, 'r'); fs.readSync(fd, b, 0, 12, 0); } catch { return null; } finally { if (fd !== null) fs.closeSync(fd); }
+  if (b.readUInt32BE(0) === 0x89504e47) return 'image/png';
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  const inicio = b.toString('latin1');
+  if (/^GIF8[79]a/.test(inicio)) return 'image/gif';
+  return inicio.startsWith('RIFF') && inicio.endsWith('WEBP') ? 'image/webp' : null;
+}
+// Zera as coordenadas dentro de um Exif (sem o cabeçalho "Exif\0\0"). Devolve se mudou algo.
+const TAMANHO_EXIF = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
+function zerarGps(b) {
+  const ordem = b.toString('latin1', 0, 2);
+  if (ordem !== 'II' && ordem !== 'MM') return false;
+  const u16 = (p) => (ordem === 'II' ? b.readUInt16LE(p) : b.readUInt16BE(p)), u32 = (p) => (ordem === 'II' ? b.readUInt32LE(p) : b.readUInt32BE(p));
+  const cabe = (p, n) => p >= 8 && p + n <= b.length;
+  const ifd0 = u32(4);
+  if (!cabe(ifd0, 2)) return false;
+  let mudou = false;
+  for (let i = 0, p = ifd0 + 2; i < u16(ifd0) && cabe(p, 12); i++, p += 12) {
+    if (u16(p) !== 0x8825) continue;
+    const gps = u32(p + 8);
+    if (!cabe(gps, 2)) continue;
+    const n = Math.min(u16(gps), 64), fim = Math.min(b.length, gps + 2 + n * 12); // o GPS tem no máximo 32 campos
+    for (let e = gps + 2; e + 12 <= fim; e += 12) {
+      const bytes = (TAMANHO_EXIF[u16(e + 2)] || 0) * u32(e + 4), onde = u32(e + 8);
+      if (bytes > 4 && cabe(onde, bytes) && (onde >= fim || onde + bytes <= gps)) b.fill(0, onde, onde + bytes);
+    }
+    b.fill(0, gps, fim);
+    mudou = true;
+    break;
+  }
+  return mudou;
+}
+// Tira a localização de uma foto JPEG sem mexer na imagem, na orientação nem no tamanho do arquivo.
+const EXIF = Buffer.from('Exif\0\0', 'latin1'), XMP = Buffer.from('http://ns.adobe.com/xap/1.0/\0', 'latin1');
+function tirarLocal(arquivo) {
+  let fd = null;
+  try {
+    fd = fs.openSync(arquivo, 'r+');
+    const total = fs.fstatSync(fd).size, cab = Buffer.alloc(4);
+    // o limite de voltas não deixa um arquivo feito de propósito segurar o servidor
+    for (let p = 2, voltas = 0; p + 4 <= total && voltas < 2000; voltas++) {
+      fs.readSync(fd, cab, 0, 4, p);
+      if (cab[0] !== 0xff) break;
+      if (cab[1] === 0xff) { p++; continue; } // byte de enchimento
+      const n = cab.readUInt16BE(2) - 2;
+      if (cab[1] === 0xda || cab[1] === 0xd9 || n < 0 || p + 4 + n > total) break; // começou a imagem, ou o arquivo está cortado
+      if (cab[1] === 0xe1) {
+        const seg = Buffer.alloc(n);
+        fs.readSync(fd, seg, 0, n, p + 4);
+        let mudou = false;
+        if (seg.subarray(0, EXIF.length).equals(EXIF)) mudou = zerarGps(seg.subarray(EXIF.length));
+        else if (seg.subarray(0, XMP.length).equals(XMP) && seg.includes('GPSL')) { seg.fill(0x20, XMP.length); mudou = true; }
+        if (mudou) fs.writeSync(fd, seg, 0, n, p + 4);
+      }
+      p += 4 + n;
+    }
+  } catch (e) { console.error('[upload] não deu para tirar a localização:', e.message); } finally { if (fd !== null) fs.closeSync(fd); }
+}
 const uploadKeys = new Map();   // uid|Idempotency-Key -> {id, at}
 const UPLOAD_KEY_TTL = 10 * 60000;
 app.post('/api/upload', (req, res) => {
@@ -378,7 +443,7 @@ app.post('/api/upload', (req, res) => {
   let name = 'arquivo';
   try { name = decodeURIComponent(String(req.query.name || 'arquivo')); } catch {}
   name = store.safeFileName(name);
-  const mime = String(req.query.type || 'application/octet-stream').toLowerCase().slice(0, 100);
+  let mime = String(req.query.type || 'application/octet-stream').toLowerCase().slice(0, 100);
   const id = crypto.randomBytes(12).toString('hex');
   const file = path.join(store.UPLOAD_DIR, id);
   const out = fs.createWriteStream(file);
@@ -404,10 +469,13 @@ app.post('/api/upload', (req, res) => {
     if (bytes === 0) { fs.unlink(file, () => {}); return res.status(400).json({ error: 'Arquivo vazio.' }); }
     // moderação automática de imagens: o arquivo é lido do disco pelo sharp (sem
     // carregar o anexo inteiro na RAM do servidor) e os modelos só sobem se preciso
-    if (moderation.isImage(mime) && bytes <= 150 * 1024 * 1024) {
-      const verdict = await checkImage(u, file, { kind: 'anexo', name, file, mime });
+    const foto = tipoDaFoto(file);
+    if (mime.startsWith('image/')) mime = foto || 'application/octet-stream';
+    if (foto && bytes <= 150 * 1024 * 1024) {
+      const verdict = await checkImage(u, file, { kind: 'anexo', name, file, mime: foto });
       if (verdict) return res.status(403).json(verdict);
     }
+    if (foto === 'image/jpeg') tirarLocal(file);
     db.uploads[id] = { ownerId: u.id, mime, name, size: bytes, createdAt: Date.now() };
     if (idem) uploadKeys.set(`${u.id}|${idem}`, { id, at: Date.now() });
     scheduleSave();
@@ -521,12 +589,14 @@ function trocarBanco(novo, resumo, { vazio }) {
   for (const k of Object.keys(db)) delete db[k];
   Object.assign(db, lido, { version: store.DB_VERSION });
   if (!Array.isArray(db.meta.extraAdmins)) db.meta.extraAdmins = [];
+  db.meta.admsFixos = [...FIXED_ADMINS];
   for (const m of [presence, voiceRooms, expiredTickets, sendNonces, uploadKeys, uploadWindow]) m.clear();
   idleUsers.clear();
   for (const l of ligacoes.values()) clearTimeout(l.timer);
   ligacoes.clear();
   combinados.refazer();
   jogos.refazer();
+  bots.refazer();
   lastFullScan = 0;
   writeNow();
   cofre?.recomecar();
@@ -569,6 +639,7 @@ app.get('/api/admin/evidence/:id', (req, res) => {
 });
 
 app.get('/api/minha-conta', (req, res) => conta.rota(req, res));
+app.get('/api/espera', (req, res) => espera.rota(req, res)); // o NiteGR.exe minimizado pergunta se chegou algo
 
 // ---------- versão do app (sistema de atualização) ----------
 // Muda quando o conteúdo da interface muda (não só a data dos arquivos)
@@ -889,9 +960,19 @@ const levelFromXp = (xp) => Math.floor(Math.sqrt((xp || 0) / 40)) + 1;
 const isOnline = (uid) => presence.has(uid) && presence.get(uid).size > 0;
 
 function visibleStatus(u) {
-  if (!isOnline(u.id) || u.status === 'invisible') return 'offline';
+  if (u.status === 'invisible') return 'offline';
+  // o programa minimizado para economizar memória: a pessoa está no computador, mas não na conversa
+  if (!isOnline(u.id)) return !espera.dormindo(u.id) ? 'offline' : u.status === 'online' ? 'idle' : u.status;
   if (u.status === 'online' && idleUsers.has(u.id)) return 'idle';
   return u.status;
+}
+
+// sem GR, o que é exclusivo dele não aparece; a escolha fica guardada e volta ao renovar
+const SO_COM_GR = new Set(catalog.SHOP_ITEMS.filter(i => i.grOnly).map(i => i.id));
+const soComGr = (id) => !!id && (SO_COM_GR.has(id) || db.shopItems.some(i => i.id === id && i.grOnly));
+function equipados(u) {
+  if (grTier(u) !== 'none' || !Object.values(u.equipped || {}).some(soComGr)) return u.equipped;
+  return Object.fromEntries(Object.entries(u.equipped).map(([lugar, id]) => [lugar, soComGr(id) ? null : id]));
 }
 
 function publicProfile(u) {
@@ -905,7 +986,7 @@ function publicProfile(u) {
     status: visibleStatus(u),
     customStatus: u.customStatus || '',
     richPresence: u.richPresence || null,
-    equipped: u.equipped,
+    equipped: equipados(u),
     gr: grTier(u),
     isCreator: !!u.isCreator,
     level: levelFromXp(u.xp),
@@ -982,6 +1063,7 @@ function privateUser(u) {
 // para ninguém conseguir colocar palavras na voz da ligação.
 const LIGACOES = {
   banco: ['O banco não está gravando', 'Oi! Aqui é o NiteGR. O banco de dados não está conseguindo gravar. As mensagens novas podem se perder se o servidor fechar agora. Confira se o disco está cheio. Eu continuo tentando sozinho.', 10],
+  integridade: ['O banco pode estar danificado', 'Oi! Aqui é o NiteGR. A conferência do banco de dados encontrou um problema. Baixe um backup no painel e confira o disco do servidor.', 720],
   servidor: ['Erro no servidor', 'Oi! Aqui é o NiteGR. Aconteceu um erro no servidor. Ele continua ligado, mas alguma função pode ter falhado. O detalhe está escrito na tela.', 10],
   cliente: ['O app falhou para alguém', 'Oi! Aqui é o NiteGR. O aplicativo deu erro na tela de uma pessoa. O detalhe está escrito na tela.', 60],
   ia: ['A IA completa parou', 'Oi! Aqui é o NiteGR. A IA completa do canal de dúvidas parou. Confira a chave e os créditos na Anthropic. Enquanto isso, a IA simples continua respondendo.', 720],
@@ -1255,6 +1337,12 @@ function canViewChannel(srv, ch, uid) {
   return (ch.allowedRoles || []).some(r => mine.includes(r));
 }
 
+// entradas e saídas contam à parte: num servidor movimentado elas não empurram os banimentos para fora
+const ehEntrada = (a) => /^(Entrou no|Saiu do) servidor$/.test(a.action);
+function recortar(lista, pessoas, acoes) {
+  return lista.filter(a => (ehEntrada(a) ? pessoas-- : acoes--) > 0);
+}
+
 const isTimedOut = (srv, uid) => (srv.timeouts?.[uid] || 0) > now();
 
 function serverView(srv, uid) {
@@ -1272,9 +1360,9 @@ function serverView(srv, uid) {
     channels: srv.channels.filter(ch => canViewChannel(srv, ch, uid)),
     myPerms: Array.from(perms),
     bans: perms.has('BAN_MEMBERS') ? srv.bans : [],
-    auditLog: (admin || perms.has('MANAGE_SERVER')) ? srv.auditLog.slice(0, 80) : [],
+    auditLog: (admin || perms.has('MANAGE_SERVER')) ? recortar(srv.auditLog, 30, 90) : [],
     invites: (perms.has('MANAGE_SERVER') || perms.has('CREATE_INVITE')) ? srv.invites : [],
-    reports: mod ? db.reports.filter(r => r.serverId === srv.id).slice(0, 80) : []
+    reports: mod ? db.reports.filter(r => r.serverId === srv.id && r.targetId !== uid).slice(0, 80) : [] // quem é alvo não vê quem denunciou
   };
 }
 
@@ -1314,6 +1402,7 @@ function pushServer(srv, extraUids = []) {
 
 // Conta nova no servidor principal: a lista inteira vai para todo mundo, então junta as
 // entradas próximas num envio só (cem pessoas chegando juntas não viram cem envios).
+const SERVIDOR_GRANDE = 50; // acima disto, quem entra ou sai recebe na hora e os outros no envio juntado
 const lateServers = new Map();
 function pushServerLater(srv) {
   if (lateServers.has(srv.id)) return;
@@ -1322,7 +1411,7 @@ function pushServerLater(srv) {
 
 function addAudit(srv, actorId, action) {
   srv.auditLog.unshift({ id: msgId(), actorId, actorName: db.users[actorId]?.displayName || 'Sistema', action: str(action, 200), createdAt: now() });
-  srv.auditLog = srv.auditLog.slice(0, 120);
+  srv.auditLog = recortar(srv.auditLog, 80, 300);
 }
 
 // o servidor de suporte não conta: todo mundo está nele
@@ -1419,6 +1508,7 @@ function recipientsOf(ctx) {
 }
 
 function deliver(ctx, event, payload) {
+  if (event === 'message:new') espera.chegouMensagem();
   if (ctx.kind === 'server' && !ctx.ch.isPrivate) io.to(`server:${ctx.srv.id}`).emit(event, payload);
   else for (const uid of recipientsOf(ctx)) emitToUser(uid, event, payload);
 }
@@ -1431,6 +1521,14 @@ function systemMessage(ctx, content) {
   trimChannel(ctx.id);
   deliver(ctx, 'message:new', { channelId: ctx.id, serverId: ctx.srv?.id || null, message: msg });
 }
+
+// a equipe mexeu no pedido de alguém que está fora: fica um aviso só por pedido, o mais novo
+function avisoDoPedido(t, texto) {
+  const u = t.uid && contaViva(t.uid);
+  if (!u || isOnline(t.uid)) return;
+  u.notices = [...u.notices.filter(n => n.pedido !== t.id), { id: msgId(), text: texto, from: 'Equipe', createdAt: now(), pedido: t.id }].slice(-20);
+}
+const respondeuPedido = (t) => avisoDoPedido(t, `A equipe respondeu o seu pedido "${t.title}". Veja em Falar com a equipe.`);
 
 // ---------- mural de ideias (server/ideias.js) ----------
 const mural = criarMural({
@@ -1451,8 +1549,14 @@ const mural = criarMural({
     else u.notices = [...u.notices, { id: msgId(), text, from: 'Mural de ideias', createdAt: now() }].slice(-20);
   },
   publicar(texto) { const ctx = resolveChannel('ch-anuncios'); if (ctx?.srv?.id === 'srv-geral') systemMessage(ctx, texto); },
-  pedidoMudou(t) { (t.uid ? io.to(`user:${t.uid}`).to('platform-admins') : io.to('platform-admins')).emit('support:changed', { ticket: t, resposta: true }); },
+  pedidoMudou(t) { respondeuPedido(t); scheduleSave(); (t.uid ? io.to(`user:${t.uid}`).to('platform-admins') : io.to('platform-admins')).emit('support:changed', { ticket: t, resposta: true }); },
   novidade: () => emitToAll('ideias:novidade', {})
+});
+// ---------- galeria de temas (server/temas.js) ----------
+const galeria = criarTemas({
+  db: () => db, now, str, nome: cleanName, id: () => store.newId('tem'), espera: cooldown, salvar: scheduleSave, registrar: adminLog,
+  adm: (uid) => isPlatformAdmin(uid),
+  impedido: (uid) => (db.users[uid].globalMuteUntil || 0) > now() ? 'Você foi silenciado pela equipe do NiteGR.' : null
 });
 
 const findMessage = (channelId, messageId) => (db.messages[channelId] || []).find(m => m.id === String(messageId)) || null;
@@ -1476,8 +1580,8 @@ function leituraDe(u) {
   if (!u.lidos) u.lidos = { desde: now(), canais: {} };
   return u.lidos;
 }
-function naoLidas(u, ctx) {
-  const lidos = leituraDe(u), desde = Math.max(lidos.canais[ctx.id] || 0, lidos.desde);
+function naoLidas(u, ctx, aPartir = 0) {
+  const lidos = leituraDe(u), desde = Math.max(lidos.canais[ctx.id] || 0, lidos.desde, aPartir);
   const list = db.messages[ctx.id] || [];
   const r = { count: 0, mention: 0, direta: 0, primeira: null };
   for (let i = list.length - 1; i >= 0 && list[i].createdAt > desde && r.count < 500; i--) {
@@ -1501,7 +1605,7 @@ function marcarLido(u, ctx, quando = Infinity) {
   scheduleSave();
   return true;
 }
-function todasNaoLidas(u) {
+function todasNaoLidas(u, aPartir = 0) {
   const ids = [
     ...db.servers.filter(s => s.members[u.id] && !s.bans.includes(u.id)).flatMap(s => s.channels.map(c => c.id)),
     ...db.groups.filter(g => g.members.includes(u.id)).map(g => g.id),
@@ -1511,8 +1615,9 @@ function todasNaoLidas(u) {
   for (const id of ids) {
     if (!db.messages[id]?.length) continue;
     const ctx = resolveChannel(id);
+    if (aPartir && db.messages[id].at(-1).createdAt <= aPartir) continue;
     if (!canRead(u.id, ctx)) continue;
-    const r = naoLidas(u, ctx);
+    const r = naoLidas(u, ctx, aPartir);
     if (r.count) out.push({ channelId: id, count: r.count, mention: r.mention, direta: r.direta, serverId: ctx.srv?.id || null });
   }
   return out;
@@ -1543,6 +1648,21 @@ const combinados = criarCombinados(servicosDoCartao);
 const jogos = criarJogos(servicosDoCartao);
 const pergunta = require('./server/pergunta')({ db, now, cleanName, salvar: scheduleSave, emitir: emitToUser });
 
+// ---------- bots dos servidores (server/bots.js) ----------
+const bots = criarBots({
+  ...servicosDoCartao, findServer, canManageRole, cota, cooldown, msgId, ehAdm: isPlatformAdmin, salvar: scheduleSave, registrar: addAudit,
+  nomeReservado: (nome) => !!nameError('', nome),
+  entregar(ctx, msg) {
+    (db.messages[ctx.id] ||= []).push(msg);
+    trimChannel(ctx.id);
+    scheduleSave();
+    deliver(ctx, 'message:new', { channelId: ctx.id, serverId: ctx.srv.id, message: msg });
+  },
+  derrubar: (serverId) => botNamespace.in(`srv:${serverId}`).disconnectSockets(true),
+  conectados: (serverId) => botNamespace.adapter.rooms.get(`srv:${serverId}`)?.size || 0
+});
+setInterval(() => bots.relogio(), 1000);
+
 // ---------- assistente do suporte (server/ia.js) ----------
 const ia = require('./server/ia')({
   chave: env('IA_CHAVE') || '', modelo: env('IA_MODELO') || 'claude-opus-5-6', porDia: Number(env('IA_POR_DIA')) >= 0 && env('IA_POR_DIA') ? Number(env('IA_POR_DIA')) : 100,
@@ -1567,8 +1687,29 @@ const canalDaIA = (ctx) => ctx.kind === 'server' && ctx.srv.id === 'srv-geral' &
   (CANAIS_DA_IA.has(ctx.ch.id) || (ctx.ch.id === 'ch-geral' && fold(ctx.ch.name).includes('duvida'))); // o "geral" de fábrica virou "dúvidas"
 const iaOcupada = new Set(), iaFila = new Map(); // uid => a última mensagem que chegou enquanto ela respondia
 
+// publica a resposta do Assistente; devolve false se o canal ou a pergunta já não existe
+function publicarDaIA(ctx, me, msg, content) {
+  const atual = resolveChannel(ctx.id);
+  if (!content || !atual || !canRead(me.id, atual) || !findMessage(ctx.id, msg.id)) return false;
+  const resposta = { id: msgId(), channelId: ctx.id, authorId: SYSTEM_ID, botName: ia.NOME, isBot: true, isIA: true, content,
+    replyTo: ctx.group?.ia ? null : { id: msg.id, authorId: me.id, content: str(msg.content, 120) }, attachments: [], reactions: {}, thread: [], createdAt: now() };
+  db.messages[ctx.id].push(resposta);
+  trimChannel(ctx.id);
+  scheduleSave();
+  deliver(atual, 'message:new', { channelId: ctx.id, serverId: atual.srv?.id || null, message: resposta });
+  return true;
+}
+const FALA_DA_FIGURINHA = { oi: 'oi', risada: 'kkk', triste: 'estou triste', amor: 'gosto de você' };
+const semMarca = (texto) => texto.replace(MARCA_FIGURINHA, (_, nome) => FALA_DA_FIGURINHA[nome] || `mandei uma figurinha de ${nome}`);
+
 async function chamarIA(ctx, me, msg) {
   const original = msg.replyTo && findMessage(ctx.id, msg.replyTo.id), particular = !!ctx.group?.ia, duvidas = canalDaIA(ctx);
+  // foto ou áudio sem texto: ela diz que não vê nem ouve, em vez de ficar calada
+  if (particular && !msg.content && !msg.poll && msg.attachments?.length) {
+    if (cooldown(`ia-anexo:${me.id}`, 5000)) publicarDaIA(ctx, me, msg, msg.attachments.every(a => a.isVoice)
+      ? 'Ainda não consigo ouvir áudio. Escreve para mim?' : 'Ainda não consigo ver fotos nem arquivos. Me conta em texto o que é?');
+    return;
+  }
   const comGente = duvidas && (db.messages[ctx.id] || []).slice(-15).some(m => !m.isBot && !m.isSystem && m.authorId !== me.id && m.createdAt > now() - 180000);
   if (msg.poll || msg.combinado || msg.jogo || !ia.deveResponder({ conteudo: msg.content, respondeuA: msg.replyTo ? (original?.isIA ? 'ia' : 'pessoa') : '', particular, duvidas, comGente })) return;
   if (iaOcupada.has(me.id) || iaOcupada.size >= 20) { if (iaOcupada.has(me.id)) iaFila.set(me.id, [ctx.id, msg]); return; }
@@ -1577,21 +1718,14 @@ async function chamarIA(ctx, me, msg) {
     (m.id === msg.id || (m.isIA && (particular || m.replyTo?.authorId === me.id))
       || (m.authorId === me.id && !m.isBot && !m.isSystem && (particular || (db.messages[ctx.id] || []).some(r => r.isIA && r.replyTo?.id === m.id))))).slice(particular ? -13 : -7);
   while (conversa[0]?.isIA) conversa.shift();
-  const historico = conversa.map(m => ({ role: m.isIA ? 'assistant' : 'user', content: str(m.content, 2000).replace(/<@&?\d+>/g, '@alguém') }));
+  const historico = conversa.map(m => ({ role: m.isIA ? 'assistant' : 'user', content: str(semMarca(m.content), 2000).replace(/<@&?\d+>/g, '@alguém') }));
   const digitando = (on) => io.to(`channel:${ctx.id}`).emit('typing', { channelId: ctx.id, uid: SYSTEM_ID, on });
   iaOcupada.add(me.id);
   digitando(true);
   const pulso = setInterval(() => digitando(true), 4000);
   try {
     const [content] = await Promise.all([ia.responder(me.id, historico, { chamada: !!original?.isIA, particular }), new Promise(r => setTimeout(r, 900))]);
-    const atual = resolveChannel(ctx.id);
-    if (!content || !atual || !canRead(me.id, atual) || !findMessage(ctx.id, msg.id)) return digitando(false); // o canal ou a pergunta foi apagado
-    const resposta = { id: msgId(), channelId: ctx.id, authorId: SYSTEM_ID, botName: ia.NOME, isBot: true, isIA: true, content,
-      replyTo: particular ? null : { id: msg.id, authorId: me.id, content: str(msg.content, 120) }, attachments: [], reactions: {}, thread: [], createdAt: now() };
-    db.messages[ctx.id].push(resposta);
-    trimChannel(ctx.id);
-    scheduleSave();
-    deliver(atual, 'message:new', { channelId: ctx.id, serverId: atual.srv?.id || null, message: resposta });
+    if (!publicarDaIA(ctx, me, msg, content)) digitando(false);
   } finally {
     clearInterval(pulso); iaOcupada.delete(me.id);
     const [canal, espera] = iaFila.get(me.id) || [];
@@ -1618,10 +1752,11 @@ function itemPrice(u, item) {
 }
 
 function bundlePrice(u, bundle) {
-  const total = bundle.items.map(findItem).filter(Boolean).reduce((a, i) => a + i.price, 0);
+  const total = bundle.items.filter(i => !u.inventory.includes(i)).map(findItem).filter(Boolean).reduce((a, i) => a + i.price, 0);
   return Math.round(total * (1 - bundle.discount) * (1 - tierInfo(u).discount));
 }
 
+let diaDaLoja = catalog.featuredItems().day; // vira o dia, mudam os destaques e os preços
 const todayKey = () => new Date().toISOString().slice(0, 10);
 
 setInterval(() => {
@@ -1648,6 +1783,8 @@ setInterval(() => {
   }
   for (const [k, s] of Object.entries(db.sessions)) if (s.expiresAt < now()) { delete db.sessions[k]; changed = true; }
   for (const [k, t] of expiredTickets) if (t.exp < now()) expiredTickets.delete(k);
+  const dia = catalog.featuredItems().day;
+  if (dia !== diaDaLoja) { diaDaLoja = dia; pushCatalog(); }
   if (changed) scheduleSave();
 }, 60000);
 
@@ -1678,6 +1815,8 @@ function leaveVoice(socket, { caiu = false } = {}) {
     if (!caiu) telaDoIphone.parar(socket.data.uid, channelId, 'saiu');
     socket.leave(`voice:${channelId}`);
     socket.to(`voice:${channelId}`).emit('voice:peer-left', { socketId: socket.id });
+    // o som que a pessoa tocou para junto com ela
+    if (!Array.from(room.values()).some(st => st.uid === socket.data.uid)) socket.to(`voice:${channelId}`).emit('voice:stop-sound', { uid: socket.data.uid });
     socket.emit('voice:left', { channelId });
     if (room.size === 0) voiceRooms.delete(channelId);
     broadcastVoice(channelId);
@@ -1697,12 +1836,16 @@ const ligacaoDe = (uid) => Array.from(ligacoes.values()).find(l => l.de === uid 
 const ligacaoAtiva = (canal) => Array.from(ligacoes.values()).find(l => l.canal === canal && l.ativa) || null;
 const ligacaoPublica = (l) => ({ id: l.id, de: l.de, para: l.para, canal: l.canal, restam: Math.max(0, l.ate - now()) });
 
-function avisoDeLigacao(l, texto) {
+// quietos: quem estava na ligação já sabe dela, então o aviso não conta como mensagem nova
+function avisoDeLigacao(l, texto, quietos) {
   for (const [uid, outro] of [[l.de, l.para], [l.para, l.de]]) {
     const u = db.users[uid];
     if (u && u.dms[0] !== outro) { u.dms = [outro, ...u.dms.filter(x => x !== outro)].slice(0, 100); pushMe(uid); }
   }
-  systemMessage(resolveChannel(l.canal), texto);
+  const ctx = resolveChannel(l.canal);
+  const emDia = quietos.filter(uid => ctx && db.users[uid] && !naoLidas(db.users[uid], ctx).count);
+  systemMessage(ctx, texto);
+  for (const uid of emDia) if (marcarLido(db.users[uid], ctx)) emitToUser(uid, 'channel:read', { channelIds: [l.canal] });
   trimChannel(l.canal);
   scheduleSave();
 }
@@ -1712,7 +1855,7 @@ function contarInsistencia(l) {
 }
 function ligacaoPerdida(l) {
   contarInsistencia(l);
-  avisoDeLigacao(l, `Ligação perdida de **${db.users[l.de]?.displayName || 'alguém'}**.`);
+  avisoDeLigacao(l, `Ligação perdida de **${db.users[l.de]?.displayName || 'alguém'}**.`, [l.de]);
 }
 
 // motivo: fim, recusada, cancelada, sem-resposta, caiu
@@ -1723,7 +1866,7 @@ function encerrarLigacao(l, motivo) {
   for (const uid of [l.de, l.para]) emitToUser(uid, 'call:end', { id: l.id, motivo });
   if (l.desde) {
     const min = Math.round((now() - l.desde) / 60000);
-    avisoDeLigacao(l, min < 1 ? 'Ligação encerrada. Durou menos de um minuto.' : min === 1 ? 'Ligação encerrada. Durou 1 minuto.' : `Ligação encerrada. Durou ${min} minutos.`);
+    avisoDeLigacao(l, min < 1 ? 'Ligação encerrada. Durou menos de um minuto.' : min === 1 ? 'Ligação encerrada. Durou 1 minuto.' : `Ligação encerrada. Durou ${min} minutos.`, [l.de, l.para]);
   } else if (motivo === 'cancelada' || motivo === 'sem-resposta') ligacaoPerdida(l);
   else if (motivo === 'recusada') contarInsistencia(l);
 }
@@ -1732,6 +1875,20 @@ function esperarVolta(l) {
   clearTimeout(l.timer);
   l.timer = setTimeout(() => { if ((voiceRooms.get(l.canal)?.size || 0) < 2) encerrarLigacao(l, 'caiu'); }, QUEDA_MS);
 }
+
+// ---------- NiteGR.exe minimizado (server/espera.js) ----------
+const sessaoDoPedido = (req) => db.sessions[store.sha256(String(req.headers.authorization || '').slice(7))];
+const espera = criarEspera({
+  db, now, cota, rede: (req) => redeIp(ipOf(req)), usuario: userFromBearer,
+  banido: (req, u) => { const d = req.headers['x-nitegr-aparelho']; return !!activeBan({ uid: u.id, ip: ipOf(req), device: /^[a-z0-9-]{8,80}$/i.test(plain(d)) ? d : null }); },
+  ligacaoChamando: (uid) => { const l = ligacaoDe(uid); return !!l && !l.ativa && l.para === uid; },
+  naoLidas: todasNaoLidas,
+  silenciada: (u, c) => { const s = silenciosDe(u); return c.channelId in s || (!!c.serverId && c.serverId in s); },
+  aoMudar: (uid) => { if (!isOnline(uid)) pushProfile(uid); }, // com a página aberta, o estado visível não depende da espera
+  // a sessão não vence enquanto o programa está aberto
+  sessao: (req) => { const s = sessaoDoPedido(req); if (s && now() - s.lastSeen > 10 * 60000) { s.lastSeen = now(); s.expiresAt = now() + SESSION_TTL; scheduleSave(); } },
+  ...(process.env.NITEGR_ESPERA_S ? { segura: Number(process.env.NITEGR_ESPERA_S) * 1000, folga: 1500 } : {}) // só nos testes
+});
 
 function voiceRoomOf(socketId) {
   for (const [channelId, room] of voiceRooms) if (room.has(socketId)) return { channelId, room };
@@ -1760,15 +1917,36 @@ function removeFromServerVoice(srv, uid) {
 // ====================== BOTS (agora exigem token) ======================
 const botToken = () => process.env.BOT_TOKEN || db.meta.botToken; // muda se um backup for restaurado
 const botNamespace = io.of('/bots');
-botNamespace.use((sock, next) => (equalText(plain(sock.handshake.auth?.token), botToken()) ? next() : next(new Error('Token de bot inválido'))));
+// a chave geral (BOT_TOKEN) fala em qualquer servidor; a que o dono cria na tela de bots, só no servidor dele
+botNamespace.use((sock, next) => {
+  const token = plain(sock.handshake.auth?.token);
+  if (equalText(token, botToken())) { sock.join('todos'); return next(); }
+  const srv = bots.servidorDoToken(token);
+  if (!srv) return next(new Error('Token de bot inválido'));
+  if ((botNamespace.adapter.rooms.get(`srv:${srv.id}`)?.size || 0) >= 5) return next(new Error('Este bot já está ligado em 5 lugares'));
+  sock.data.serverId = srv.id;
+  sock.join(`srv:${srv.id}`);
+  next();
+});
 botNamespace.on('connection', (botSocket) => {
+  const { serverId } = botSocket.data;
+  if (serverId) {
+    limitarPacote(botSocket.conn, 64 * 1024);
+    botSocket.on('message:send', (payload, ack) => {
+      try {
+        const r = bots.falarPeloToken(serverId, plain(botSocket.handshake.auth?.botName), payload);
+        if (typeof ack === 'function') ack(r);
+      } catch (e) { console.error('[bot]', e); }
+    });
+    return;
+  }
   const botName = cleanName(botSocket.handshake.auth?.botName || 'Bot', 24) || 'Bot';
   botSocket.on('message:send', (payload) => {
     try {
       if (!cooldown(`bot:${botSocket.id}`, 500)) return;
       const ctx = resolveChannel(payload?.channelId);
       if (!ctx || ctx.kind !== 'server' || ctx.ch.isPrivate || ctx.ch.type === 'voice') return;
-      const content = str(payload?.content, 2000).trim();
+      const content = str(payload?.content, 2000).trim().replace(/@(everyone|here)\b/g, '@\u200b$1');
       if (!content) return;
       const msg = { id: msgId(), channelId: ctx.id, authorId: SYSTEM_ID, botName, isBot: true, content, attachments: [], reactions: {}, thread: [], createdAt: now() };
       if (!db.messages[ctx.id]) db.messages[ctx.id] = [];
@@ -1803,7 +1981,7 @@ io.on('connection', (socket) => {
 
   // Todo evento passa por aqui: valida payload, exige login e captura erros
   // (na versão antiga um payload vazio derrubava o servidor inteiro).
-  function on(event, handler, { auth = true, limit = 20, geral = Math.max(limit * 3, 30), flush = false } = {}) {
+  function on(event, handler, { auth = true, limit = 20, geral = Math.max(limit * 3, 30), flush = false, chave = null } = {}) {
     socket.on(event, async (payload, ack) => {
       const reply = typeof ack === 'function' ? ack : () => {};
       try {
@@ -1813,7 +1991,7 @@ io.on('connection', (socket) => {
         const me = socket.data.uid ? db.users[socket.data.uid] : null;
         if (auth && !me) return reply({ ok: false, error: 'Conta não encontrada.' });
         // ritmo global: reconectar não zera mais o limite (por conta logada ou por IP)
-        const rateKey = auth ? `u:${me.id}:${event}` : `ip:${rede}:${event}`;
+        const rateKey = auth ? `u:${me.id}:${event}` : (chave?.(data) || `ip:${rede}:${event}`);
         if (!globalRateOk(rateKey, geral)) return reply({ ok: false, error: 'Calma! Você está fazendo isso rápido demais.' });
         const res = await handler(data, me);
         if (flush && (res === undefined || res.ok !== false)) flushNow(event);
@@ -1855,7 +2033,7 @@ io.on('connection', (socket) => {
     const wasOnline = presence.get(uid).size > 0;
     presence.get(uid).add(socket.id);
     const main = findServer('srv-geral');
-    if (main && !main.bans.includes(uid) && addMember(main, uid)) { addAudit(main, uid, 'Entrou no servidor'); pushServerLater(main); }
+    if (main && !main.bans.includes(uid) && addMember(main, uid)) { addAudit(main, uid, 'Entrou no servidor'); bots.darCargo(main, uid); pushServerLater(main); bots.entrou(main, uid); }
     syncServerRooms(uid);
     if (!wasOnline) pushProfile(uid);
     const u = db.users[uid];
@@ -1863,7 +2041,10 @@ io.on('connection', (socket) => {
     u.ips = [ip, ...u.ips.filter(x => x !== ip)].slice(0, 10);
     if (device) u.devices = [device, ...u.devices.filter(x => x !== device)].slice(0, 10);
     if (isPlatformAdmin(uid)) socket.join('platform-admins');
-    const notices = u.notices.splice(0);
+    // o aviso de "novo acesso" não é para o aparelho que acabou de entrar: espera um dos outros
+    const deOutro = (n) => !!n.exceto && n.exceto === (device || ip);
+    const notices = u.notices.filter(n => !deOutro(n)).map(({ exceto, ...n }) => n);
+    u.notices = u.notices.filter(deOutro);
     if (shellVersion && Number(shellVersion.split('.')[0]) < 4 && latestInstaller() && cooldown(`old-shell:${uid}`, 24 * 3600000)) {
       notices.push({ text: 'Saiu o NiteGR novo para Windows. Baixe em Configurações › Sobre. Seu app atual continua funcionando.', from: 'NiteGR', createdAt: now() });
     }
@@ -1919,10 +2100,17 @@ io.on('connection', (socket) => {
     registerFail(key);
     return 'Senha atual incorreta.';
   }
+  // o código de recuperação da conta também vale: sozinho ele já troca a senha em auth:recover
+  function usarCodigoDaConta(u, code) {
+    const limpo = code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const entry = limpo && (u.recoveryCodes || []).find(c => !c.used && c.hash === store.sha256(limpo));
+    if (entry) entry.used = true;
+    return !!entry;
+  }
   function totpError(u, code) {
     const key = `conta:2fa:${u.id}`, lock = checkLock(key);
     if (lock) return lock;
-    if (verifyTotp(u.totp.secret, str(code, 20)) || use2faCode(u, str(code, 20))) { loginAttempts.delete(key); return null; }
+    if (verifyTotp(u.totp.secret, str(code, 20)) || use2faCode(u, str(code, 20)) || usarCodigoDaConta(u, str(code, 20))) { loginAttempts.delete(key); return null; }
     registerFail(key);
     return 'Código de verificação inválido.';
   }
@@ -2046,13 +2234,15 @@ io.on('connection', (socket) => {
     }
     // só zera os erros depois das duas etapas: zerar na senha deixava chutar o código sem limite
     loginAttempts.delete(attemptKey(loginKey));
-    if ((device && !(u.devices || []).includes(device)) || (ip && !(u.ips || []).includes(ip))) {
-      const onde = shellVersion ? `app ${shellVersion}` : 'navegador';
-      u.notices = (u.notices || []).slice(-19);
-      u.notices.push({ text: `Novo acesso à sua conta (${onde}, ${ip}). Se não foi você, troque a senha em Configurações › Conta e segurança.`, from: 'Segurança', createdAt: now() });
-    }
+    const novo = (device && !(u.devices || []).includes(device)) || (ip && !(u.ips || []).includes(ip));
     const banned = banCheck(u.id);
     if (banned) return banned;
+    if (novo) {
+      const onde = shellVersion ? `app ${shellVersion}` : 'navegador';
+      const aviso = { id: msgId(), text: `Novo acesso à sua conta (${onde}, ${ip}). Se não foi você, troque a senha em Configurações › Conta e segurança.`, from: 'Segurança', createdAt: now() };
+      if (isOnline(u.id)) emitToUser(u.id, 'app:notice', aviso); // esta conexão ainda não está na conta, então não recebe
+      else u.notices = [...(u.notices || []), { ...aviso, exceto: device || ip }].slice(-20);
+    }
     if (u.password.mode === 'temp' && u.password.expiresAt && u.password.expiresAt < now()) {
       const ticket = crypto.randomBytes(16).toString('hex');
       expiredTickets.set(ticket, { uid: u.id, exp: now() + 10 * 60000 });
@@ -2109,7 +2299,9 @@ io.on('connection', (socket) => {
     s.expiresAt = now() + SESSION_TTL;
     s.device = ua;
     return ok(attach(s.uid, key, { todos: data.perfis !== 'aos-poucos' }));
-  }, { auth: false, limit: 10 });
+  }, { auth: false, limit: 10,
+    // depois de um reinício a rede inteira volta junta: sessão que existe conta sozinha, a inventada conta por rede
+    chave: (data) => { const k = store.sha256(str(data.token, 100)); return Object.hasOwn(db.sessions, k) ? `s:${k}:auth:resume` : null; } });
 
   on('auth:logout', () => {
     if (socket.data.sessionKey) delete db.sessions[socket.data.sessionKey];
@@ -2145,8 +2337,8 @@ io.on('connection', (socket) => {
   // ---------------- 2FA ----------------
   on('security:totp-start', (data, me) => {
     if (me.totp?.enabled) return fail('A verificação em duas etapas já está ativada.');
-    const secret = me.totp?.secret || base32Encode(crypto.randomBytes(20));
-    me.totp = { secret, enabled: false, codes: me.totp?.codes || [] };
+    const secret = base32Encode(crypto.randomBytes(20)); // nunca reaproveita a chave de antes
+    me.totp = { secret, enabled: false, codes: [] };
     scheduleSave();
     return ok({
       secret,
@@ -2168,8 +2360,7 @@ io.on('connection', (socket) => {
     if (!me.totp?.enabled) return fail('A verificação não está ativada.');
     const wrong = passwordError(me, data.password) || totpError(me, data.code);
     if (wrong) return fail(wrong);
-    me.totp.enabled = false;
-    me.totp.codes = [];
+    me.totp = { secret: '', enabled: false, codes: [] };
     scheduleSave(); pushMe(me.id);
     return ok({ text: 'Verificação em duas etapas desativada.' });
   }, { limit: 5, flush: true });
@@ -2218,13 +2409,37 @@ io.on('connection', (socket) => {
   }, { limit: 5, flush: true });
 
   // ---------------- PERFIL ----------------
+  // confere tudo antes de gravar: uma imagem recusada não pode deixar metade da mudança feita
   on('profile:update', async (data, me) => {
+    let nome = null;
     if (data.displayName !== undefined) {
-      const n = cleanName(data.displayName);
-      if (n.length < 2) return fail('O nome precisa ter pelo menos 2 caracteres.');
-      if (n !== me.displayName && nameError(me.id, n)) return fail(nameError(me.id, n));
-      me.displayName = n;
+      nome = cleanName(data.displayName);
+      if (nome.length < 2) return fail('O nome precisa ter pelo menos 2 caracteres.');
+      if (nome !== me.displayName && nameError(me.id, nome)) return fail(nameError(me.id, nome));
     }
+    const imagens = [];
+    for (const field of ['avatar', 'banner']) {
+      if (data[field] === undefined || data[field] === null) continue;
+      if (data[field] === '') { imagens.push({ field, url: '' }); continue; }
+      const parsed = store.dataUrlToBuffer(data[field]);
+      if (!parsed) return fail('Imagem inválida. Use PNG, JPG, GIF ou WEBP.');
+      if (parsed.mime === 'image/gif' && !tierInfo(me).animatedAvatar) return fail('Avatar e banner animados são um benefício do GR.');
+      if (parsed.buffer.length > 2.5 * 1024 * 1024) return fail('Imagem muito grande (máx. 2,5 MB).');
+      const blocked = await checkImage(me, parsed.buffer, { kind: field, mime: parsed.mime });
+      if (blocked) return { ok: false, ...blocked };
+      imagens.push({ field, parsed });
+    }
+    // a conferência das imagens demora: a conta pode ter sido apagada e o nome pode ter deixado de valer nesse tempo
+    if (!contaViva(me.id)) return fail('Conta não encontrada.');
+    if (nome && nome !== me.displayName && nameError(me.id, nome)) return fail(nameError(me.id, nome));
+    for (const i of imagens) {
+      if (!i.parsed) continue;
+      const saved = saveImage(me, i.parsed, i.field);
+      if (saved.error) { limpeza.soltar(...imagens.map(x => x.url)); return fail(saved.error); }
+      i.url = saved.url;
+    }
+
+    if (nome) me.displayName = nome;
     if (data.about !== undefined) me.about = str(data.about, 190);
     if (data.status !== undefined && STATUSES.includes(data.status)) me.status = data.status;
     if (data.customStatus !== undefined) me.customStatus = str(data.customStatus, 60).trim();
@@ -2239,20 +2454,8 @@ io.on('connection', (socket) => {
       if (data.profileColors === null) me.profileColors = null;
       else if (tierInfo(me).customTheme && Array.isArray(data.profileColors) && data.profileColors.length === 2 && data.profileColors.every(isHex)) me.profileColors = data.profileColors;
     }
-    const imagensDeAntes = [me.avatar, me.banner];
-    for (const field of ['avatar', 'banner']) {
-      if (data[field] === undefined || data[field] === null) continue;
-      if (data[field] === '') { me[field] = ''; continue; }
-      const parsed = store.dataUrlToBuffer(data[field]);
-      if (!parsed) return fail('Imagem inválida. Use PNG, JPG, GIF ou WEBP.');
-      if (parsed.mime === 'image/gif' && !tierInfo(me).animatedAvatar) return fail('Avatar e banner animados são um benefício do GR.');
-      if (parsed.buffer.length > 2.5 * 1024 * 1024) return fail('Imagem muito grande (máx. 2,5 MB).');
-      const blocked = await checkImage(me, parsed.buffer, { kind: field === 'avatar' ? 'avatar' : 'banner', mime: parsed.mime });
-      if (blocked) return { ok: false, ...blocked };
-      const saved = saveImage(me, parsed, field);
-      if (saved.error) return fail(saved.error);
-      me[field] = saved.url;
-    }
+    const imagensDeAntes = imagens.map(i => me[i.field]);
+    for (const i of imagens) me[i.field] = i.url;
     limpeza.soltar(...imagensDeAntes);
     scheduleSave();
     pushMe(me.id);
@@ -2414,6 +2617,9 @@ io.on('connection', (socket) => {
   on('dm:close', (data, me) => {
     const id = parseId(data.id);
     me.dms = me.dms.filter(x => x !== id);
+    // sem isto o número de não lidas ficaria aceso numa conversa que não aparece mais
+    const ctx = id && resolveChannel('dm:' + [me.id, id].sort((a, b) => a - b).join(':'));
+    if (ctx) { marcarLido(me, ctx); emitToUser(me.id, 'channel:read', { channelIds: [ctx.id] }); }
     scheduleSave(); pushMe(me.id);
   });
 
@@ -2584,7 +2790,25 @@ io.on('connection', (socket) => {
   // regras do canal que valem para enviar, encaminhar e editar
   function slowmodeError(ctx, me) {
     if (ctx.kind !== 'server' || !(ctx.ch.slowmode > 0) || hasPerm(ctx.srv, me.id, 'MANAGE_MESSAGES')) return null;
-    return cooldown(`slow:${me.id}:${ctx.id}`, ctx.ch.slowmode * 1000) ? null : `Modo lento: espere ${ctx.ch.slowmode}s entre mensagens.`;
+    const falta = ctx.ch.slowmode * 1000 - (now() - (cooldowns.get(`slow:${me.id}:${ctx.id}`) || 0));
+    return falta > 0 ? `Modo lento: espere ${Math.ceil(falta / 1000)}s entre mensagens.` : null;
+  }
+  // só a mensagem publicada conta: a barrada não gasta a vez
+  function marcarLento(ctx, me) {
+    if (ctx.kind === 'server' && ctx.ch.slowmode > 0 && !hasPerm(ctx.srv, me.id, 'MANAGE_MESSAGES')) cooldowns.set(`slow:${me.id}:${ctx.id}`, now());
+  }
+  // começar conversa com muita gente que não é amiga é o jeito mais comum de spam
+  function conversasDemais(ctx, me) {
+    return ctx.kind === 'dm' && !isPlatformAdmin(me.id) && !(db.messages[ctx.id] || []).length && !me.friends.includes(ctx.members.find(m => m !== me.id)) &&
+      !cota(`dmnova:${me.id}`, 10, 3600000) ? 'Você começou conversas demais na última hora. Espere um pouco ou adicione a pessoa como amiga.' : null;
+  }
+  // a conversa particular vai para o topo da lista dos dois
+  function subirConversa(ctx) {
+    if (ctx.kind !== 'dm') return;
+    for (const m of ctx.members) {
+      const other = ctx.members.find(x => x !== m), u = db.users[m];
+      if (u.dms[0] !== other) { u.dms = [other, ...u.dms.filter(x => x !== other)].slice(0, 100); pushMe(m); }
+    }
   }
   const cleanMentions = (ctx, me, content) => (ctx.kind === 'server' && !hasPerm(ctx.srv, me.id, 'MENTION_EVERYONE')
     ? content.replace(/@(everyone|here)\b/g, '@\u200b$1') : content);
@@ -2594,6 +2818,11 @@ io.on('connection', (socket) => {
     const replay = replaySend(me.id, nonce);
     if (replay) return ok({ id: replay.id, duplicate: true });
     const ctx = resolveChannel(data.channelId);
+    // reenvio depois de um reinício ou de muito tempo: a mensagem já está no canal
+    if (nonce && canRead(me.id, ctx)) {
+      const ja = (db.messages[ctx.id] || []).slice(-500).findLast(m => m.nonce === nonce && m.authorId === me.id);
+      if (ja) return ok({ id: ja.id, duplicate: true });
+    }
     const err = writeError(me.id, ctx);
     if (err) return recusa(err);
     const limits = tierInfo(me);
@@ -2616,19 +2845,19 @@ io.on('connection', (socket) => {
     if (!content && !attachments.length && !poll) return fail('Mensagem vazia.');
     if (figurinhaRuim(content)) return fail('Esta figurinha não existe.');
 
-    // começar conversa com muita gente que não é amiga é o jeito mais comum de spam
-    if (ctx.kind === 'dm' && !isPlatformAdmin(me.id) && !(db.messages[ctx.id] || []).length && !me.friends.includes(ctx.members.find(m => m !== me.id)) &&
-      !cota(`dmnova:${me.id}`, 10, 3600000)) return fail('Você começou conversas demais na última hora. Espere um pouco ou adicione a pessoa como amiga.');
-    const slow = slowmodeError(ctx, me) || textQuota(me.id, content.length + (poll ? poll.question.length + poll.options.reduce((a, o) => a + o.text.length, 0) : 0));
+    const slow = conversasDemais(ctx, me) || slowmodeError(ctx, me) || textQuota(me.id, content.length + (poll ? poll.question.length + poll.options.reduce((a, o) => a + o.text.length, 0) : 0));
     if (slow) return fail(slow);
     content = cleanMentions(ctx, me, content);
+    const barrada = bots.barrar(ctx, me, poll ? [content, poll.question, ...poll.options.map(o => o.text)].join('\n') : content, { nova: true });
+    if (barrada) return fail(barrada);
 
     const replyMsg = data.replyToId ? findMessage(ctx.id, data.replyToId) : null;
     const msg = {
       id: msgId(), channelId: ctx.id, authorId: me.id, content,
       replyTo: replyMsg ? { id: replyMsg.id, authorId: replyMsg.authorId, botName: replyMsg.botName, content: str(replyMsg.content, 120) } : null,
-      attachments, poll, forwardedFrom: null, reactions: {}, pinned: false, editedAt: null, thread: [], createdAt: now(), ...cartao?.campos
+      attachments, poll, forwardedFrom: null, reactions: {}, pinned: false, editedAt: null, thread: [], createdAt: now(), ...(nonce && { nonce }), ...cartao?.campos
     };
+    marcarLento(ctx, me);
     if (!db.messages[ctx.id]) db.messages[ctx.id] = [];
     db.messages[ctx.id].push(msg);
     combinados.registrar(ctx.id, msg);
@@ -2639,17 +2868,11 @@ io.on('connection', (socket) => {
 
     if (cooldown(`earn:${me.id}`, 15000)) { me.xp += 5; addPoints(me, 3, 'message'); }
 
-    if (ctx.kind === 'dm') {
-      for (const m of ctx.members) {
-        const other = ctx.members.find(x => x !== m);
-        const u = db.users[m];
-        if (u.dms[0] !== other) { u.dms = [other, ...u.dms.filter(x => x !== other)].slice(0, 100); pushMe(m); }
-      }
-    }
+    subirConversa(ctx);
     scheduleSave();
     deliver(ctx, 'message:new', { channelId: ctx.id, serverId: ctx.srv?.id || null, message: msg });
-    if (ctx.kind === 'server' && !ctx.ch.isPrivate) botNamespace.emit('messageCreate', { channelId: ctx.id, serverId: ctx.srv.id, authorId: me.id, author: me.displayName, content });
-    chamarIA(ctx, me, msg).catch(e => console.error('[ia]', e));
+    if (ctx.kind === 'server' && !ctx.ch.isPrivate) botNamespace.to('todos').to(`srv:${ctx.srv.id}`).emit('messageCreate', { channelId: ctx.id, serverId: ctx.srv.id, messageId: msg.id, authorId: me.id, author: me.displayName, content });
+    if (!bots.mensagem(ctx, me, msg)) chamarIA(ctx, me, msg).catch(e => console.error('[ia]', e));
     return ok({ id: msg.id });
   }, { limit: 25 });
 
@@ -2659,17 +2882,24 @@ io.on('connection', (socket) => {
     const orig = findMessage(src.id, data.messageId);
     if (!orig) return fail('Mensagem original não encontrada.');
     const dst = resolveChannel(data.toChannelId);
-    const err = writeError(me.id, dst) || slowmodeError(dst, me) || textQuota(me.id, (orig.content || '').length);
+    // a enquete não vai junto (os votos são de lá): segue como texto
+    const texto = orig.content || (orig.poll ? [`📊 **${orig.poll.question}**`, ...orig.poll.options.map(o => `• ${o.text}`)].join('\n') : '');
+    if (!texto && !orig.attachments?.length) return fail('Mensagem vazia.');
+    const err = writeError(me.id, dst) || conversasDemais(dst, me) || slowmodeError(dst, me) || textQuota(me.id, texto.length);
     if (err) return recusa(err);
+    const barrada = bots.barrar(dst, me, texto, { nova: true });
+    if (barrada) return fail(barrada);
     const authorName = orig.isBot ? orig.botName : (db.users[orig.authorId]?.displayName || 'Alguém');
     const msg = {
-      id: msgId(), channelId: dst.id, authorId: me.id, content: cleanMentions(dst, me, orig.content || ''), replyTo: null,
+      id: msgId(), channelId: dst.id, authorId: me.id, content: cleanMentions(dst, me, texto), replyTo: null,
       attachments: (orig.attachments || []).map(a => ({ ...a })), poll: null,
       forwardedFrom: { authorName }, reactions: {}, pinned: false, editedAt: null, thread: [], createdAt: now()
     };
+    marcarLento(dst, me);
     if (!db.messages[dst.id]) db.messages[dst.id] = [];
     db.messages[dst.id].push(msg);
     trimChannel(dst.id);
+    subirConversa(dst);
     scheduleSave();
     deliver(dst, 'message:new', { channelId: dst.id, serverId: dst.srv?.id || null, message: msg });
     return ok({ text: 'Mensagem encaminhada.' });
@@ -2692,9 +2922,12 @@ io.on('connection', (socket) => {
     if (ehFigurinha(msg.content)) return fail('Figurinhas não podem ser editadas.');
     if (msg.combinado) return fail('Um combinado não pode ser editado. Cancele e marque outro.');
     if (msg.jogo) return fail('Uma partida não pode ser editada.');
+    if (msg.forwardedFrom) return fail('Uma mensagem encaminhada não pode ser editada.');
     if (figurinhaRuim(content)) return fail('Esta figurinha não existe.');
     const much = textQuota(me.id, content.length);
     if (much) return fail(much);
+    const barrada = bots.barrar(ctx, me, content);
+    if (barrada) return fail(barrada);
     msg.content = content;
     msg.editedAt = now();
     persist.markMessage(ctx.id, msg.id);
@@ -2709,6 +2942,12 @@ io.on('connection', (socket) => {
     const isMod = ctx.kind === 'server' && hasPerm(ctx.srv, me.id, 'MANAGE_MESSAGES');
     if (!isAuthor && !isMod) return fail('Você precisa da permissão "Gerenciar mensagens".');
     db.messages[ctx.id] = db.messages[ctx.id].filter(m => m.id !== msg.id);
+    // o trecho citado em cima das respostas também some
+    for (const m of db.messages[ctx.id]) if (m.replyTo?.id === msg.id) {
+      m.replyTo = { ...m.replyTo, content: 'Mensagem apagada' };
+      persist.markMessage(ctx.id, m.id);
+      updated(ctx, m);
+    }
     limpeza.soltar(msg.attachments, msg.content);
     if (ctx.kind === 'server' && !isAuthor) addAudit(ctx.srv, me.id, `Apagou uma mensagem de ${msg.isBot ? msg.botName : db.users[msg.authorId]?.displayName || 'alguém'}`);
     scheduleSave();
@@ -2757,6 +2996,8 @@ io.on('connection', (socket) => {
     if (msg.thread.length >= 500 || msg.thread.reduce((a, t) => a + t.content.length, 0) + content.length > 60000) return fail('Este tópico atingiu o limite de respostas.');
     const much = textQuota(me.id, content.length);
     if (much) return fail(much);
+    const barrada = bots.barrar(ctx, me, content, { nova: true });
+    if (barrada) return fail(barrada);
     msg.thread.push({ id: msgId(), authorId: me.id, content, createdAt: now() });
     persist.markMessage(ctx.id, msg.id);
     scheduleSave();
@@ -2822,6 +3063,7 @@ io.on('connection', (socket) => {
       }
     }
     if (!serverId && data.serverId && findServer(data.serverId)?.members[me.id]) serverId = data.serverId;
+    if (serverId && findServer(serverId)?.ownerId === targetId) serverId = null; // contra quem manda no servidor: vai para a equipe
     const rep = {
       id: store.newId('rep'), serverId: serverId || 'srv-geral', reporterId: me.id, targetId,
       category: str(data.category, 40), reason: str(data.reason, 500), messageContent, createdAt: now()
@@ -2841,6 +3083,8 @@ io.on('connection', (socket) => {
     const srv = rep && findServer(rep.serverId);
     const daEquipe = rep?.serverId === 'srv-geral' && isPlatformAdmin(me.id);
     if (!srv || !(daEquipe || hasPerm(srv, me.id, 'BAN_MEMBERS') || hasPerm(srv, me.id, 'KICK_MEMBERS'))) return fail('Sem permissão.');
+    // o ADM fixo pode: senão a denúncia contra o único ADM ficaria presa
+    if (rep.targetId === me.id && !isFixedAdmin(me.id)) return fail('Sem permissão.');
     db.reports = db.reports.filter(r => r !== rep);
     // quem denunciou fica sabendo que alguém olhou, mas não o que foi feito com a outra pessoa
     if (['agiu', 'nada'].includes(data.resultado)) {
@@ -3147,6 +3391,7 @@ io.on('connection', (socket) => {
     }
     const members = Object.keys(srv.members);
     db.servers = db.servers.filter(s => s !== srv);
+    botNamespace.in(`srv:${srv.id}`).disconnectSockets(true);
     db.reports = db.reports.filter(r => r.serverId !== srv.id);
     scheduleSave();
     for (const uid of members) { emitToUser(uid, 'server:removed', { serverId: srv.id }); syncServerRooms(uid); }
@@ -3161,7 +3406,9 @@ io.on('connection', (socket) => {
     removeFromServerVoice(srv, me.id);
     addAudit(srv, me.id, 'Saiu do servidor');
     scheduleSave();
-    pushServer(srv, [me.id]);
+    if (Object.keys(srv.members).length <= SERVIDOR_GRANDE) pushServer(srv, [me.id]);
+    else { emitToUser(me.id, 'server:removed', { serverId: srv.id }); syncServerRooms(me.id); pushServerLater(srv); }
+    bots.saiu(srv, me.id);
   });
 
   on('server:transfer', (data, me) => {
@@ -3220,14 +3467,16 @@ io.on('connection', (socket) => {
     if (srv.bans.includes(me.id)) return fail('Você foi banido deste servidor.');
     if (srv.members[me.id]) return ok({ serverId: srv.id });
     addMember(srv, me.id);
+    bots.darCargo(srv, me.id);
     const inv = srv.invites.find(i => i.code === code);
     if (inv) inv.uses++;
     addAudit(srv, me.id, 'Entrou no servidor');
     scheduleSave();
-    pushServer(srv);
+    if (Object.keys(srv.members).length <= SERVIDOR_GRANDE) pushServer(srv);
+    else { emitToUser(me.id, 'server:update', serverView(srv, me.id)); syncServerRooms(me.id); pushServerLater(srv); }
     const first = srv.channels.find(c => c.type === 'text' && !c.isPrivate);
     // entrar e sair em série não enche o canal de avisos
-    if (first && cooldown(`entrou:${me.id}:${srv.id}`, 10 * 60000)) systemMessage(resolveChannel(first.id), `**${me.displayName}** entrou no servidor. Boas-vindas!`);
+    if (first && cooldown(`entrou:${me.id}:${srv.id}`, 10 * 60000) && !bots.entrou(srv, me.id)) systemMessage(resolveChannel(first.id), `**${me.displayName}** entrou no servidor. Boas-vindas!`);
     return ok({ serverId: srv.id });
   }, { limit: 10 });
 
@@ -3320,15 +3569,27 @@ io.on('connection', (socket) => {
     emitToUser(target, 'app:notify', { text: `Você foi expulso de ${srv.name}.` });
   }));
 
-  on('member:ban', (data, me) => moderate(data, me, 'BAN_MEMBERS', (srv, target) => {
-    if (!srv.bans.includes(target)) srv.bans.push(target);
-    delete srv.members[target];
-    removeFromServerVoice(srv, target);
-    addAudit(srv, me.id, `Baniu ${db.users[target].displayName}`);
-    scheduleSave();
-    pushServer(srv, [target]);
-    emitToUser(target, 'app:notify', { text: `Você foi banido de ${srv.name}.` });
-  }));
+  on('member:ban', (data, me) => {
+    // quem ofendeu e saiu também pode ser banido, para não voltar pelo convite
+    const { srv: daqui, error } = srvWith(data, me, 'BAN_MEMBERS'), saiu = parseId(data.targetId);
+    if (!error && saiu && db.users[saiu] && !daqui.members[saiu] && saiu !== me.id && saiu !== daqui.ownerId) {
+      if (daqui.bans.includes(saiu)) return ok();
+      daqui.bans.push(saiu);
+      addAudit(daqui, me.id, `Baniu ${db.users[saiu].displayName} (já tinha saído)`);
+      scheduleSave();
+      pushServer(daqui);
+      return ok();
+    }
+    return moderate(data, me, 'BAN_MEMBERS', (srv, target) => {
+      if (!srv.bans.includes(target)) srv.bans.push(target);
+      delete srv.members[target];
+      removeFromServerVoice(srv, target);
+      addAudit(srv, me.id, `Baniu ${db.users[target].displayName}`);
+      scheduleSave();
+      pushServer(srv, [target]);
+      emitToUser(target, 'app:notify', { text: `Você foi banido de ${srv.name}.` });
+    });
+  });
 
   on('member:unban', (data, me) => {
     const { srv, error } = srvWith(data, me, 'BAN_MEMBERS');
@@ -3349,7 +3610,11 @@ io.on('connection', (socket) => {
     if (minutes) { removeFromServerVoice(srv, target); emitToUser(target, 'app:notify', { text: `Você está de castigo em ${srv.name} por ${minutes} min.` }); }
   }));
 
+  // ---------------- BOTS ----------------
+  for (const [evento, fazer] of Object.entries(bots.pedidos)) on(evento, fazer, { limit: 15 });
+
   // ---------------- CANAIS ----------------
+  const SEM_CARGO_NO_CANAL = 'Marque um cargo seu em "Quem pode ver", senão você perde o acesso ao canal.';
   on('channel:create', (data, me) => {
     const { srv, error } = srvWith(data, me, 'MANAGE_CHANNELS');
     if (error) return fail(error);
@@ -3365,6 +3630,7 @@ io.on('connection', (socket) => {
       slowmode: Math.max(0, Math.min(3600, Number(data.slowmode) || 0)),
       topic: str(data.topic, 200)
     };
+    if (!canViewChannel(srv, ch, me.id)) return fail(SEM_CARGO_NO_CANAL);
     srv.channels.push(ch);
     addAudit(srv, me.id, `Criou o canal ${name}`);
     scheduleSave(); pushServer(srv);
@@ -3376,21 +3642,30 @@ io.on('connection', (socket) => {
     if (error) return fail(error);
     const ch = srv.channels.find(c => c.id === data.channelId);
     if (!ch || !canViewChannel(srv, ch, me.id)) return fail('Canal não encontrado.');
+    // tudo é conferido antes de mudar qualquer campo
+    const isPrivate = data.isPrivate !== undefined ? !!data.isPrivate : ch.isPrivate;
+    const allowedRoles = !isPrivate ? [] : Array.isArray(data.allowedRoles) ? srv.roles.map(x => x.id).filter(r => data.allowedRoles.includes(r)) : ch.allowedRoles || [];
+    if (!canViewChannel(srv, { ...ch, isPrivate, allowedRoles }, me.id)) return fail(SEM_CARGO_NO_CANAL);
+    const mover = data.move === 'up' || data.move === 'down';
+    const i = srv.channels.indexOf(ch);
+    let j = i;
+    if (mover) {
+      // na tela, texto e voz ficam em listas separadas: pula os da outra lista e os que a pessoa não vê
+      const passo = data.move === 'up' ? -1 : 1, voz = ch.type === 'voice';
+      do j += passo; while (srv.channels[j] && ((srv.channels[j].type === 'voice') !== voz || !canViewChannel(srv, srv.channels[j], me.id)));
+      if (!srv.channels[j]) return fail(data.move === 'up' ? 'Este canal já é o primeiro.' : 'Este canal já é o último.');
+    }
     if (data.name !== undefined) {
       let name = cleanName(data.name, 40);
       if (ch.type !== 'voice') name = name.toLowerCase().replace(/\s+/g, '-');
       if (name) ch.name = name;
     }
     if (data.topic !== undefined) ch.topic = str(data.topic, 200);
-    if (data.isPrivate !== undefined) ch.isPrivate = !!data.isPrivate;
-    if (Array.isArray(data.allowedRoles)) ch.allowedRoles = srv.roles.map(x => x.id).filter(r => data.allowedRoles.includes(r));
-    if (!ch.isPrivate) ch.allowedRoles = [];
+    Object.assign(ch, { isPrivate, allowedRoles });
     if (data.slowmode !== undefined) ch.slowmode = Math.max(0, Math.min(3600, Number(data.slowmode) || 0));
-    if (data.move === 'up' || data.move === 'down') {
-      const i = srv.channels.indexOf(ch), j = i + (data.move === 'up' ? -1 : 1);
-      if (j >= 0 && j < srv.channels.length) [srv.channels[i], srv.channels[j]] = [srv.channels[j], srv.channels[i]];
-    }
-    addAudit(srv, me.id, `Editou o canal ${ch.name}`);
+    if (mover) [srv.channels[i], srv.channels[j]] = [srv.channels[j], srv.channels[i]];
+    const editou = ['name', 'topic', 'isPrivate', 'allowedRoles', 'slowmode'].some(k => data[k] !== undefined);
+    addAudit(srv, me.id, `${mover && !editou ? 'Moveu' : 'Editou'} o canal ${ch.name}`);
     scheduleSave(); pushServer(srv);
   });
 
@@ -3414,6 +3689,7 @@ io.on('connection', (socket) => {
     const lig = ctx?.kind === 'dm' && ctx.members.includes(me.id) ? ligacaoAtiva(ctx.id) : null;
     if (!lig) {
       if (!ctx || ctx.kind !== 'server' || ctx.ch.type !== 'voice') return fail(ctx?.kind === 'dm' ? 'Essa ligação já terminou.' : 'Sala de voz não encontrada.');
+      if ((me.globalMuteUntil || 0) > now()) return fail('Você foi silenciado pela equipe do NiteGR.');
       if (!canViewChannel(ctx.srv, ctx.ch, me.id) || !hasPerm(ctx.srv, me.id, 'CONNECT_VOICE')) return fail('Sem permissão para entrar nesta sala.');
       if (isTimedOut(ctx.srv, me.id)) return fail('Você está de castigo neste servidor.');
       if (ctx.srv.id === 'srv-geral' && !me.regras && !isPlatformAdmin(me.id)) return fail('Leia e aceite as regras no canal regras para poder falar aqui.');
@@ -3555,6 +3831,7 @@ io.on('connection', (socket) => {
     ligacoes.set(l.id, l);
     l.timer = setTimeout(() => encerrarLigacao(l, 'sem-resposta'), TOQUE_MS);
     emitToUser(id, 'call:incoming', ligacaoPublica(l));
+    espera.tocar(id);
     return ok({ ligacao: ligacaoPublica(l) });
   }, { limit: 8 });
 
@@ -3640,7 +3917,7 @@ io.on('connection', (socket) => {
   });
 
   adminOn('admin:hoje', (data, me) => ok({
-    ...hoje.resumo(),
+    ...hoje.resumo(isFixedAdmin(me.id) ? null : me.id),
     saude: {
       gravando: !saveFailing, ephemeral: DISCO_VOLATIL, baixadoEm: db.meta.backupBaixadoEm || 0, turn: TURN_URLS.length > 0,
       // só o dono consegue resolver, e não convém contar para o resto da equipe
@@ -3702,7 +3979,7 @@ io.on('connection', (socket) => {
     return ok({ users: list });
   });
 
-  adminOn('admin:inspect', (data) => {
+  adminOn('admin:inspect', (data, me) => {
     const id = parseId(data.id);
     const u = id && db.users[id];
     if (!u) return fail('Nenhuma conta com esse número.');
@@ -3724,7 +4001,7 @@ io.on('connection', (socket) => {
         inventory: u.inventory, equipped: u.equipped,
         friends: u.friends.length, blocked: u.blocked.length,
         servers: db.servers.filter(s => s.members[u.id]).map(s => ({ id: s.id, name: s.name, owner: s.ownerId === u.id })),
-        reportsAgainst: db.reports.filter(r => r.targetId === u.id).slice(0, 20).map(r => ({ category: r.category, reason: r.reason, messageContent: r.messageContent, createdAt: r.createdAt, reporter: db.users[r.reporterId]?.displayName })),
+        reportsAgainst: (u.id === me.id && !isFixedAdmin(me.id) ? [] : db.reports.filter(r => r.targetId === u.id)).slice(0, 20).map(r => ({ category: r.category, reason: r.reason, messageContent: r.messageContent, createdAt: r.createdAt, reporter: db.users[r.reporterId]?.displayName })),
         bans: db.platformBans.filter(b => b.uid === u.id).map(banView),
         flags: db.flags.filter(f => f.uid === u.id).slice(0, 20),
         messages, uploads: uploads.length, uploadsBytes: uploads.reduce((a, x) => a + x.size, 0),
@@ -3778,15 +4055,16 @@ io.on('connection', (socket) => {
       if (o.status === 'awaiting_payment' && o.expiresAt <= now()) { o.status = 'expired'; changed = true; }
     }
     if (changed) scheduleSave();
-    const orders = db.meta.pixOrders.slice().sort((a, b) => b.createdAt - a.createdAt).slice(0, 100).map(o => ({
+    // os que esperam conferência vêm todos, por mais antigos que sejam
+    const todos = db.meta.pixOrders.slice().sort((a, b) => b.createdAt - a.createdAt), emConferencia = todos.filter(o => o.status === 'under_review');
+    const orders = [...emConferencia, ...todos.filter(o => o.status !== 'under_review').slice(0, 100)].map(o => ({
       ...o,
       userName: db.users[o.uid]?.displayName || '—',
       toName: o.to && o.to !== o.uid ? db.users[o.to]?.displayName || '—' : null,
       tierName: catalog.GR_TIERS[o.tier]?.name || o.tier,
       expired: o.expiresAt <= now() && o.status === 'awaiting_payment'
     }));
-    const pending = orders.filter(o => o.status === 'under_review').length;
-    return ok({ orders, pending });
+    return ok({ orders, pending: emConferencia.length });
   });
 
   // Dados do recebedor e preços: só o #1. Pedidos já criados mantêm o valor cobrado.
@@ -3834,7 +4112,6 @@ io.on('connection', (socket) => {
     order.approvedAt = now();
     order.note = '';
     adminLog(me.id, `Aprovou Pix de ${buyer.displayName} #${buyer.id}: ${tier.name}${order.to && order.to !== buyer.id ? ` para ${target.displayName} #${target.id}` : ''}`, buyer.id);
-    if (order.to && order.to !== buyer.id) emitToUser(order.to, 'app:notify', { text: `${buyer.displayName} pagou via Pix e você recebeu ${result.text}` });
     emitToUser(buyer.id, 'app:notify', { text: `Pagamento Pix aprovado! ${result.text}` });
     emitToUser(order.uid, 'pix:update', { orderId: order.id, status: order.status });
     hoje.mudou();
@@ -3894,10 +4171,10 @@ io.on('connection', (socket) => {
     const ban = db.platformBans.find(b => b.id === str(data.banId, 60));
     if (!ban) return fail('Banimento não encontrado.');
     if (!ban.active) return fail('Esse banimento já foi removido.');
-    ban.active = false;
-    ban.liftedBy = me.id;
-    ban.liftedAt = now();
-    adminLog(me.id, `Removeu o banimento de ${ban.uid ? `${db.users[ban.uid]?.displayName} #${ban.uid}` : ban.ip || 'serial'}${ban.auto ? ' (era automático)' : ''}`, ban.uid);
+    // a conta pode ter mais de um: sai com todos, senão continuaria sem entrar
+    const todos = db.platformBans.filter(b => b === ban || (ban.uid && b.uid === ban.uid && banIsActive(b)));
+    for (const b of todos) Object.assign(b, { active: false, liftedBy: me.id, liftedAt: now() });
+    adminLog(me.id, `Removeu o banimento de ${ban.uid ? `${db.users[ban.uid]?.displayName} #${ban.uid}` : ban.ip || 'serial'}${ban.auto ? ' (era automático)' : ''}${todos.length > 1 ? ` (${todos.length} banimentos)` : ''}`, ban.uid);
     scheduleSave();
     return ok({ text: 'Banimento removido. A pessoa já pode entrar de novo.' });
   });
@@ -3907,6 +4184,7 @@ io.on('connection', (socket) => {
     if (error) return fail(error);
     const minutes = Math.max(0, Math.min(525600, Number(data.minutes) || 0));
     u.globalMuteUntil = minutes ? now() + minutes * 60000 : 0;
+    if (minutes) for (const srv of db.servers) removeFromServerVoice(srv, u.id);
     adminLog(me.id, minutes ? `Silenciou ${u.displayName} #${u.id} por ${minutes} min` : `Tirou o silêncio de ${u.displayName} #${u.id}`, u.id);
     scheduleSave(); pushMe(u.id);
     if (minutes) emitToUser(u.id, 'app:notify', { text: `A equipe do NiteGR te silenciou por ${minutes} min.` });
@@ -3973,6 +4251,20 @@ io.on('connection', (socket) => {
       count += list.length - kept.length;
       if (kept.length < list.length) soltarAnexos(list.filter(m => m.authorId === u.id));
       db.messages[chId] = kept;
+      // o que ficou de outras pessoas: saem as respostas dela nos tópicos e o que foi citado dela
+      const ctx = resolveChannel(chId);
+      for (const m of kept) {
+        const respostas = (m.thread || []).filter(r => r.authorId === u.id), citada = m.replyTo?.authorId === u.id && !m.replyTo.botName;
+        if (!respostas.length && !citada) continue;
+        if (respostas.length) {
+          limpeza.soltar(...respostas.map(r => r.content));
+          m.thread = m.thread.filter(r => r.authorId !== u.id);
+          count += respostas.length;
+        }
+        if (citada) m.replyTo = { ...m.replyTo, content: 'Mensagem apagada' };
+        persist.markMessage(chId, m.id);
+        if (ctx) deliver(ctx, 'message:updated', { channelId: chId, message: m });
+      }
     }
     adminLog(me.id, `Apagou ${count} mensagens de ${u.displayName} #${u.id}`, u.id);
     scheduleSave();
@@ -4018,6 +4310,7 @@ io.on('connection', (socket) => {
     const text = str(data.text, 1500).trim();
     if (data.status !== undefined && !TICKET_STATUS.includes(data.status)) return fail('Situação inválida.');
     if (data.status === undefined && !text) return fail('Escreva a resposta.');
+    const antes = t.status;
     if (data.status !== undefined) t.status = data.status;
     if (text) {
       t.replies.push({ by: 'equipe', text, at: now() });
@@ -4025,6 +4318,8 @@ io.on('connection', (socket) => {
     }
     t.updatedAt = now();
     adminLog(me.id, `${text ? 'Respondeu' : 'Atualizou'} o pedido "${t.title}" (${t.status})`, t.uid);
+    if (text) respondeuPedido(t);
+    else if (t.status !== antes && ['feito', 'recusado'].includes(t.status)) avisoDoPedido(t, `Seu pedido "${t.title}" mudou de situação.`);
     scheduleSave();
     const visto = t.visitante ? visitante.paraEquipe(t) : t;
     (t.uid ? io.to(`user:${t.uid}`) : io).to('platform-admins').emit('support:changed', { ticket: visto, resposta: !!text, situacao: data.status !== undefined });
@@ -4033,6 +4328,7 @@ io.on('connection', (socket) => {
   });
 
   mural.registrar(on, adminOn);
+  galeria.registrar(on);
 
   adminOn('admin:announcement', (data, me) => {
     const text = str(data.text, 300).trim();
@@ -4146,7 +4442,9 @@ io.on('connection', (socket) => {
     if (presence.get(uid).size === 0) {
       presence.delete(uid);
       idleUsers.delete(uid);
-      pushProfile(uid);
+      // recarregar a página ou trocar de rede não pisca como offline
+      if (espera.dormindo(uid)) pushProfile(uid);
+      else setTimeout(() => { if (!isOnline(uid)) pushProfile(uid); }, 5000).unref();
     }
   });
 });
@@ -4176,7 +4474,15 @@ function applyExternalUserEdit(uid, cols, { log = true } = {}) {
   scheduleSave();
 }
 
-for (const { uid, cols } of pendingCols) applyExternalUserEdit(uid, cols, { log: false });
+// Quem saiu de ADMIN_IDS ainda tem admin = 1 na coluna: isso não é uma promoção feita por fora.
+const fixosAntes = Array.isArray(db.meta.admsFixos) ? db.meta.admsFixos : ['1', '2', '3'];
+for (const { uid, cols } of pendingCols) {
+  const saiu = Number(cols.admin) === 1 && !isFixedAdmin(uid) && fixosAntes.includes(uid) && !db.meta.extraAdmins.includes(uid);
+  applyExternalUserEdit(uid, saiu ? { ...cols, admin: null } : cols, { log: false });
+}
+db.meta.admsFixos = [...FIXED_ADMINS];
+// denúncias antigas contra quem manda no servidor passam para a equipe
+for (const r of db.reports) if (findServer(r.serverId)?.ownerId === r.targetId) r.serverId = 'srv-geral';
 writeNow();
 if (importedFrom) {
   console.log(`[banco] Contas antigas importadas de ${importedFrom}.`);
@@ -4194,6 +4500,7 @@ setInterval(() => {
   try {
     if (persist.integrity && !persist.integrity()) {
       console.error('[banco] ATENÇÃO: a checagem de integridade (quick_check) falhou. Faça um backup e verifique o disco.');
+      avisarDono('integridade');
     }
   } catch (e) { console.error('[banco] checagem de integridade:', e.message); }
 }, 12 * 3600000);
@@ -4233,7 +4540,7 @@ cofre?.ligar();
 const ESPERA_DA_PASSAGEM = (Number(env('COFRE_ESPERA_S')) || 180) * 1000;
 // Ninguém muda mais nada aqui. Fechar a conexão (em vez de "desconectar") faz o app tentar de novo sozinho
 // e cair no servidor novo.
-const soltarConexoes = () => { for (const c of Object.values(io.engine.clients)) c.close(true); };
+const soltarConexoes = () => { espera.soltar(); for (const c of Object.values(io.engine.clients)) c.close(true); };
 async function entregarTudo() {
   entregando = true;
   soltarConexoes();

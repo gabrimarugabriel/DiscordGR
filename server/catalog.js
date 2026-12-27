@@ -212,12 +212,12 @@ const GR_TIERS = {
   },
   ultra: {
     id: 'ultra', name: 'GR Ultra', price: 60000, priceBRL: BRL(24.90),
-    blurb: 'O topo: 4K/120, ultra bitrate e molduras exclusivas.',
+    blurb: '4K · 120 fps · ultra bitrate',
     multiplier: 15, discount: 0.3, uploadMB: 7 * 1024, messageLength: 12000,
     stream: { maxHeight: 2160, maxFps: 120, maxBitrate: 75000000 },
     dailyMultiplier: 5, animatedAvatar: true, customTheme: true,
     bonus: 20000, exclusiveFrames: true, ultraBitrate: true,
-    perks: ['Transmissões até 4K · 120 fps', 'Ultra bitrate de 75 Mbps', 'Anexos até 7 GB', 'Cristais ×15', 'Molduras exclusivas', '30% off na loja', 'Diária ×5', '+20.000 cristais ao assinar']
+    perks: ['Transmissões até 4K · 120 fps', 'Ultra bitrate de 75 Mbps', 'Anexos até 7 GB', 'Cristais ×15', '30% off na loja', 'Diária ×5', '+20.000 cristais ao assinar']
   }
 };
 

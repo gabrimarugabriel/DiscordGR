@@ -20,7 +20,7 @@
   --luz-b: color-mix(in srgb, var(--accent-3) 17%, transparent);
   --noite: radial-gradient(900px 520px at 8% -12%, var(--luz-a), transparent 70%), radial-gradient(1000px 640px at 104% 108%, var(--luz-b), transparent 68%), var(--bg0);
 }
-[data-theme="light"] {
+[data-claro] {
   --fim: color-mix(in srgb, var(--accent) 80%, #0a1c4a);
   --topo-luz: inset 0 1px 0 #fff;
   --vidro: rgba(255, 255, 255, .5);
@@ -72,9 +72,9 @@ body { background: var(--noite) fixed; }
 
 .btn { border-radius: var(--r); }
 :root:not([data-effects="off"]) :is(.btn.primary, .btn.gr-btn, .composer .tool.send):not(:disabled), :is(.btn.primary, .btn.gr-btn, .composer .tool.send):not(:disabled) { background: var(--grad); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), var(--brilho); }
-.btn.primary:hover:not(:disabled), [data-theme="light"] .btn.primary:hover:not(:disabled), .btn.gr-btn:hover:not(:disabled) { background: var(--grad); filter: brightness(1.06) saturate(1.06); }
+.btn.primary:hover:not(:disabled), [data-claro] .btn.primary:hover:not(:disabled), .btn.gr-btn:hover:not(:disabled) { background: var(--grad); filter: brightness(1.06) saturate(1.06); }
 :is(.btn.primary, .btn.gr-btn) { --varre: color-mix(in srgb, #fff 26%, transparent); --varre-forte: color-mix(in srgb, #fff 26%, transparent); }
-[data-theme="light"] :is(.btn.primary, .btn.gr-btn) { --varre: color-mix(in srgb, #000 16%, transparent); }
+[data-claro] :is(.btn.primary, .btn.gr-btn) { --varre: color-mix(in srgb, #000 16%, transparent); }
 .chip.active, .tab.active, .seg.active { background: color-mix(in srgb, var(--accent) 17%, var(--bg3)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 62%, transparent) !important; }
 .switch:checked { background: var(--grad); }
 .wallet, .gr-chip { background: var(--grad); color: var(--on-accent); }
@@ -99,8 +99,8 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color])
   background: linear-gradient(150deg, var(--accent-strong), var(--p) 55%, color-mix(in oklab, var(--p) 84%, var(--punch))); color: var(--pi);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 8px 22px -16px var(--p);
 }
-[data-theme="light"] .messages .msg.own .msg-body { --claro: 14%; }
-[data-theme="light"][data-bubbles="bubble"] .messages .msg.own:not(.com-figurinha):not(.system):not(.blocked):not([class*="bubble-"]) .msg-body { --bg1: color-mix(in srgb, #000 16%, var(--p)); --bg2: var(--bg1); --bg3: var(--bg1); --bg4: color-mix(in srgb, #000 24%, var(--p)); background: linear-gradient(150deg, var(--p), var(--fim)); }
+[data-claro] .messages .msg.own .msg-body { --claro: 14%; }
+[data-claro][data-bubbles="bubble"] .messages .msg.own:not(.com-figurinha):not(.system):not(.blocked):not([class*="bubble-"]) .msg-body { --bg1: color-mix(in srgb, #000 16%, var(--p)); --bg2: var(--bg1); --bg3: var(--bg1); --bg4: color-mix(in srgb, #000 24%, var(--p)); background: linear-gradient(150deg, var(--p), var(--fim)); }
 .messages .own .edit-box { background: var(--bg2) !important; }
 [data-bubbles="bubble"] .messages .msg.own .msg-body .md-link { text-decoration: underline; text-underline-offset: 3px; }
 .reactions .react { box-shadow: inset 0 0 0 1px var(--borda); }
@@ -124,6 +124,12 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color])
 html:not(.iphone) .stage-grid:has(.tile.camera):not([data-count="1"]) { grid-template-columns: repeat(2, minmax(0, 1fr)); justify-content: center; }
 html:not(.iphone) .stage-grid:has(.tile.camera):is([data-count="3"], [data-count="5"], [data-count="6"], [data-count="7"], [data-count="8"], [data-count="9"]) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 html:not(.iphone) .stage-grid[data-count="4"]:has(.tile.camera) .tile { max-height: 21vh; }
+/* só telas: três ou mais dividem a altura do palco; com muitas, a grade rola por dentro */
+@media (min-width: 601px) {
+  html:not(.iphone) .stage-grid:not(:has(.tile.camera)):not([data-count="0"], [data-count="1"], [data-count="2"]) { grid-template-columns: repeat(2, minmax(0, 1fr)); overflow-y: auto; }
+  html:not(.iphone) .stage-grid:not(:has(.tile.camera)):not([data-count="0"], [data-count="1"], [data-count="2"], [data-count="3"], [data-count="4"]) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  html:not(.iphone) .stage-grid:not(:has(.tile.camera)):not([data-count="0"], [data-count="1"], [data-count="2"]) .tile:not(:fullscreen) { max-height: calc(28vh - 10px); }
+}
 .vp-btn { border-radius: 50%; width: 38px; height: 38px; justify-self: center; }
 .vp-btn.on { background: var(--grad); }
 .lig-card { border-radius: 34px; box-shadow: var(--topo-luz), var(--shadow), inset 0 0 0 1px var(--borda); }
@@ -142,7 +148,7 @@ html:not(.iphone) .stage-grid[data-count="4"]:has(.tile.camera) .tile { max-heig
 .id-banner .id-number { color: inherit; font-size: 3rem; }
 .id-banner p { color: inherit; font-weight: 500; }
 .id-banner .btn { --varre: color-mix(in srgb, #fff 18%, transparent); background: color-mix(in srgb, var(--on-accent) 90%, var(--accent)); color: color-mix(in srgb, #fff 88%, var(--accent)); }
-[data-theme="light"] .id-banner .btn { color: var(--accent); }
+[data-claro] .id-banner .btn { color: var(--accent); }
 .id-banner .btn:hover:not(:disabled) { background: var(--on-accent); }
 :is(.pergunta, .daily, .passos, .comeco-servidor .modelo, .sup-cartao, .sup-canal, .ideia, .ped, .ideia-nova, .item, .bundle, .featured, .wallet-big, .gr-hero, .activity-card, .set-sec .session, .tier) { border-radius: var(--quina); box-shadow: var(--topo-luz), inset 0 0 0 1px var(--borda); }
 :is(.activity-card, .sup-canal, .ped, .session) { border-radius: var(--r-lg); }
@@ -270,14 +276,19 @@ html.iphone .auth-art { margin: 0; border-radius: 0 0 30px 30px; box-shadow: non
 .messages { padding-bottom: calc(12px + var(--be)); scroll-padding-bottom: var(--be); }
 .stage.hidden + .chat-wrap .messages { padding-top: calc(8px + var(--bt)); scroll-padding-top: var(--bt); }
 .stage.hidden + .chat-wrap .jump-unread { top: calc(10px + var(--bt)); }
+/* no celular o palco fica na tela da chamada, então a regra de cima não vale */
+html.iphone .messages { padding-top: calc(8px + var(--bt)); scroll-padding-top: var(--bt); }
+html.iphone .jump-unread { top: calc(10px + var(--bt)); }
 .jump { bottom: calc(12px + var(--be)); }
 .composer-area { z-index: 6; pointer-events: none; }
 .composer-area > :not(.typing) { pointer-events: auto; }
 .adm-tabs { top: var(--bt); }
-:is(.adm-search, .adm-profile, .item-form) { top: calc(64px + var(--bt)); }
+:is(.adm-search, .adm-profile, .item-form) { top: calc(74px + var(--bt)); }
 
 /* barras */
 :is(.topbar, .composer, .composer-lock, .reply-bar, .attach-bar), html.iphone :is(.abas, .tela-call footer) { background: var(--vidro); -webkit-backdrop-filter: var(--desfoque); backdrop-filter: var(--desfoque); }
+.reply-bar, .attach-bar { box-shadow: var(--vidro-fio); }
+.reply-bar { padding: 8px 10px 8px 16px; }
 .composer, .composer-lock { box-shadow: var(--vidro-fio), 0 16px 34px -20px #000; }
 .composer:focus-within { box-shadow: var(--vidro-fio), inset 0 0 0 1.5px var(--accent-line), 0 0 0 4px var(--accent-soft); }
 html.iphone :is(.abas, .tela-call footer) { box-shadow: var(--vidro-fio), 0 16px 34px -14px #000; }
@@ -291,7 +302,7 @@ html.iphone :is(.abas, .tela-call footer) { box-shadow: var(--vidro-fio), 0 16px
 :root:not([data-effects="off"]) :is(.btn.primary, .btn.gr-btn, .composer .tool.send):not(:disabled) { box-shadow: var(--vidro-fio), inset 0 1px 0 rgba(255, 255, 255, .5), var(--brilho); }
 :root:not([data-effects="off"]) .item .item-act .btn.primary:not(:disabled):not(:hover) { background: var(--vidro-bt); box-shadow: var(--vidro-fio); }
 .id-banner .btn:not(:disabled) { background: color-mix(in srgb, var(--on-accent) 84%, transparent); }
-[data-theme="light"] .id-banner .btn:not(:disabled) { background: #fff; }
+[data-claro] .id-banner .btn:not(:disabled) { background: #fff; }
 html.iphone .tela-call footer button:not(.ao-vivo, .desligado) i { background: var(--vidro-bt); box-shadow: var(--vidro-fio); }
 /* os que ficam por cima de vídeo ou de conversa desfocam o que está atrás */
 :is(.tc-btn, .tela-cheia > button) { background: rgba(20, 22, 34, .4); -webkit-backdrop-filter: var(--desfoque); backdrop-filter: var(--desfoque); box-shadow: var(--vidro-fio); }

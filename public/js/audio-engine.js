@@ -35,6 +35,9 @@ class NiteGRAudioEngine {
     this.ringOn = safeGet('dgr_som') !== '0';
     this.callOn = safeGet('dgr_som_call') !== '0';
     this.alertVolume = Math.min(1, Math.max(0, Number(safeGet('dgr_som_vol') || 1)));
+    this.sonsVolume = Math.min(1, Math.max(0, Number(safeGet('dgr_sons_vol', '0.8')))); // soundboard
+    this.onFalandoMudo = null;    // a pessoa está falando com o microfone mudo
+    this.janela = null;           // {de, fala}: quanto falou no mudo nos últimos 2 s
   }
 
   // Liga o medidor só enquanto existe voz, e deixa a placa de som dormir quando não há nada tocando.
@@ -93,9 +96,11 @@ class NiteGRAudioEngine {
 
   ensureContext() {
     if (!this.ctx) {
-      this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      // 48 kHz é o formato em que a voz viaja: sem conversão no caminho. No iPhone quem decide é o sistema.
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      try { this.ctx = new Ctx(SOM_DIRETO ? undefined : { latencyHint: 'interactive', sampleRate: 48000 }); } catch { this.ctx = new Ctx(); }
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.masterVolume;
+      this.masterGain.gain.value = this.deafened ? 0 : this.masterVolume;
       const freqs = [60, 230, 910, 3600, 14000];
       this.eqFilters = freqs.map((f, i) => {
         const filter = this.ctx.createBiquadFilter();
@@ -107,7 +112,19 @@ class NiteGRAudioEngine {
       });
       for (let i = 0; i < this.eqFilters.length - 1; i++) this.eqFilters[i].connect(this.eqFilters[i + 1]);
       this.eqFilters[this.eqFilters.length - 1].connect(this.masterGain);
-      this.masterGain.connect(this.ctx.destination);
+      // segura os picos quando muita coisa toca junta: som alto não vira chiado
+      const teto = this.ctx.createDynamicsCompressor(), volta = this.ctx.createGain();
+      teto.threshold.value = -3; teto.knee.value = 0; teto.ratio.value = 20; teto.attack.value = 0.003; teto.release.value = 0.12;
+      volta.gain.value = 0.82; // o navegador compensa a mais; isto devolve o volume de antes
+      this.masterGain.connect(teto).connect(volta).connect(this.ctx.destination);
+      // ligação chegando e o clique do mudo tocam mesmo com o áudio desativado
+      this.avisos = this.ctx.createGain();
+      this.avisos.gain.value = this.masterVolume;
+      this.avisos.connect(teto);
+      // as vozes entram por aqui, cada uma já nivelada
+      this.vozes = this.ctx.createGain();
+      this.vozes.connect(this.eqFilters[0]);
+      this.nivelado = safeGet('dgr_nivelar') !== '0';
       this.ctx.onstatechange = () => this.onStateChange?.();
       this.eqOn = safeGet('dgr_eq_on') === '1';
       if (this.eqOn) {
@@ -131,14 +148,19 @@ class NiteGRAudioEngine {
   async setOutputDevice(deviceId) {
     this.ensureContext();
     if (typeof this.ctx.setSinkId === 'function') await this.ctx.setSinkId(deviceId || '').catch(console.warn);
+    for (const el of this.tocando.values()) el.setSinkId?.(deviceId || '').catch(() => {});
   }
 
   applyMaster() {
     if (this.masterGain) this.masterGain.gain.value = this.deafened ? 0 : this.masterVolume;
-    for (const el of this.tocando.values()) { el.muted = this.deafened; el.volume = Math.min(1, this.masterVolume * 0.8); }
+    if (this.avisos) this.avisos.gain.value = this.masterVolume;
+    for (const [quem, el] of this.tocando) { el.muted = this.deafened; el.volume = this.volumeDoSom(quem); }
     this.updatePanners();
   }
   setMasterVolume(v) { this.masterVolume = v; safeSet('dgr_master_vol', v); this.applyMaster(); }
+  setSonsVolume(v) { this.sonsVolume = v; safeSet('dgr_sons_vol', v); this.applyMaster(); }
+  // o som da soundboard segue também o volume que dei para a pessoa
+  volumeDoSom(quem) { return Math.min(1, this.masterVolume * this.sonsVolume * (quem ? this.peerVolume(quem) : 1)); }
   setDeafened(d) { this.deafened = d; this.applyMaster(); }
 
   setEqualizer(enabled, bands) {
@@ -146,6 +168,18 @@ class NiteGRAudioEngine {
     this.eqFilters.forEach((f, i) => { f.gain.value = enabled ? (bands[i] || 0) : 0; });
     this.eqOn = !!enabled;
     this.updatePanners();
+  }
+
+  setNivelar(ligado) {
+    safeSet('dgr_nivelar', ligado ? '1' : '0');
+    this.nivelado = !!ligado;
+    for (const n of this.peerNodes.values()) this.nivelar(n);
+  }
+  // quem fala baixo sobe e quem grita desce, um de cada vez: um grito não abaixa a voz dos outros
+  nivelar(n) {
+    n.analyser.disconnect(); n.nivelador.disconnect(); n.folga.disconnect();
+    if (this.nivelado) n.analyser.connect(n.nivelador).connect(n.folga).connect(n.gain);
+    else n.analyser.connect(n.gain);
   }
 
   setSpatialMode(mode) { this.spatialMode = mode; this.updatePanners(); }
@@ -175,12 +209,16 @@ class NiteGRAudioEngine {
     panner.distanceModel = 'inverse';
     // o medidor vem antes do volume: baixar alguém não apaga o aviso de que a pessoa está falando
     source.connect(analyser);
-    analyser.connect(gain);
+    const nivelador = this.ctx.createDynamicsCompressor(), folga = this.ctx.createGain();
+    nivelador.threshold.value = -26; nivelador.knee.value = 18; nivelador.ratio.value = 3; nivelador.attack.value = 0.006; nivelador.release.value = 0.22;
+    folga.gain.value = 0.55; // o navegador sobe tudo junto; isto evita subir também o chiado de fundo
     if (!this.radarPositions.has(uid)) {
       const a = this.peerNodes.size * 1.2 - 0.6;
       this.radarPositions.set(uid, { x: Math.sin(a) * 0.6, y: -Math.cos(a) * 0.6 });
     }
-    this.peerNodes.set(socketId, { source, gain, analyser, panner, uid, keep: this.keepAlive(stream), buf: new Float32Array(2048), muted: false, volume });
+    const n = { source, gain, analyser, nivelador, folga, panner, uid, keep: this.keepAlive(stream), buf: new Float32Array(2048), muted: false, volume };
+    this.peerNodes.set(socketId, n);
+    this.nivelar(n);
     this.updatePanners();
     this.refreshActivity();
   }
@@ -200,10 +238,10 @@ class NiteGRAudioEngine {
     this.streamNodes.set(socketId, { source, gain, keep: this.keepAlive(stream), volume, muted });
     this.refreshActivity();
   }
-  setStreamVolume(socketId, v) {
+  setStreamVolume(socketId, v, guardar = true) {
     const n = this.streamNodes.get(socketId);
     if (n) { n.volume = v; if (!n.muted) n.gain.gain.value = v; }
-    safeSet('dgr_stream_vol', v);
+    if (guardar) safeSet('dgr_stream_vol', v);
   }
   setStreamMuted(socketId, muted) {
     const n = this.streamNodes.get(socketId);
@@ -219,7 +257,9 @@ class NiteGRAudioEngine {
     const el = new Audio();
     el.crossOrigin = 'anonymous'; // antes do src: depois dele já não vale para este pedido
     el.src = url;
-    el.volume = Math.min(1, this.masterVolume * 0.8);
+    el.volume = this.volumeDoSom(quem);
+    const saida = safeGet('dgr_speaker');
+    if (saida && el.setSinkId) el.setSinkId(saida).catch(() => {});
     this.tocando.set(quem, el);
     el.onended = el.onerror = () => { if (this.tocando.get(quem) === el) this.tocando.delete(quem); };
     el.play().catch(() => {});
@@ -243,7 +283,10 @@ class NiteGRAudioEngine {
   attachLocal(stream, uid) {
     this.ensureContext();
     this.detachLocal();
-    const source = this.ctx.createMediaStreamSource(stream);
+    // mede uma cópia que nunca vai para ninguém: assim dá para avisar quem fala com o microfone mudo
+    const faixa = stream.getAudioTracks()[0], medida = !SOM_DIRETO && faixa?.readyState === 'live' ? faixa.clone() : null;
+    if (medida) medida.enabled = true;
+    const source = this.ctx.createMediaStreamSource(medida ? new MediaStream([medida]) : stream);
     const analyser = this.ctx.createAnalyser();
     analyser.fftSize = 2048;
     // O analisador só recebe amostras se fizer parte do grafo que chega ao destino.
@@ -253,11 +296,12 @@ class NiteGRAudioEngine {
     source.connect(analyser);
     analyser.connect(silent);
     silent.connect(this.ctx.destination);
-    this.local = { source, analyser, silent, uid, buf: new Float32Array(2048) };
+    this.local = { source, analyser, silent, medida, uid, buf: new Float32Array(2048) };
     this.refreshActivity();
   }
   detachLocal() {
     if (this.local) {
+      this.local.medida?.stop(); // sem isto o microfone continuaria aberto
       try { this.local.source.disconnect(); this.local.analyser.disconnect(); this.local.silent.disconnect(); } catch {}
       this.local = null;
       this.refreshActivity();
@@ -266,6 +310,8 @@ class NiteGRAudioEngine {
 
   setPeerVolume(uid, v) {
     safeSet(`dgr_vol_${uid}`, v);
+    const som = this.tocando.get(uid);
+    if (som) som.volume = this.volumeDoSom(uid);
     for (const n of this.peerNodes.values()) {
       if (n.uid !== uid) continue;
       n.volume = v;
@@ -291,7 +337,7 @@ class NiteGRAudioEngine {
     if (n) {
       try {
         n.source.disconnect(); n.gain.disconnect(); n.analyser.disconnect();
-        n.panner.disconnect(); n.keep.srcObject = null;
+        n.nivelador.disconnect(); n.folga.disconnect(); n.panner.disconnect(); n.keep.srcObject = null;
       } catch {}
       this.peerNodes.delete(socketId);
       this.refreshActivity();
@@ -308,9 +354,9 @@ class NiteGRAudioEngine {
         n.spatial = spatial;
         n.direct = direct;
         try { n.gain.disconnect(); p.disconnect(); } catch {}
-        if (spatial) { n.gain.connect(p); p.connect(this.eqFilters[0]); }
+        if (spatial) { n.gain.connect(p); p.connect(this.vozes); }
         else if (direct) n.gain.connect(this.silence());
-        else n.gain.connect(this.eqFilters[0]);
+        else n.gain.connect(this.vozes);
       }
       const quiet = !direct || n.muted || this.deafened;
       if (n.keep.muted !== quiet) { n.keep.muted = quiet; if (!quiet) n.keep.play().catch(() => {}); }
@@ -355,15 +401,29 @@ class NiteGRAudioEngine {
         off += 1.6;
       }
     }
-    if (!this.onSpeakingChange || document.hidden) return;
+    // escondido só mede se houver música na chamada, que abaixa quando alguém fala
+    if (!this.onSpeakingChange || (document.hidden && !window.niteMusica?.naChamada)) return;
     const speaking = new Set();
     for (const n of this.peerNodes.values()) if (!n.muted && this.isTalking(n)) speaking.add(n.uid);
-    if (this.local && this.localEnabled !== false && this.isTalking(this.local)) speaking.add(this.local.uid);
+    const euFalo = !!this.local && this.isTalking(this.local);
+    if (euFalo && this.localEnabled !== false) speaking.add(this.local.uid);
+    this.conferirMudo(euFalo);
     const key = Array.from(speaking).sort().join(',');
     this.speaking = speaking;
+    if (document.hidden) return; // nada para redesenhar
     // de tempo em tempo repete o aviso: a lista pode ter sido redesenhada no meio da fala
     this.ticks = (this.ticks || 0) + 1;
     if (key !== this.lastSpeaking || (key && this.ticks % 6 === 0)) { this.lastSpeaking = key; this.onSpeakingChange(speaking); }
+  }
+
+  // cerca de 1 s de fala dentro de 2 s com o microfone mudo: avisa
+  conferirMudo(falando) {
+    const vale = this.local?.medida && voice.muted && !voice.deafened && !voice.ptt && voice.channelId && !document.hidden, t = Date.now();
+    if (!vale) { this.janela = null; return; }
+    if (!this.janela || t - this.janela.de > 2000) this.janela = { de: t, fala: 0 };
+    if (!falando || (this.janela.fala += 70) < 1000) return;
+    this.janela = null;
+    this.onFalandoMudo?.();
   }
 
   // Sons sintetizados (sem arquivos externos)
@@ -371,6 +431,12 @@ class NiteGRAudioEngine {
     const alert = type === 'message' || type === 'mention' || type === 'ligacao', call = ['join', 'leave', 'mute', 'chamando'].includes(type);
     if ((alert && !this.ringOn) || (call && !this.callOn)) return;
     this.ensureContext();
+    // o som ainda não foi liberado: um aviso de agora há pouco espera, um velho não toca mais
+    if (this.ctx.state !== 'running') {
+      const pedido = Date.now();
+      this.ctx.resume().then(() => { if (this.ctx.state === 'running' && Date.now() - pedido < 1500) this.playTone(type); }).catch(() => {});
+      return;
+    }
     const c = this.ctx, now = c.currentTime;
     const env = (g, peak, dur) => { g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(peak, now + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, now + dur); };
     const osc = (freq, kind = 'sine') => { const o = c.createOscillator(); o.type = kind; o.frequency.setValueAtTime(freq, now); return o; };
@@ -379,7 +445,7 @@ class NiteGRAudioEngine {
       const vol = c.createGain();
       vol.gain.value = this.alertVolume;
       out.connect(vol);
-      vol.connect(this.masterGain);
+      vol.connect(type === 'ligacao' || type === 'mute' ? this.avisos : this.masterGain);
     } else out.connect(this.masterGain);
     const play = (o, dur) => { o.connect(out); o.start(now); o.stop(now + dur + 0.02); };
 

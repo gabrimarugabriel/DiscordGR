@@ -17,7 +17,9 @@
 
   // ---------- aparência ----------
   var OPCOES = {
-    theme: ['nite', 'midnight', 'aurora', 'sunset', 'forest', 'ocean', 'rose', 'light'],
+    theme: ['nite', 'midnight', 'aurora', 'sunset', 'forest', 'ocean', 'rose', 'light', 'cristal', 'galaxia', 'neon', 'grafite', 'cafe', 'cereja', 'gelo', 'papel', 'lavanda', 'menta', 'meu'],
+    layout: ['classico', 'doca', 'lateral', 'espelho', 'foco', 'ilhas'],
+    vidro: ['liquido', 'suave', 'cheio'],
     font: ['inter', 'grotesk', 'system', 'rounded', 'mono', 'readable'],
     density: ['cozy', 'compact'],
     corners: ['soft', 'round', 'square'],
@@ -25,6 +27,22 @@
     effects: ['full', 'lite', 'off'],
     wallpaper: ['none', 'stars', 'aurora', 'grid', 'dots']
   };
+  var CLAROS = ['light', 'gelo', 'papel', 'lavanda', 'menta'];
+  var CORES_DO_MEU = ['fundo', 'destaque', 'segunda', 'aviso'];
+  function meuTema() {
+    var t = null;
+    try { t = JSON.parse(ler('meu_tema') || 'null'); } catch { }
+    var out = { nome: String((t && t.nome) || 'Meu tema').slice(0, 30), claro: false, fundo: '#101426', destaque: '#7cc4ff', segunda: '#ff9ed2', aviso: '#ff5a5a' };
+    CORES_DO_MEU.forEach(function (c) { if (t && typeof t[c] === 'string' && /^#[0-9a-f]{6}$/i.test(t[c])) out[c] = t[c].toLowerCase(); });
+    // quem manda em claro ou escuro é o fundo; um tom do meio vai até onde o texto dá para ler
+    var rgb = [1, 3, 5].map(function (i) { return parseInt(out.fundo.slice(i, i + 2), 16); });
+    var brilho = rgb[0] * .3 + rgb[1] * .59 + rgb[2] * .11;
+    out.claro = brilho >= 130;
+    if (!out.claro && brilho > 90) rgb = rgb.map(function (v) { return v * 90 / brilho; });
+    if (out.claro && brilho < 170) rgb = rgb.map(function (v) { return v + (255 - v) * (170 - brilho) / (255 - brilho); });
+    out.fundo = '#' + rgb.map(function (v) { return ('0' + Math.round(v).toString(16)).slice(-2); }).join('');
+    return out;
+  }
   var menosMovimento = null;
   try { menosMovimento = window.matchMedia('(prefers-reduced-motion: reduce)'); } catch { }
 
@@ -38,6 +56,7 @@
   }
   var aparencia = {
     OPCOES: OPCOES,
+    meuTema: meuTema,
     atual: function () {
       var a = {};
       for (var nome in OPCOES) a[nome] = valor(nome);
@@ -50,6 +69,9 @@
     aplicar: function () {
       var html = document.documentElement, a = aparencia.atual();
       for (var nome in OPCOES) if (html.dataset[nome] !== a[nome]) html.dataset[nome] = a[nome];
+      var meu = a.theme === 'meu' ? meuTema() : null;
+      CORES_DO_MEU.forEach(function (c) { if (meu) html.style.setProperty('--m-' + c, meu[c]); else html.style.removeProperty('--m-' + c); });
+      html.toggleAttribute('data-claro', meu ? meu.claro : CLAROS.indexOf(a.theme) >= 0);
       html.style.setProperty('--font-scale', String(a.fontScale));
       if (a.accent) { html.style.setProperty('--accent', a.accent); html.dataset.cor = ''; }
       else { html.style.removeProperty('--accent'); delete html.dataset.cor; }

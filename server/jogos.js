@@ -3,7 +3,9 @@
 // A partida mora na mensagem (msg.jogo) e quem decide tudo é o servidor: de quem é a vez, onde a ficha
 // cai e quem venceu. O texto da mensagem conta a mesma coisa para apps que não conhecem o cartão.
 const COLUNAS = 7, LINHAS = 6, VAZIO = '.'.repeat(COLUNAS * LINHAS);
-const MAX_POR_CANAL = 3, PARADA = 86400000; // um dia sem jogada libera a vaga da conversa
+const MAX_POR_CANAL = 3, PARADA = 86400000; // um dia sem jogada encerra a partida
+const SEM_RESPOSTA = 3600000; // desafio que ninguém topou em uma hora não ocupa mais vaga
+const FRASE_ANTIGA = 'Para jogar, use a versão mais nova do NiteGR.';
 const FINS = ['a', 'b', 'empate', 'cancelado'];
 const outro = (lado) => (lado === 'a' ? 'b' : 'a');
 
@@ -51,7 +53,10 @@ function criar(s) {
   const registrar = (canal, msg) => { if (msg.jogo && ativa(msg.jogo)) lista.set(msg.id, { canal, msg }); };
   function refazer() {
     lista.clear();
-    for (const [canal, msgs] of Object.entries(s.db.messages)) for (const m of msgs) if (m.jogo) registrar(canal, m);
+    for (const [canal, msgs] of Object.entries(s.db.messages)) for (const m of msgs) if (m.jogo) {
+      if (!m.jogo.b && !m.jogo.fim && m.content?.endsWith(FRASE_ANTIGA)) m.content = porExtenso(m.jogo);
+      registrar(canal, m);
+    }
   }
   function meus(me) {
     const saida = [];
@@ -66,8 +71,9 @@ function criar(s) {
   }
 
   function porExtenso(j) {
+    if (j.fim === 'cancelado' && j.b) return `Partida de Ligue Quatro entre ${nome(j.a)} e ${nome(j.b)} cancelada.`;
     if (j.fim === 'cancelado') return `Desafio de Ligue Quatro de ${nome(j.a)} cancelado.`;
-    if (!j.b) return `${nome(j.a)} quer jogar Ligue Quatro. Para jogar, use a versão mais nova do NiteGR.`;
+    if (!j.b) return `${nome(j.a)} quer jogar Ligue Quatro. Abra a conversa para topar.`;
     if (j.fim === 'empate') return `Ligue Quatro: ${nome(j.a)} e ${nome(j.b)} empataram.`;
     if (j.fim) return `Ligue Quatro: ${nome(j[j.fim])} venceu ${nome(j[outro(j.fim)])}.`;
     return `Ligue Quatro: ${nome(j.a)} contra ${nome(j.b)}.`;
@@ -78,9 +84,12 @@ function criar(s) {
   }
   // quem está em outra conversa fica sabendo que o outro jogou
   function chamar(ctx, msg, uid) {
+    if (!s.canRead(uid, ctx)) return;
     const j = msg.jogo;
     s.emitToUser(uid, 'jogo:vez', { channelId: ctx.id, messageId: msg.id, contra: uid === j.a ? j.b : j.a, fim: !!j.fim });
   }
+
+  const recado = (ctx, uid, text) => { if (s.canRead(uid, ctx)) s.emitToUser(uid, 'app:notify', { text }); };
 
   function montar(ctx, me, d) {
     if (d.tipo !== 'quatro') return falha('Este jogo não existe.');
@@ -91,13 +100,22 @@ function criar(s) {
       if (!j || !j.b || !j.fim || (j.a !== me.id && j.b !== me.id)) return falha('Partida não encontrada.');
       if (j.revanche) return falha('A revanche desta partida já foi pedida.');
       para = j.a === me.id ? j.b : j.a;
+      if (!s.canRead(para, ctx)) return falha('A outra pessoa não está mais nesta conversa.');
       comeca = j[j.comeca] === me.id ? 'b' : 'a'; // quem não começou da outra vez começa agora
     }
-    if ((s.db.messages[ctx.id] || []).filter(m => m.jogo && ativa(m.jogo)).length >= MAX_POR_CANAL) return falha('Já há 3 partidas nesta conversa. Espere uma acabar.');
+    const vagas = (s.db.messages[ctx.id] || []).filter(m => m.jogo && ativa(m.jogo) && (m.jogo.b || agora() - m.jogo.em < SEM_RESPOSTA));
+    if (ctx.kind !== 'dm' && !antes && vagas.some(m => !m.jogo.b && m.jogo.a === me.id)) return falha('Você já tem um desafio aberto nesta conversa.');
+    if (vagas.length >= MAX_POR_CANAL) return falha('Já há 3 partidas nesta conversa. Espere uma acabar.');
     const jogo = { tipo: 'quatro', a: me.id, b: null, para, casas: VAZIO, vez: comeca, comeca, fim: null, linha: [], ultima: null, desistiu: false, revanche: false, em: agora() };
     return {
       campos: { jogo }, texto: porExtenso(jogo),
-      depois() { if (antes) { antes.jogo.revanche = true; s.mudou(ctx, antes); } }
+      depois() {
+        if (!antes) return;
+        antes.jogo.revanche = true;
+        s.mudou(ctx, antes);
+        // na conversa particular a mensagem já avisa
+        if (ctx.kind !== 'dm' && !s.db.users[para]?.blocked.includes(me.id)) recado(ctx, para, `${nome(me.id)} quer revanche no Ligue Quatro.`);
+      }
     };
   }
 
@@ -152,11 +170,16 @@ function criar(s) {
     if (!j) return falha('Partida não encontrada.');
     if (j.fim) return falha('Esta partida já acabou.');
     if (![j.a, j.b, j.para].includes(me.id)) return falha('Esta partida é de outras pessoas.');
+    // o cancelar que chegou logo depois de a outra pessoa topar não é desistência
+    if (j.b && me.id === j.a && !j.casas.includes('a') && agora() - j.em < 3000) return falha('O desafio acabou de ser aceito. A partida começou.');
+    const contra = me.id === j.a ? j.b : j.a;
     if (!j.b) j.fim = 'cancelado';
+    else if (!s.canRead(contra, ctx)) { j.fim = 'cancelado'; j.revanche = true; } // o outro já saiu da conversa: ninguém perde
     else { j.fim = me.id === j.a ? 'b' : 'a'; j.desistiu = true; }
     j.em = agora();
     mudou(ctx, msg);
-    if (j.b) chamar(ctx, msg, me.id === j.a ? j.b : j.a);
+    if (j.b) chamar(ctx, msg, contra);
+    else if (me.id === j.para && ctx.kind !== 'dm') recado(ctx, j.a, `${nome(me.id)} não pode jogar agora.`);
   }
 
   refazer();

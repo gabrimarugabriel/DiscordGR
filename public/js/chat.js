@@ -27,7 +27,15 @@ const chat = {
   pins: null,           // {channelId, list}: fixadas do canal aberto
   revealed: new Set(),  // mensagens de bloqueados que a pessoa pediu para ver
   quickEmojis: [],
-  recorder: null
+  recorder: null,
+  abrindoMic: false,    // esperando o microfone abrir: um segundo clique não grava outra vez
+  aberta: null,         // {channelId, cache}: a conversa na tela, para a reconexão não perder o lugar
+  marcas: new Map(),    // "@Nome" ou "#canal" do campo -> o código que vai na mensagem
+  searchEstado: '',     // 'buscando' ou 'erro'
+  colado: true,         // a pessoa está no fim: foto ou vídeo que carrega não a tira de lá
+  fora: 0,              // chegaram com a conversa no fim, mas com o app fora da vista
+  filaTimer: 0,
+  barraTimer: 0
 };
 
 // Memória: só o canal aberto cresce. Os últimos visitados ficam com o final da conversa,
@@ -39,6 +47,7 @@ function trimCache(cache, keep) {
   cache.hasMore = true;
 }
 function cacheChannel(channelId, data) {
+  if (channelId === S.activeChannelId) chat.aberta = { channelId, cache: data };
   S.channelCache.delete(channelId); // volta para o fim: o primeiro é sempre o mais antigo
   S.channelCache.set(channelId, data);
   for (const id of S.channelCache.keys()) {
@@ -47,15 +56,43 @@ function cacheChannel(channelId, data) {
   }
 }
 
+const poucoMovimento = () => document.documentElement.dataset.effects === 'off' || matchMedia('(prefers-reduced-motion: reduce)').matches;
+const estaBloqueado = (uid) => (S.me?.blocked || []).includes(uid);
+const escondida = (m) => estaBloqueado(m.authorId) && !m.isBot && !m.isSystem && !chat.revealed.has(m.id);
+
 function currentList() { return S.channelCache.get(S.activeChannelId)?.list || []; }
 
 // ---------- rascunho e fila de envio (sobrevivem a F5, queda e update) ----------
 function saveDrafts() { safeJsonSet('dgr_drafts', chat.drafts); }
 function saveDraft(channelId, text) {
   if (!channelId) return;
-  if (text) chat.drafts[channelId] = text; else delete chat.drafts[channelId];
+  if (text) chat.drafts[channelId] = comCodigos(text); else delete chat.drafts[channelId];
   saveDrafts();
 }
+// ---------- menções no campo de texto ----------
+// O campo mostra @Nome e #canal; o rascunho, a fila e o servidor usam o código (<@1>, <#ch-1>).
+function marcar(sinal, nome, id) {
+  const codigo = `<${sinal}${id}>`;
+  let rotulo = sinal + nome;
+  const outro = chat.marcas.get(rotulo);
+  if ((outro && outro !== codigo) || /^@(everyone|here)$/.test(rotulo)) rotulo += '#' + id;
+  chat.marcas.set(rotulo, codigo);
+  return rotulo;
+}
+function comCodigos(texto) {
+  if (!texto || !chat.marcas.size) return texto;
+  const rotulos = [...chat.marcas.keys()].sort((a, b) => b.length - a.length)
+    .map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + (x[0] === '#' ? '(?![\\p{L}\\p{N}_-])' : '(?![\\p{L}\\p{N}_])'));
+  return texto.replace(new RegExp(rotulos.join('|'), 'gu'), (x) => chat.marcas.get(x));
+}
+function comNomes(texto) {
+  if (!texto) return '';
+  const canais = channelContextInfo()?.srv?.channels || [];
+  const pronto = texto.replace(/<@(\d{1,9})>(?![\p{L}\p{N}_])/gu, (x, id) => (conhece(id) ? marcar('@', prof(id).displayName, id) : x))
+    .replace(/<#([a-z0-9-]{3,60})>(?![\p{L}\p{N}_-])/giu, (x, id) => { const c = canais.find(y => y.id === id); return c ? marcar('#', c.name, id) : x; });
+  return comCodigos(pronto) === texto ? pronto : texto; // se a volta não der o mesmo texto, fica o código
+}
+
 function saveOutbox() { safeJsonSet('dgr_outbox', chat.outbox); }
 
 function newNonce() {
@@ -68,20 +105,36 @@ const myOutbox = () => Object.values(chat.outbox).filter(i => i && (!i.uid || i.
 // sem resposta ou sem conexão: vale tentar de novo. Qualquer outro erro é uma recusa do servidor.
 const isTransient = (error) => !S.socket?.connected || /^timeout$|sem conexão|resposta vazia|erro interno|entre na sua conta/i.test(String(error || ''));
 
+const ATRASO = 1500;
+// modo lento e limite de velocidade passam sozinhos: quanto esperar, em ms, ou 0 quando é outra recusa
+const esperaDe = (erro) => /rápido demais/i.test(erro) ? 11000 : (Number(/^Modo lento: espere (\d+)s/.exec(erro)?.[1]) || 0) * 1000;
+function agendarFila(ms) { clearTimeout(chat.filaTimer); chat.filaTimer = setTimeout(flushOutbox, ms + 1000); }
+
 function renderOutboxBar() {
   const el = $('#outbox-bar');
   if (!el) return;
-  const items = myOutbox();
+  clearTimeout(chat.barraTimer);
+  const agora = Date.now(), todos = myOutbox();
+  if (!todos.length) $$('#toasts .toast').filter(t => t._chave?.startsWith('error|Sem resposta do servidor. A mensagem ficou')).forEach(t => t.remove()); // já saiu
+  if (todos.some(i => i.channelId === S.activeChannelId) || $('#messages .pendente')) renderMessages(); // a mensagem que ainda está saindo aparece na conversa
+  // o envio normal leva um instante: a barra só aparece quando algo está atrasado
+  const recentes = !S.socket?.connected ? [] : todos.filter(i => i.status === 'sending' && agora - (i.tentadoEm || 0) <= ATRASO);
+  if (recentes.length) chat.barraTimer = setTimeout(renderOutboxBar, Math.max(100, ATRASO + 50 - (agora - Math.min(...recentes.map(i => i.tentadoEm)))));
+  const items = todos.filter(i => !recentes.includes(i));
   if (!items.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
-  const failed = items.filter(i => i.status === 'failed').length;
+  const failed = items.filter(i => i.status === 'failed').length, aosPoucos = !failed && items.some(i => i.status === 'waiting');
   el.classList.remove('hidden');
   el.innerHTML = `${icon(failed ? 'triangle-alert' : 'loader-circle', 14, failed ? '' : 'spin')}
-    <span>${items.length} ${items.length === 1 ? 'mensagem na fila' : 'mensagens na fila'}${failed ? ` · ${failed} falharam` : ''}</span>
+    <span><b>${items.length}</b> <span>${items.length === 1 ? 'mensagem na fila' : 'mensagens na fila'}</span>${failed ? ` · <span>${failed} ${failed === 1 ? 'falhou' : 'falharam'}</span>` : aosPoucos ? ' · <span>enviando aos poucos</span>' : ''}</span>
     <button type="button" data-outbox-retry>Reenviar agora</button>
     <button type="button" data-outbox-clear class="ghost">Limpar</button>`;
   el.querySelector('[data-outbox-retry]').onclick = () => flushOutbox({ manual: true });
-  el.querySelector('[data-outbox-clear]').onclick = () => {
-    for (const i of myOutbox()) delete chat.outbox[i.nonce];
+  el.querySelector('[data-outbox-clear]').onclick = async () => {
+    const parados = () => myOutbox().filter(i => !chat.sending.has(i.nonce));
+    const n = parados().length;
+    if (!n) return toast('As mensagens estão saindo agora.');
+    if (!await confirmDialog('Limpar a fila', n === 1 ? '1 mensagem não será enviada e vai ser apagada.' : `${n} mensagens não serão enviadas e vão ser apagadas.`, { ok: 'Limpar', danger: true })) return;
+    for (const i of parados()) delete chat.outbox[i.nonce];
     saveOutbox(); renderOutboxBar(); toast('Fila de envio limpa.');
   };
 }
@@ -89,10 +142,14 @@ function renderOutboxBar() {
 // Chamada depois de um auth:resume bem-sucedido. Nunca envia com sessão morta.
 async function flushOutbox({ manual = false } = {}) {
   if (!S.ready || !S.token || !S.socket?.connected) { renderOutboxBar(); return; }
-  for (const item of myOutbox()) {
-    if (!item.nonce || chat.sending.has(item.nonce) || (item.refused && !manual)) continue;
+  const parados = new Set(); // canais em modo lento: o resto da fila deles espera junto
+  let menor = 0;
+  for (const item of myOutbox().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))) {
+    // pode ter saído da fila enquanto as anteriores eram enviadas
+    if (!item.nonce || chat.outbox[item.nonce] !== item || chat.sending.has(item.nonce) || (item.refused && !manual)) continue;
+    if (parados.has(item.channelId)) { item.status = 'waiting'; item.refused = false; continue; }
     chat.sending.add(item.nonce);
-    item.status = 'sending'; saveOutbox(); renderOutboxBar();
+    item.status = 'sending'; item.refused = false; item.tentadoEm = Date.now(); saveOutbox(); renderOutboxBar();
     const payload = {
       channelId: item.channelId, content: item.content, attachments: item.attachments || [],
       replyToId: item.replyToId || null, clientNonce: item.nonce
@@ -105,12 +162,64 @@ async function flushOutbox({ manual = false } = {}) {
       delete chat.outbox[item.nonce]; saveOutbox(); renderOutboxBar();
       continue;
     }
-    item.status = 'failed'; item.error = res.error || 'Falha no envio';
+    item.error = res.error || 'Falha no envio';
+    const espera = esperaDe(item.error);
+    if (espera) {
+      item.status = 'waiting';
+      parados.add(item.channelId);
+      menor = Math.min(menor || espera, espera);
+      if (/rápido demais/i.test(item.error)) break; // este limite vale para todos os canais
+      continue;
+    }
+    item.status = 'failed';
     item.refused = !isTransient(res.error);
     saveOutbox(); renderOutboxBar();
     toast(`Mensagem guardada na fila: ${item.error}`, 'error');
-    if (/rápido demais/i.test(item.error)) break; // respeita o limite do servidor
+    if (!S.socket?.connected) break; // a reconexão chama de novo
   }
+  if (menor) agendarFila(menor);
+  saveOutbox(); renderOutboxBar();
+}
+
+// Envia sem passar pelo campo de texto (figurinha e voz). "guardar": recusada, continua na fila para tentar de novo.
+async function enviarPelaFila({ channelId, content = '', attachments = [], replyToId = null }, { guardar = false } = {}) {
+  const nonce = newNonce(), agora = Date.now();
+  const item = { nonce, uid: S.me.id, channelId, content, attachments, replyToId, status: 'sending', createdAt: agora, tentadoEm: agora };
+  chat.outbox[nonce] = item; chat.sending.add(nonce);
+  saveOutbox(); renderOutboxBar();
+  if (channelId === S.activeChannelId) renderMessages({ toBottom: true });
+  const res = await rpc('message:send', { channelId, content, attachments, replyToId, clientNonce: nonce }, { silent: true });
+  chat.sending.delete(nonce);
+  const semResposta = !res.ok && isTransient(res.error), espera = res.ok || !guardar ? 0 : esperaDe(res.error);
+  if (semResposta) { item.status = 'failed'; item.error = 'sem resposta do servidor'; }
+  else if (espera) { item.status = 'waiting'; item.error = res.error; agendarFila(espera); }
+  else if (!res.ok && guardar) { item.status = 'failed'; item.refused = true; item.error = res.error || 'Falha no envio'; }
+  else delete chat.outbox[nonce];
+  saveOutbox(); renderOutboxBar();
+  if (res.precisaAmizade) return oferecerAmizade(dmOther(channelId));
+  if (!res.ok) toast(semResposta ? 'Sem resposta do servidor. A mensagem ficou na fila e será enviada quando a conexão voltar.' : res.error || 'A mensagem não foi enviada.', 'error');
+}
+
+// A mensagem que ainda está saindo, na própria conversa. Sem data-mid: os menus e ações normais não valem para ela.
+function pendenteHtml(item) {
+  const saindo = item.status === 'sending', recente = saindo && Date.now() - (item.tentadoEm || 0) <= ATRASO, n = item.attachments?.length || 0;
+  const estado = item.refused ? `Não foi enviada: ${item.error}` : item.status === 'waiting' ? 'Esperando a vez' : !S.socket?.connected || !saindo ? 'Esperando a conexão' : recente ? '' : 'Enviando…';
+  const anexo = !n ? '' : item.attachments.some(a => a.isVoice) ? `${icon('mic', 15)} <span>Mensagem de voz</span>` : `${icon('paperclip', 15)} <span>${n === 1 ? '1 anexo' : `${n} anexos`}</span>`;
+  return `<div class="msg own pendente" data-fila-item="${esc(item.nonce)}" style="opacity:.65"><div class="msg-gutter">${avatarHtml(S.me.id, 40)}</div>
+    <div class="msg-body"><div class="msg-head">${nameHtml(S.me.id)}<span class="msg-time">${esc(fmtStamp(item.createdAt))}</span></div>
+      ${item.content ? `<div class="msg-content">${renderMarkdown(item.content, mdCtx())}</div>` : ''}${anexo ? `<div class="row gap">${anexo}</div>` : ''}
+      ${estado ? `<div class="small">${esc(estado)}</div>` : ''}
+      ${saindo || !estado ? '' : `<div class="row gap wrap"><button type="button" class="btn xs" data-fila="reenviar">Reenviar</button>${item.content ? '<button type="button" class="btn xs" data-fila="copiar">Copiar</button>' : ''}<button type="button" class="btn xs" data-fila="apagar">Apagar</button></div>`}
+    </div></div>`;
+}
+function acaoDaFila(btn) {
+  const nonce = btn.closest('[data-fila-item]').dataset.filaItem, item = chat.outbox[nonce];
+  if (!item || chat.sending.has(nonce)) return;
+  if (btn.dataset.fila === 'copiar') return copyText(comNomes(item.content), 'Texto copiado.');
+  if (btn.dataset.fila === 'apagar') { delete chat.outbox[nonce]; saveOutbox(); return renderOutboxBar(); }
+  if (!S.socket?.connected) return toast('Sem conexão.', 'error');
+  item.refused = false;
+  flushOutbox();
 }
 
 function channelContextInfo(channelId = S.activeChannelId) {
@@ -125,7 +234,8 @@ const abrindo = new Set(); // canais esperando a resposta do servidor
 async function openChannel(channelId, { force = false } = {}) {
   const info = channelContextInfo(channelId);
   if (!info) return toast('Canal não encontrado.', 'error');
-  const changed = S.activeChannelId !== channelId;
+  const changed = S.activeChannelId !== channelId, volta = force && !changed; // volta: a conexão caiu e voltou com a conversa aberta
+  if (volta && !S.channelCache.has(channelId) && chat.aberta?.channelId === channelId) S.channelCache.set(channelId, chat.aberta.cache);
   if (changed && S.activeChannelId) {
     saveDraft(S.activeChannelId, $('#composer-input').value);
     trimCache(S.channelCache.get(S.activeChannelId), CACHE_TAIL);
@@ -144,20 +254,31 @@ async function openChannel(channelId, { force = false } = {}) {
     if (changed) S.panel = info.kind === 'dm' ? (narrowScreen() ? null : 'profile') : null;
   }
   S.unread.delete(channelId);
-  if (changed || force) {
+  if (volta) {
+    chat.pins = null;
+    clearTyping();
+    if (!S.channelCache.has(channelId)) $('#messages').innerHTML = '<div class="msg-loading">' + icon('loader-circle', 22, 'spin') + '</div>';
+  }
+  if (changed) {
+    chat.fora = 0;
     chat.newMarkerId = null;
     chat.novas = null;
     chat.abaixo = 0;
     chat.replyTo = null;
     chat.threadMsgId = null;
     chat.pins = null;
-    if (changed) { chat.searchResults = []; chat.searchQuery = chat.searchDe = chat.searchTem = ''; chat.searchFeita = false; chat.revealed.clear(); }
+    chat.searchResults = [];
+    chat.searchQuery = chat.searchDe = chat.searchTem = chat.searchEstado = '';
+    chat.searchFeita = false;
+    chat.revealed.clear();
     chat.quickEmojis = safeArray('dgr_recent_emojis', ['👍', '😂', '❤️']).slice(0, 3);
     clearTyping();
-    $('#composer-input').value = chat.drafts[channelId] || '';
+    chat.marcas.clear();
+    $('#composer-input').value = comNomes(chat.drafts[channelId]);
     autoGrow();
     renderReplyBar();
-    if (S.channelCache.has(channelId)) renderMessages({ toBottom: true });
+    renderAttachBar();
+    if (S.channelCache.has(channelId)) { renderMessages({ toBottom: true }); entrarConversa(); }
     else $('#messages').innerHTML = '<div class="msg-loading">' + icon('loader-circle', 22, 'spin') + '</div>';
   }
   renderAll();
@@ -165,6 +286,7 @@ async function openChannel(channelId, { force = false } = {}) {
   // já aberto, ou abrindo: um segundo pedido voltaria como "tudo lido" e apagaria a marca de novas
   if (!changed && !force && (S.channelCache.has(channelId) || [...abrindo].some(a => a.channelId === channelId))) return;
   // o que chegar antes da resposta não está nela nem na tela: guarda e junta depois
+  const cache = S.channelCache.get(channelId), ultimoAntigo = cache?.list.at(-1), antigos = new Set(cache?.list.map(m => m.id));
   const vieram = { channelId, list: [] };
   abrindo.add(vieram);
   const res = await rpc('channel:open', { channelId, lendo: lendoAgora() });
@@ -178,13 +300,44 @@ async function openChannel(channelId, { force = false } = {}) {
     return;
   }
   res.messages.push(...vieram.list.filter(m => !res.messages.some(x => x.id === m.id)));
-  cacheChannel(channelId, { list: res.messages, hasMore: res.hasMore });
-  chat.novas = res.novas || null;
-  chat.newMarkerId = res.novas?.id || null;
-  chat.marcaVista = lendoAgora();
-  renderMessages({ toBottom: true });
+  if (volta && chat.replyTo && chat.replyTo.createdAt >= (res.messages[0]?.createdAt || 0) && !res.messages.some(m => m.id === chat.replyTo.id)) { chat.replyTo = null; renderReplyBar(); }
+  const box = $('#messages'), noFim = box.scrollHeight - box.scrollTop - box.clientHeight < 200;
+  if (volta && cache && (!noFim || $('#messages .msg.editing'))) {
+    // lendo mais acima ou editando: junta o que chegou sem tirar a pessoa do lugar
+    if (!res.hasMore) { cache.list = []; cache.hasMore = false; cache.lacunas = new Set(); }
+    else {
+      const vieramIds = new Set(res.messages.map(m => m.id));
+      cache.list = cache.list.filter(m => m.createdAt < res.messages[0].createdAt || vieramIds.has(m.id));
+      if (!res.messages.some(m => antigos.has(m.id)) && cache.list.includes(ultimoAntigo)) (cache.lacunas ||= new Set()).add(ultimoAntigo.id);
+    }
+    juntarTrecho(cache, res.messages, false);
+    // as de "vieram" já foram contadas quando chegaram
+    if (!noFim) chat.abaixo += res.messages.filter(m => m.createdAt > (ultimoAntigo?.createdAt || 0) && !antigos.has(m.id) && !vieram.list.some(x => x.id === m.id) && (m.authorId !== S.me.id || m.isBot || m.isSystem) && !escondida(m)).length;
+    if (res.novas) { chat.newMarkerId = res.novas.id; chat.marcaVista = false; }
+    cacheChannel(channelId, cache);
+    renderMessages();
+  } else {
+    cacheChannel(channelId, { list: res.messages, hasMore: res.hasMore });
+    chat.novas = res.novas || null;
+    chat.newMarkerId = res.novas?.id || null;
+    chat.marcaVista = lendoAgora();
+    renderMessages({ toBottom: true });
+    if (changed && !cache) entrarConversa();
+  }
+  if (volta) { // sem mexer no foco: a pessoa pode estar editando
+    if (S.panel === 'thread') renderSidePanel();
+    return;
+  }
   // no celular o foco abriria o teclado por cima da conversa
   if (document.activeElement?.tagName !== 'INPUT' && !matchMedia('(pointer: coarse)').matches) $('#composer-input').focus();
+}
+
+// no PC a conversa entra suave ao trocar de canal; no iPhone a tela inteira já desliza
+function entrarConversa() {
+  const box = $('#messages');
+  if (poucoMovimento() || document.documentElement.classList.contains('iphone')) return;
+  box.getAnimations().filter(a => a.id === 'troca').forEach(a => a.cancel());
+  box.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 160, easing: 'ease-out', id: 'troca' });
 }
 
 function leaveChannelRoom() { clearTyping(); }
@@ -195,7 +348,8 @@ function authorDisplay(msg) {
   return null;
 }
 
-const ehFoto = (a) => a.type.startsWith('image/');
+// os formatos que o servidor deixa abrir na tela; SVG, HEIC e TIFF viram cartão para baixar
+const ehFoto = (a) => /^image\/(png|jpeg|gif|webp)$/.test(a.type);
 // Várias fotos na mesma mensagem viram um mosaico. "sobra" diz como a primeira linha se divide (3 por linha).
 function attachmentsHtml(atts) {
   const fotos = atts.filter(ehFoto);
@@ -232,11 +386,10 @@ function mentionsMe(msg) {
 }
 
 function messageHtml(msg, prev, info) {
-  const blocked = (S.me.blocked || []).includes(msg.authorId) && !msg.isBot && !msg.isSystem && !chat.revealed.has(msg.id);
   if (msg.isSystem) {
     return `<div class="msg system" data-mid="${esc(msg.id)}"><div class="msg-gutter">${icon('sparkle', 16)}</div><div class="msg-body"><div class="msg-content">${renderMarkdown(msg.content, mdCtx())}</div><span class="msg-time">${fmtTime(msg.createdAt)}</span></div></div>`;
   }
-  if (blocked) return `<div class="msg blocked" data-mid="${esc(msg.id)}"><div class="msg-gutter">${icon('ban', 16)}</div><div class="msg-body muted small">Mensagem de alguém que você bloqueou. <button class="link" data-mact="unhide">Mostrar</button></div></div>`;
+  if (escondida(msg)) return `<div class="msg blocked" data-mid="${esc(msg.id)}"><div class="msg-gutter">${icon('ban', 16)}</div><div class="msg-body muted small">Mensagem de alguém que você bloqueou. <button class="link" data-mact="unhide">Mostrar</button></div></div>`;
   const grouped = prev && !prev.isSystem && prev.authorId === msg.authorId && prev.botName === msg.botName && !msg.replyTo && !msg.forwardedFrom &&
     msg.createdAt - prev.createdAt < 7 * 60000 && new Date(prev.createdAt).toDateString() === new Date(msg.createdAt).toDateString();
   const bot = authorDisplay(msg);
@@ -245,7 +398,9 @@ function messageHtml(msg, prev, info) {
   let ref = '';
   if (msg.replyTo) {
     const rName = msg.replyTo.botName || prof(msg.replyTo.authorId).displayName;
-    ref = `<div class="msg-ref" data-jump="${esc(msg.replyTo.id)}">${icon('reply', 13)}<b>${esc(rName)}</b><span>${esc(semMarca(msg.replyTo.content) || 'anexo')}</span></div>`;
+    // o servidor corta a citação em 120 letras: o spoiler pode ter ficado sem o fim
+    const citada = semSpoiler(msg.replyTo.content), trecho = (msg.replyTo.content || '').length >= 120 ? citada.replace(/\|\|[\s\S]*$/, '▒▒▒▒') : citada;
+    ref = `<div class="msg-ref" data-jump="${esc(msg.replyTo.id)}">${icon('reply', 13)}<b>${esc(rName)}</b><span>${esc(trecho || 'anexo')}</span></div>`;
   }
   if (msg.forwardedFrom) ref = `<div class="msg-ref fwd">${icon('forward', 13)}<span>Encaminhada · ${esc(msg.forwardedFrom.authorName)}</span></div>`;
   const head = grouped ? '' : `<div class="msg-head">
@@ -253,15 +408,15 @@ function messageHtml(msg, prev, info) {
       <span class="msg-time" title="${esc(FMT.completo.format(msg.createdAt))}">${esc(fmtStamp(msg.createdAt))}</span>
     </div>`;
   const reactions = Object.entries(msg.reactions || {}).map(([em, users]) =>
-    `<button class="react ${users.includes(S.me.id) ? 'mine' : ''}" data-mact="react" data-emoji="${esc(em)}" title="${esc(users.map(u => prof(u).displayName).join(', '))}">${esc(em)}<b>${users.length}</b></button>`).join('');
+    `<button class="react ${users.includes(S.me.id) ? 'mine' : ''}" data-mact="react" data-emoji="${esc(em)}" title="${esc(users.slice(0, 5).map(u => prof(u).displayName).join(', ') + (users.length > 5 ? ` e mais ${users.length - 5}` : ''))}">${esc(em)}<b>${users.length}</b></button>`).join('');
   const thread = msg.thread?.length ? `<button class="thread-pill" data-mact="thread">${icon('messages-square', 14)}${msg.thread.length} resposta${msg.thread.length > 1 ? 's' : ''}<span class="muted">· ${esc(fmtStamp(msg.thread[msg.thread.length - 1].createdAt))}</span></button>` : '';
   const cartao = msg.combinado ? combinadoHtml(msg) : msg.jogo ? jogoHtml(msg) : ''; // o texto da mensagem é para apps que não conhecem o cartão
   const content = msg.content && !cartao ? `<div class="msg-content ${isEmojiOnly(msg.content) ? 'emoji-only' : ''}">${renderMarkdown(msg.content, mdCtx())}${msg.editedAt ? '<span class="edited">(editada)</span>' : ''}</div>` : '';
   const own = msg.authorId === S.me.id && !msg.isBot;
   const figurinha = figurinhaDe(msg.content);
   return `<div class="msg ${grouped ? 'grouped' : ''} ${figurinha ? 'com-figurinha' : ''} ${own ? 'own' : ''} ${msg.isIA ? 'ia' : ''} ${mentionsMe(msg) ? 'mentioned' : ''} ${msg.pinned ? 'pinned' : ''} ${bubble}" data-mid="${esc(msg.id)}">
-    <div class="msg-gutter">${grouped ? `<span class="msg-time mini">${fmtTime(msg.createdAt)}</span>` : bot ? `<div class="avatar bot" style="--s:40px">${icon('sparkles', 18)}</div>` : `<span data-user="${esc(msg.authorId)}">${avatarHtml(msg.authorId, 40)}</span>`}</div>
-    <div class="msg-body">${ref}${head}${content}
+    <div class="msg-gutter">${grouped ? `<span class="msg-time mini">${fmtTime(msg.createdAt)}</span>` : bot ? `<div class="avatar bot" style="--s:40px">${icon(Object.hasOwn(ICON_PATHS, msg.botIcon || '') ? msg.botIcon : 'sparkles', msg.botIcon ? 21 : 18)}</div>` : `<span data-user="${esc(msg.authorId)}">${avatarHtml(msg.authorId, 40)}</span>`}</div>
+    <div class="msg-body">${ref}${head}${content}${msg.isIA ? botoesDaIA(msg.content) : ''}
       ${(msg.attachments || []).length ? attachmentsHtml(msg.attachments) : ''}
       ${msg.poll ? pollHtml(msg) : ''}${cartao}${msg.content && !cartao ? extractEmbeds(msg.content) : ''}
       ${reactions ? `<div class="reactions">${reactions}<button class="react add" data-mact="react-pick" title="Reagir">${icon('smile-plus', 15)}</button></div>` : ''}${thread}
@@ -276,9 +431,41 @@ function messageHtml(msg, prev, info) {
   </div>`;
 }
 
+// O Assistente cita "**Configurações > Aba > Ajuste**": vira botão que abre essa tela.
+function botoesDaIA(texto) {
+  const alvos = new Map();
+  for (const [, aba, ajuste] of String(texto || '').matchAll(/\*\*Configurações > ([^*>]+?)(?: > ([^*>]+?))?\*\*/g)) {
+    const tela = SETTINGS_TABS.find(([, nome]) => nome === aba.trim());
+    if (!tela) continue;
+    const item = ajuste && AJUSTES.find(([id, nome]) => id === tela[0] && nome === ajuste.trim());
+    alvos.set(tela[0] + (item?.[1] || ''), `<button type="button" class="btn sm" data-intro="abrir" data-aba="${esc(tela[0])}" ${item ? `data-ajuste="${esc(item[1])}"` : ''}>Abrir ${esc(item ? item[1] : tela[1])}</button>`);
+  }
+  return alvos.size ? `<div class="row gap wrap" style="margin-top:8px">${[...alvos.values()].slice(0, 2).join('')}</div>` : '';
+}
+
 function mdCtx() {
   const info = channelContextInfo();
   return { profiles: S.profiles, pedir: pedirPerfil, channels: info?.srv?.channels || [], myId: S.me.id };
+}
+
+// Reação, tópico e fixar mudam a linha, mas não a mídia: refaz só o resto, para o áudio ou o vídeo não parar.
+function atualizarNoLugar(node, made) {
+  const t = document.createElement('template');
+  t.innerHTML = node._html;
+  const corpos = [t.content.firstElementChild, made, node].map(el => el?.querySelector(':scope > .msg-body'));
+  if (corpos.includes(null) || corpos.includes(undefined)) return false;
+  const [antes, novos, vivos] = corpos.map(c => [...c.querySelectorAll(':scope > .atts, :scope > .fotos, :scope > .embed')]);
+  if (!vivos.length || vivos.length !== novos.length || antes.length !== novos.length || antes.some((x, i) => x.outerHTML !== novos[i].outerHTML)) return false;
+  const passageiras = ['flash', 'chegou'].filter(c => node.classList.contains(c));
+  node.className = made.className;
+  node.classList.add(...passageiras);
+  for (const sel of [':scope > .msg-gutter', ':scope > .msg-tools']) node.querySelector(sel)?.replaceWith(made.querySelector(sel));
+  // mover um áudio na página já o faz parar: os blocos vivos ficam onde estão e o resto entra em volta deles
+  const corpo = corpos[2];
+  for (const c of [...corpo.childNodes]) if (!vivos.includes(c)) c.remove();
+  let i = 0;
+  for (const c of [...corpos[1].childNodes]) if (novos.includes(c)) i++; else corpo.insertBefore(c, vivos[i] || null);
+  return true;
 }
 
 // Troca só o que mudou. Recriar a conversa inteira a cada mensagem ou mudança de status
@@ -295,6 +482,7 @@ function paintRows(box, rows) {
     const t = document.createElement('template');
     t.innerHTML = html;
     const made = t.content.firstElementChild;
+    if (node?._html && atualizarNoLugar(node, made)) { node._html = html; old.delete(key); return node; }
     made._key = key;
     made._html = html;
     fresh.push(made);
@@ -325,36 +513,57 @@ function renderMessages({ toBottom = false, keepAnchor = null } = {}) {
     if (day !== prevDay) rows.push(['day ' + day, `<div class="day-sep"><span>${esc(fmtDay(m.createdAt))}</span></div>`]);
     if (m.id === chat.newMarkerId) rows.push(['novas', '<div class="new-sep"><span>Novas</span></div>']);
     rows.push([m.id, messageHtml(m, m.id === chat.newMarkerId ? null : prev, info)]);
-    prev = m;
+    prev = escondida(m) ? null : m;
     if (cache.lacunas?.has(m.id) && m !== cache.list[cache.list.length - 1]) { rows.push(['lacuna ' + m.id, `<div class="load-older lacuna" data-depois="${esc(m.id)}">${icon('loader-circle', 18, 'spin')}</div>`]); prev = null; }
     prevDay = day;
   }
+  for (const item of myOutbox().filter(i => i.channelId === S.activeChannelId && !i.chegou).sort((a, b) => a.createdAt - b.createdAt)) rows.push(['fila ' + item.nonce, pendenteHtml(item)]);
   const anchorTop = keepAnchor ? box.scrollHeight - box.scrollTop : null;
   const fresh = paintRows(box, rows);
   const ultima = cache.list.at(-1); // só a mensagem que acabou de chegar se anima, e uma vez só
   if (ultima && chat.animada !== ultima.id) {
-    if (chat.animada && Date.now() - ultima.createdAt < 5000) { const linha = fresh.at(-1); if (linha?.dataset?.mid === ultima.id) { linha.classList.add('chegou'); setTimeout(() => linha.classList.remove('chegou'), 1000); } }
+    if (chat.animada && Date.now() - ultima.createdAt < 5000) { const linha = fresh.find(l => l.dataset?.mid === ultima.id); if (linha) { linha.classList.add('chegou'); setTimeout(() => linha.classList.remove('chegou'), 1000); } }
     chat.animada = ultima.id;
   }
-  if (keepAnchor) box.scrollTop = box.scrollHeight - anchorTop;
-  else if (toBottom && box.querySelector('.sup-pagina')) box.scrollTop = 0; // boas-vindas e regras se leem do começo
-  else if (toBottom || nearBottom) box.scrollTop = box.scrollHeight;
-  // imagens carregando depois empurram o scroll; mantém no fim
-  if (toBottom || nearBottom) for (const row of fresh) row.querySelectorAll('img').forEach(img => { if (!img.complete) img.addEventListener('load', () => { if (box.scrollHeight - box.scrollTop - box.clientHeight < 400) box.scrollTop = box.scrollHeight; }, { once: true }); });
+  if (keepAnchor) { box.scrollTop = box.scrollHeight - anchorTop; chat.colado = false; }
+  else if (toBottom && box.querySelector('.sup-pagina')) { box.scrollTop = 0; chat.colado = false; } // boas-vindas e regras se leem do começo
+  else if (toBottom || nearBottom) { box.scrollTop = box.scrollHeight; chat.colado = true; } // o que carregar depois é com o ouvinte de "load"
   updateJumpButton();
+}
+
+const PERGUNTAS_DA_IA = ['Ninguém me ouve', 'Como mudo o tema?', 'Como mudo a minha foto?', 'Como crio um cargo?', 'Me conta uma piada'];
+// servidor recém-criado, ainda sem mais ninguém: o que fazer agora
+function passosDoServidor(srv) {
+  if (srv.id === 'srv-geral' || srv.ownerId !== S.me.id || Object.keys(srv.members).length !== 1) return '';
+  const passo = (acao, ic, titulo, texto) => `<button type="button" class="escolha" data-intro="${acao}">${icon(ic, 22)}<span><b>${titulo}</b><small>${texto}</small></span></button>`;
+  return `<div class="escolhas" style="margin-top:12px">${passo('convidar', 'user-plus', 'Convidar pessoas', 'Mande o link para a sua turma')}
+    ${srv.icon ? '' : passo('foto', 'image', 'Colocar uma foto', 'Ela aparece na lista de servidores')}
+    ${currentList().length ? '' : passo('escrever', 'message-circle', 'Mandar a primeira mensagem', 'Quem entrar já encontra um recado')}</div>`;
+}
+function acaoDaIntro(btn) {
+  const acao = btn.dataset.intro, campo = $('#composer-input'), info = channelContextInfo();
+  if (acao === 'abrir') { openSettings(btn.dataset.aba); if (btn.dataset.ajuste) irParaAjuste(btn.dataset.aba, btn.dataset.ajuste); return; }
+  if (acao === 'convidar') return inviteDialog(info.srv);
+  if (acao === 'foto') return openServerSettings(info.srv.id);
+  if (acao === 'escrever') return campo.focus();
+  if (campo.value.trim() || composerLockReason()) return campo.focus();
+  campo.value = acao === 'oi' ? traduzir('Oi! Tudo bem?') : btn.textContent.trim();
+  if (acao === 'perguntar') return sendComposer();
+  campo.dispatchEvent(new Event('input'));
+  campo.focus();
 }
 
 function channelIntroHtml(info) {
   if (!info) return '';
   if (info.kind === 'dm') {
     const p = prof(info.other);
-    return `<div class="chan-intro">${avatarHtml(info.other, 72)}<h2>${esc(p.displayName)}</h2><p class="muted">Início da sua conversa com ${esc(p.displayName)} <span class="id-chip">#${esc(info.other)}</span></p></div>`;
+    return `<div class="chan-intro">${avatarHtml(info.other, 72)}<h2>${esc(p.displayName)}</h2><p class="muted">Início da sua conversa com ${esc(p.displayName)} <span class="id-chip">#${esc(info.other)}</span></p>${!currentList().length && S.me.friends.includes(info.other) && !composerLockReason() ? '<div><button type="button" class="btn" data-intro="oi">Mandar um oi</button></div>' : ''}</div>`;
   }
   const suporte = introSuporte(info);
   if (suporte) return suporte;
-  if (info.group?.ia) return `<div class="chan-intro"><div class="intro-ico">${icon('sparkles', 30)}</div><h2>Assistente</h2>${avisoDaIA(info)}</div>`;
+  if (info.group?.ia) return `<div class="chan-intro"><div class="intro-ico">${icon('sparkles', 30)}</div><h2>Assistente</h2>${avisoDaIA(info)}<div class="chips">${PERGUNTAS_DA_IA.map(p => `<button type="button" class="chip" data-intro="perguntar">${p}</button>`).join('')}</div></div>`;
   if (info.kind === 'group') return `<div class="chan-intro"><div class="intro-ico">${icon('users', 30)}</div><h2>${esc(info.group?.name || 'Grupo')}</h2><p class="muted">Começo do grupo.</p></div>`;
-  return `<div class="chan-intro"><div class="intro-ico">${icon(channelIcon(info.ch), 30)}</div><h2>${esc(info.ch.name)}</h2><p class="muted">${esc(info.ch.topic || 'O canal começa aqui. Puxa uma cadeira.')}</p>${avisoDaIA(info)}</div>`;
+  return `<div class="chan-intro"><div class="intro-ico">${icon(channelIcon(info.ch), 30)}</div><h2>${esc(info.ch.name)}</h2><p class="muted">${esc(info.ch.topic || 'O canal começa aqui. Puxa uma cadeira.')}</p>${avisoDaIA(info)}${passosDoServidor(info.srv)}</div>`;
 }
 
 function updateJumpButton() {
@@ -409,6 +618,11 @@ function onChannelRead({ channelIds }) { // leu em outro aparelho
 }
 function aoVoltarParaTela() {
   const box = $('#messages');
+  if (S.ready && chat.fora && lendoAgora()) {
+    if (chat.newMarkerId && !chat.novas) chat.novas = { id: chat.newMarkerId, count: chat.fora };
+    chat.fora = 0;
+    updateJumpButton(); // se a faixa "Novas" já está à vista, o aviso nem aparece
+  }
   if (S.ready && S.activeChannelId && box.scrollHeight - box.scrollTop - box.clientHeight < 200) marcarLeitura();
 }
 window.addEventListener('focus', aoVoltarParaTela);
@@ -458,6 +672,7 @@ async function preencherLacunas() {
   if (!res.ok) return void setTimeout(preencherLacunas, 2000); // rolou rápido demais ou caiu a conexão
   if (!deBaixo || !res.messages.length) cache.lacunas.delete(depois);
   juntarTrecho(cache, res.messages, !deBaixo && res.hasMore);
+  if (deBaixo && res.messages.some(m => m.id === depois)) cache.lacunas.delete(depois); // os dois lados se encontraram
   // segura a posição só se a lacuna ainda está acima do que a pessoa vê (ela pode ter passado enquanto carregava)
   renderMessages({ keepAnchor: deBaixo && el.isConnected && el.getBoundingClientRect().top < caixa.bottom });
 }
@@ -484,7 +699,8 @@ async function scrollToMessage(id) {
   // longe demais a rolagem suave erra o lugar: as mensagens do caminho ainda não têm altura medida
   const box = $('#messages');
   const longe = Math.abs(el.getBoundingClientRect().top - box.getBoundingClientRect().top) > box.clientHeight * 2;
-  el.scrollIntoView({ behavior: longe ? 'auto' : 'smooth', block: 'center' });
+  chat.colado = false;
+  el.scrollIntoView({ behavior: longe || poucoMovimento() ? 'auto' : 'smooth', block: 'center' });
   if (longe) requestAnimationFrame(() => el.scrollIntoView({ block: 'center' }));
   el.classList.add('flash');
   setTimeout(() => el.classList.remove('flash'), 1800);
@@ -501,11 +717,17 @@ function onMessageNew({ channelId, serverId, message }) {
       cache.list.push(message);
       const box = $('#messages');
       const near = box.scrollHeight - box.scrollTop - box.clientHeight < 200;
-      if (mine) { chat.newMarkerId = null; chat.novas = null; chat.abaixo = 0; }
-      else {
+      if (mine) {
+        chat.newMarkerId = null; chat.novas = null; chat.abaixo = chat.fora = 0;
+        // a que estava saindo acabou de chegar: some da fila visível antes da resposta do envio
+        const saiu = myOutbox().filter(i => i.channelId === channelId && !i.chegou && chat.sending.has(i.nonce) && i.content === String(message.content || '').replace(/@\u200b/g, '@') && (i.attachments?.length || 0) === (message.attachments?.length || 0))
+          .sort((a, b) => a.createdAt - b.createdAt)[0];
+        if (saiu) saiu.chegou = true;
+      } else if (!escondida(message)) {
         const vendo = near && lendoAgora();
-        if (!vendo && !chat.novas && (!chat.newMarkerId || chat.marcaVista)) { chat.newMarkerId = message.id; chat.marcaVista = false; }
+        if (!vendo && !chat.novas && (!chat.newMarkerId || chat.marcaVista)) { chat.newMarkerId = message.id; chat.marcaVista = false; chat.fora = 0; }
         if (!near) chat.abaixo++;
+        else if (!vendo) chat.fora++;
       }
       // lendo o final, o começo da lista não precisa continuar na tela: ele volta ao rolar para cima
       if ((mine || near) && cache.list.length > OPEN_LIMIT) trimCache(cache, OPEN_LIMIT - 50);
@@ -516,8 +738,7 @@ function onMessageNew({ channelId, serverId, message }) {
     stopTypingOf(message.authorId);
   }
   if (mine) return;
-  const blocked = (S.me.blocked || []).includes(message.authorId);
-  if (blocked) return;
+  if (estaBloqueado(message.authorId)) return;
   const isDM = channelId.startsWith('dm:') || channelId.startsWith('gdm-');
   const mudo = canalSilenciado(channelId, serverId), direta = !!message.content?.includes(`<@${S.me.id}>`);
   const mention = mentionsMe(message) || channelId.startsWith('dm:');
@@ -535,13 +756,21 @@ function onMessageNew({ channelId, serverId, message }) {
       audioEngine.playTone('mention');
       comPerfil(message.authorId).then(() => {
         const name = message.isBot ? message.botName : prof(message.authorId).displayName;
-        desktopNotify(name, (semMarca(message.content) || 'Enviou um anexo').replace(/<@(\d+)>/g, (_, id) => '@' + prof(id).displayName).slice(0, 140), () => (channelId.startsWith('dm:') || channelId.startsWith('gdm-') || findChannel(channelId)) && openChannel(channelId));
+        desktopNotify(name, textoDoAviso(message), () => (channelId.startsWith('dm:') || channelId.startsWith('gdm-') || findChannel(channelId)) && openChannel(channelId));
       });
     }
   }
 }
 
+// aviso do sistema: sem spoiler, sem código de menção e sem os sinais de formatação
+function textoDoAviso(message) {
+  if (!message.content) return message.poll ? `Enquete: ${message.poll.question}`.slice(0, 140) : (message.attachments || []).some(a => a.isVoice) ? 'Enviou uma mensagem de voz' : 'Enviou um anexo';
+  return semSpoiler(message.content).replace(/\*\*|__|~~|`+/g, '').replace(/<@(\d{1,9})>/g, (_, id) => '@' + prof(id).displayName).slice(0, 140);
+}
+
 function onMessageUpdated({ channelId, message }) {
+  const achado = chat.searchResults.findIndex(m => m.id === message.id);
+  if (achado >= 0) { chat.searchResults[achado] = message; desenharBusca(); }
   const cache = S.channelCache.get(channelId);
   if (!cache) return;
   const i = cache.list.findIndex(m => m.id === message.id);
@@ -555,8 +784,13 @@ function onMessageUpdated({ channelId, message }) {
 }
 
 function onMessageDeleted({ channelId, messageId }) {
+  if (chat.searchResults.some(m => m.id === messageId)) { chat.searchResults = chat.searchResults.filter(m => m.id !== messageId); desenharBusca(); }
   const cache = S.channelCache.get(channelId);
   if (!cache) return;
+  if (cache.lacunas?.delete(messageId)) { // a marca de "falta um pedaço" passa para a mensagem de cima
+    const i = cache.list.findIndex(m => m.id === messageId);
+    if (i > 0) cache.lacunas.add(cache.list[i - 1].id); else if (i === 0) cache.hasMore = true;
+  }
   cache.list = cache.list.filter(m => m.id !== messageId);
   if (channelId === S.activeChannelId) {
     renderMessages();
@@ -568,7 +802,7 @@ function onMessageDeleted({ channelId, messageId }) {
 
 // ---------------- digitando ----------------
 function onTyping({ channelId, uid, on }) {
-  if (channelId !== S.activeChannelId || uid === S.me.id) return;
+  if (channelId !== S.activeChannelId || uid === S.me.id || estaBloqueado(uid)) return;
   clearTimeout(S.typing.get(uid));
   if (on) S.typing.set(uid, setTimeout(() => { S.typing.delete(uid); renderTyping(); }, 6000));
   else S.typing.delete(uid);
@@ -577,7 +811,7 @@ function onTyping({ channelId, uid, on }) {
 function stopTypingOf(uid) { if (S.typing.has(uid)) { clearTimeout(S.typing.get(uid)); S.typing.delete(uid); renderTyping(); } }
 function clearTyping() { for (const t of S.typing.values()) clearTimeout(t); S.typing.clear(); renderTyping(); }
 function renderTyping() {
-  const names = Array.from(S.typing.keys()).map(u => `<b>${esc(u === '0' ? traduzir('Assistente') : prof(u).displayName)}</b>`); // só a IA digita como sistema
+  const names = Array.from(S.typing.keys()).filter(u => !estaBloqueado(u)).map(u => `<b>${esc(u === '0' ? traduzir('Assistente') : prof(u).displayName)}</b>`); // só a IA digita como sistema
   $('#typing').innerHTML = !names.length ? '' : `<span class="dots"><i></i><i></i><i></i></span>${names.length > 3 ? 'Várias pessoas estão digitando…' : names.join(', ') + (names.length > 1 ? ' estão digitando…' : ' está digitando…')}`;
 }
 
@@ -605,7 +839,15 @@ function renderComposerState() {
   const lock = composerLockReason();
   $('#composer').classList.toggle('hidden', !!lock);
   $('#composer-lock').classList.toggle('hidden', !lock);
-  $('#composer-lock').innerHTML = lock ? `${icon('lock', 16)}<span>${esc(lock)}</span>${info.kind === 'server' && info.ch.type !== 'announcement' && faltaAceitarRegras(info.srv) ? '<button type="button" class="btn primary sm" data-act="read-rules">Ler as regras</button>' : ''}` : '';
+  const podeDesbloquear = info.kind === 'dm' && !prof(info.other).apagada && estaBloqueado(info.other);
+  $('#composer-lock').innerHTML = lock ? `${icon('lock', 16)}<span>${esc(lock)}</span>${info.kind === 'server' && info.ch.type !== 'announcement' && faltaAceitarRegras(info.srv) ? '<button type="button" class="btn primary sm" data-act="read-rules">Ler as regras</button>' : ''}${podeDesbloquear ? '<button type="button" class="btn sm" data-desbloquear>Desbloquear</button>' : ''}` : '';
+  const btn = $('#composer-lock [data-desbloquear]');
+  if (btn) btn.onclick = async () => {
+    if (!estaBloqueado(info.other)) return; // o mesmo pedido bloqueia de novo
+    btn.disabled = true;
+    const r = await rpc('user:block', { id: info.other });
+    if (r.ok) { toast('Desbloqueado.'); renderMessages(); } else btn.disabled = false;
+  };
 }
 
 function autoGrow() {
@@ -613,6 +855,7 @@ function autoGrow() {
   if (!t.offsetParent) { t.style.height = ''; return; }
   t.style.height = 'auto';
   t.style.height = Math.min(t.scrollHeight, 220) + 'px';
+  t.style.overflowY = t.scrollHeight > 220 ? 'auto' : 'hidden';
 }
 
 function renderReplyBar() {
@@ -647,32 +890,35 @@ async function sendComposer() {
   if (!S.activeChannelId) return;
   const inp = $('#composer-input');
   let text = inp.value.trim();
-  if (chat.uploads.some(u => !u.id)) return toast('Conclua, reenvie ou remova os anexos antes de enviar.', 'error');
-  const atts = chat.uploads.filter(u => u.id).map(u => ({ id: u.id, isSpoiler: u.isSpoiler }));
+  const prevUploads = anexosDaqui().filter(u => !u.isVoice); // a voz sai sozinha quando termina de subir
+  if (prevUploads.some(u => !u.id)) return toast('Conclua, reenvie ou remova os anexos antes de enviar.', 'error');
+  const atts = prevUploads.map(u => ({ id: u.id, isSpoiler: u.isSpoiler }));
   if (text.startsWith('/')) {
     const [cmd, ...rest] = text.split(' ');
     const c = SLASH.find(s => s.cmd === cmd.toLowerCase());
     if (c) {
       const out = c.run(rest.join(' ').trim());
-      if (out === null) { inp.value = ''; autoGrow(); return; }
+      if (out === null) { inp.value = ''; autoGrow(); saveDraft(S.activeChannelId, ''); return; }
       text = out;
     }
   }
   if (!text && !atts.length) return;
+  text = comCodigos(text);
   const limit = S.me.limits.messageLength;
   if (text.length > limit) return toast(`Sua mensagem tem ${text.length} caracteres; o limite é ${limit}.`, 'error');
   const channelId = S.activeChannelId;
   const nonce = newNonce();
   const payload = { channelId, content: text, attachments: atts, replyToId: chat.replyTo?.id, clientNonce: nonce };
-  const item = { nonce, uid: S.me.id, channelId, content: text, attachments: atts, replyToId: payload.replyToId, status: 'sending', createdAt: Date.now() };
+  const item = { nonce, uid: S.me.id, channelId, content: text, attachments: atts, replyToId: payload.replyToId, status: 'sending', createdAt: Date.now(), tentadoEm: Date.now() };
   chat.outbox[nonce] = item; chat.sending.add(nonce);
   saveOutbox(); renderOutboxBar();
   inp.value = '';
   autoGrow();
   saveDraft(channelId, '');
-  const prevReply = chat.replyTo, prevUploads = chat.uploads;
-  chat.replyTo = null; chat.uploads = [];
+  const prevReply = chat.replyTo;
+  chat.replyTo = null; chat.uploads = chat.uploads.filter(u => !prevUploads.includes(u));
   renderReplyBar(); renderAttachBar();
+  renderMessages({ toBottom: true });
   rpc('typing', { channelId, on: false }, { silent: true });
   let res;
   try { res = await rpc('message:send', payload, { silent: true }); }
@@ -692,40 +938,33 @@ async function sendComposer() {
   }
   // Recusada (modo lento, permissão, silenciado…): o texto volta para o compositor, fora da fila.
   delete chat.outbox[nonce]; saveOutbox(); renderOutboxBar();
-  if (S.activeChannelId === channelId && !inp.value && !chat.uploads.length) {
-    inp.value = text; autoGrow();
-    chat.replyTo = prevReply; chat.uploads = prevUploads;
-    renderReplyBar(); renderAttachBar();
+  const aqui = S.activeChannelId === channelId, devolve = aqui && !inp.value && !anexosDaqui().length;
+  chat.uploads.push(...prevUploads);
+  renderAttachBar();
+  if (devolve) {
+    inp.value = comNomes(text); autoGrow();
+    chat.replyTo = prevReply; renderReplyBar();
   }
-  if (S.activeChannelId !== channelId || inp.value === text) saveDraft(channelId, text);
+  if (devolve || !aqui) { if (text) chat.drafts[channelId] = text; saveDrafts(); }
   if (res.precisaAmizade) return oferecerAmizade(dmOther(channelId));
   toast(res.error || 'A mensagem não foi enviada.', 'error');
 }
 
 // Vai na hora, sem passar pelo campo de texto: o que estava sendo escrito continua lá.
-async function enviarFigurinha(id) {
+function enviarFigurinha(id) {
   if (composerLockReason()) return toast(composerLockReason(), 'error');
-  const nonce = newNonce(), channelId = S.activeChannelId, content = `[figurinha:${id}]`;
-  const item = { nonce, uid: S.me.id, channelId, content, attachments: [], replyToId: chat.replyTo?.id, status: 'sending', createdAt: Date.now() };
-  chat.outbox[nonce] = item; chat.sending.add(nonce);
-  saveOutbox(); renderOutboxBar();
+  const replyToId = chat.replyTo?.id;
   chat.replyTo = null;
   renderReplyBar();
-  const res = await rpc('message:send', { channelId, content, attachments: [], replyToId: item.replyToId, clientNonce: nonce }, { silent: true });
-  chat.sending.delete(nonce);
-  if (res.ok || !isTransient(res.error)) delete chat.outbox[nonce];
-  else { item.status = 'failed'; item.error = 'sem resposta do servidor'; }
-  saveOutbox(); renderOutboxBar();
-  if (res.precisaAmizade) return oferecerAmizade(dmOther(channelId));
-  if (!res.ok) toast(chat.outbox[nonce] ? 'Sem resposta do servidor. A mensagem ficou na fila e será enviada quando a conexão voltar.' : res.error || 'A mensagem não foi enviada.', 'error');
+  return enviarPelaFila({ channelId: S.activeChannelId, content: `[figurinha:${id}]`, replyToId });
 }
 
 let typingSentAt = 0;
 // alturas das barras de vidro: a conversa rola por baixo delas (visual.css, parte 10)
 function medirBarras() {
-  const b = $('#messages'), noFim = b.scrollHeight - b.scrollTop - b.clientHeight < 4;
+  const b = $('#messages'), noFim = (chat.colado || b.scrollHeight - b.scrollTop - b.clientHeight < 4) && !b.querySelector('.msg.editing, .sup-pagina');
   const m = $('.main').style, call = $('.barra-call.dentro')?.offsetHeight || 0; // no celular, a barra da call fica logo abaixo do topo
-  m.setProperty('--barra-topo', `${$('#topbar').offsetHeight + (call && call + 4)}px`);
+  m.setProperty('--barra-topo', `${$('#topbar').offsetHeight + (parseFloat(getComputedStyle($('#topbar')).marginTop) || 0) + (call && call + 4)}px`);
   m.setProperty('--barra-escrever', `${$('.composer-area').offsetHeight}px`);
   if (noFim) b.scrollTop = b.scrollHeight;
 }
@@ -763,8 +1002,12 @@ function initComposer() {
     if (e.key === 'Escape' && chat.replyTo) { chat.replyTo = null; renderReplyBar(); }
   });
   inp.addEventListener('paste', (e) => {
-    const files = Array.from(e.clipboardData?.files || []);
-    if (files.length) { e.preventDefault(); addFiles(files); }
+    const files = Array.from(e.clipboardData?.files || []), texto = (e.clipboardData?.getData('text/plain') || '').trim();
+    if (!files.length) return;
+    // o Excel manda o texto das células e uma foto delas: vale o texto (alguns sistemas põem ali só o nome do arquivo)
+    if (texto && files.every(f => f.type.startsWith('image/')) && !files.some(f => f.name === texto)) return;
+    e.preventDefault();
+    addFiles(files);
   });
   $('#file-input').onchange = (e) => { addFiles(Array.from(e.target.files)); e.target.value = ''; };
   const chatView = $('#view-chat');
@@ -773,7 +1016,7 @@ function initComposer() {
   chatView.addEventListener('drop', (e) => { e.preventDefault(); chatView.classList.remove('drop'); if (e.dataTransfer?.files?.length) addFiles(Array.from(e.dataTransfer.files)); });
   $('#btn-emoji').onclick = (e) => openEmojiPicker(e.currentTarget.getBoundingClientRect(), (em) => insertAtCursor(em), { aoFigurinha: enviarFigurinha });
   $('#btn-record').onclick = () => toggleVoiceRecording();
-  $('#jump-latest').onclick = () => { const b = $('#messages'); b.scrollTop = b.scrollHeight; };
+  $('#jump-latest').onclick = () => { const b = $('#messages'); chat.colado = true; b.scrollTop = b.scrollHeight; };
   // as barras são de vidro: a conversa passa por baixo delas, e o visual.css precisa saber a altura de cada uma
   const olharBarras = new ResizeObserver(medirBarras);
   olharBarras.observe($('#topbar'), { box: 'border-box' });
@@ -782,17 +1025,26 @@ function initComposer() {
   const box = $('#messages');
   let antes = 0;
   box.addEventListener('scroll', () => {
+    // só quem rola para cima sai do fim: a conversa crescer por baixo não conta
+    if (box.scrollHeight - box.scrollTop - box.clientHeight < 60) chat.colado = true; else if (box.scrollTop < antes) chat.colado = false;
     if (box.scrollTop !== antes) chat.subindo = box.scrollTop < antes;
     antes = box.scrollTop;
     updateJumpButton();
     if (box.scrollTop < 120) loadOlder();
     preencherLacunas();
   });
+  // foto ou vídeo que carrega depois empurra a conversa: quem está no fim continua no fim
+  const segurarNoFim = () => { if (chat.colado && !box.querySelector('.msg.editing, .sup-pagina')) box.scrollTop = box.scrollHeight; };
+  new ResizeObserver(segurarNoFim).observe(box); // um aviso em cima ou o teclado também mudam a altura
+  box.addEventListener('load', segurarNoFim, true);
+  box.addEventListener('loadedmetadata', segurarNoFim, true);
   box.addEventListener('click', onMessagesClick);
   box.addEventListener('contextmenu', (e) => {
     const row = e.target.closest('.msg[data-mid]');
     if (!row || e.target.closest('a') || e.target.closest('.msg.editing')) return;
     e.preventDefault();
+    const reacao = e.target.closest('.react[data-emoji]'), msg = reacao && msgById(row.dataset.mid);
+    if (msg) return quemReagiu(msg, reacao.dataset.emoji);
     messageMenu(row.dataset.mid, e.clientX, e.clientY);
   });
 }
@@ -804,6 +1056,7 @@ function insertAtCursor(text) {
   inp.selectionStart = inp.selectionEnd = s + text.length;
   inp.focus();
   autoGrow();
+  saveDraft(S.activeChannelId, inp.value);
 }
 
 function handleAutocomplete() {
@@ -815,17 +1068,20 @@ function handleAutocomplete() {
   if (/^\/\w*$/.test(before)) {
     items = SLASH.filter(c => c.cmd.startsWith(before.toLowerCase())).map(c => ({ html: `<b>${esc(c.cmd)}</b><small>${esc(c.desc)}</small>`, insert: c.cmd + ' ', whole: true }));
   } else if (/^@\S*$/.test(word)) {
-    const q = word.slice(1).toLowerCase();
+    const q = semAcento(word.slice(1));
     const info = channelContextInfo();
     let pool = info?.kind === 'server' ? Object.keys(info.srv.members) : info?.kind === 'dm' ? [S.me.id, info.other] : info?.group?.members || [];
-    items = pool.filter(id => prof(id).displayName.toLowerCase().includes(q) || id.startsWith(q)).slice(0, 8)
-      .map(id => ({ html: `${avatarHtml(id, 22)}<b>${esc(prof(id).displayName)}</b><small>#${esc(id)}</small>`, insert: `<@${id}> ` }));
+    items = pool.filter(id => semAcento(prof(id).displayName).includes(q) || id.startsWith(q)).slice(0, 8)
+      .map(id => ({ html: `${avatarHtml(id, 22)}<b>${esc(prof(id).displayName)}</b><small>#${esc(id)}</small>`, marca: ['@', prof(id).displayName, id] }));
     if (info?.kind === 'server' && canI('MENTION_EVERYONE', info.srv)) ['everyone', 'here'].filter(w => w.startsWith(q)).forEach(w => items.push({ html: `<b>@${w}</b><small>${w === 'everyone' ? 'Todos do servidor' : 'Quem está online'}</small>`, insert: `@${w} ` }));
   } else if (/^#\S*$/.test(word) && word.length > 1) {
     const info = channelContextInfo();
-    const q = word.slice(1).toLowerCase();
-    if (info?.kind === 'server') items = info.srv.channels.filter(c => c.type !== 'voice' && c.name.includes(q)).slice(0, 8).map(c => ({ html: `${icon(channelIcon(c), 15)}<b>${esc(c.name)}</b>`, insert: `<#${c.id}> ` }));
+    const q = semAcento(word.slice(1));
+    if (info?.kind === 'server') items = info.srv.channels.filter(c => c.type !== 'voice' && semAcento(c.name).includes(q)).slice(0, 8).map(c => ({ html: `${icon(channelIcon(c), 15)}<b>${esc(c.name)}</b>`, marca: ['#', c.name, c.id] }));
+  } else if (/^:\p{L}{2,}$/u.test(word)) {
+    items = buscarEmojis(word.slice(1)).slice(0, 8).map(em => ({ html: `<b>${esc(em)}</b><small>${esc(word)}</small>`, insert: em + ' ', emoji: em }));
   }
+  if (!items.length) items = sugestoesDeBots(before);
   if (!items.length) { ac.classList.add('hidden'); return; }
   ac.innerHTML = items.map((it, i) => `<button type="button" class="ac-item ${i === 0 ? 'sel' : ''}" data-i="${i}">${it.html}</button>`).join('');
   ac.classList.remove('hidden');
@@ -834,22 +1090,28 @@ function handleAutocomplete() {
     const it = items[Number(b.dataset.i)];
     const pos = inp.selectionStart;
     const start = it.whole ? 0 : pos - word.length;
-    inp.value = inp.value.slice(0, start) + it.insert + inp.value.slice(pos);
-    inp.selectionStart = inp.selectionEnd = start + it.insert.length;
+    const novo = it.marca ? marcar(...it.marca) + ' ' : it.insert;
+    if (it.emoji) lembrarEmoji(it.emoji);
+    inp.value = inp.value.slice(0, start) + novo + inp.value.slice(pos);
+    inp.selectionStart = inp.selectionEnd = start + novo.length;
     ac.classList.add('hidden');
     inp.focus();
+    autoGrow();
+    saveDraft(S.activeChannelId, inp.value);
   });
   $$('.ac-item', ac).forEach(b => b.onclick = (e) => b.onmousedown(e));
 }
 
 // ---------------- anexos ----------------
+// cada anexo é da conversa em que foi escolhido: trocar de canal não o leva junto
+const anexosDaqui = () => chat.uploads.filter(u => u.channelId === S.activeChannelId);
 function addFiles(files) {
   if (!S.activeChannelId) return;
   if (composerLockReason()) return toast(composerLockReason(), 'error');
   const limitMB = S.me.fileLimitMB || S.fileLimitMB;
   const limit = limitMB * 1024 * 1024;
   for (const f of files) {
-    if (chat.uploads.length >= 10) { toast('No máximo 10 anexos por mensagem.', 'error'); break; }
+    if (anexosDaqui().length >= 10) { toast('No máximo 10 anexos por mensagem.', 'error'); break; }
     if (f.size > limit) { toast(`"${f.name}" tem ${fmtSize(f.size)}. O limite é ${fmtLimit(limitMB)} por arquivo no seu plano.`, 'error'); continue; }
     if (f.size === 0) { toast(`"${f.name}" está vazio.`, 'error'); continue; }
     startUpload(f);
@@ -863,8 +1125,8 @@ function startUpload(file, extra = {}) {
     key: Math.random().toString(36).slice(2), file,
     name: file.name || 'arquivo', size: file.size, type: file.type || 'application/octet-stream',
     progress: 0, id: null, isSpoiler: false, error: null, cancelled: false,
-    preview: extra.preview || (file.type.startsWith('image/') ? URL.createObjectURL(file) : ''),
-    lastProgress: Date.now(), watchdog: null, ...extra
+    preview: extra.preview || (ehFoto(file) ? URL.createObjectURL(file) : ''),
+    lastProgress: Date.now(), watchdog: null, channelId: S.activeChannelId, ...extra
   };
   chat.uploads.push(up);
   renderAttachBar();
@@ -884,10 +1146,12 @@ function startUpload(file, extra = {}) {
       up.lastProgress = Date.now();
       if (e.lengthComputable) { up.progress = e.loaded / e.total; updateUploadProgress(up); }
     };
-    const failed = (msg) => {
+    // definitivo: o servidor não aceita este arquivo, e mandar outra vez daria no mesmo
+    const failed = (msg, definitivo = false) => {
       stopWatchdog();
       up.error = msg;
-      toast(`${up.name}: ${msg} Use o botão ↻ para tentar de novo.`, 'error');
+      up.semVolta = definitivo;
+      toast(!definitivo ? `${up.name}: ${msg} Use o botão ↻ para tentar de novo.` : up.isVoice ? msg : `${up.name}: ${msg} Remova o anexo para enviar a mensagem.`, 'error');
       renderAttachBar();
       resolve(up);
     };
@@ -895,8 +1159,13 @@ function startUpload(file, extra = {}) {
       stopWatchdog();
       let data = {};
       try { data = JSON.parse(xhr.responseText); } catch {}
-      if (xhr.status === 200 && data.id) { up.id = data.id; up.progress = 1; up.error = null; }
-      else failed(data.error || 'Falha no envio.');
+      if (xhr.status === 200 && data.id) {
+        up.id = data.id; up.progress = 1; up.error = null;
+        if (up.isVoice) { // vai para o canal onde foi gravada, mesmo que a pessoa já tenha mudado de conversa
+          chat.uploads = chat.uploads.filter(u => u !== up);
+          enviarPelaFila({ channelId: up.channelId, attachments: [{ id: up.id, isVoice: true }] }, { guardar: true });
+        }
+      } else failed(data.error || 'Falha no envio.', [400, 403, 413].includes(xhr.status));
       renderAttachBar();
       resolve(up);
     };
@@ -910,7 +1179,7 @@ function retryUpload(up) {
   if (!up?.file) return toast('Escolha o arquivo novamente.', 'error');
   if (up.preview) up = { ...up, old: up };
   chat.uploads = chat.uploads.filter(u => u !== (up.old || up));
-  return startUpload(up.file, { key: up.key, name: up.name, type: up.type, isSpoiler: up.isSpoiler, preview: up.preview });
+  return startUpload(up.file, { key: up.key, name: up.name, type: up.type, isSpoiler: up.isSpoiler, preview: up.preview, channelId: up.channelId, isVoice: up.isVoice });
 }
 
 function updateUploadProgress(up) {
@@ -919,13 +1188,13 @@ function updateUploadProgress(up) {
 }
 
 function renderAttachBar() {
-  const bar = $('#attach-bar');
-  bar.classList.toggle('hidden', !chat.uploads.length);
-  bar.innerHTML = chat.uploads.map(u => `<div class="up-card ${u.isSpoiler ? 'spoiler' : ''}" data-up="${u.key}">
+  const bar = $('#attach-bar'), daqui = anexosDaqui();
+  bar.classList.toggle('hidden', !daqui.length);
+  bar.innerHTML = daqui.map(u => `<div class="up-card ${u.isSpoiler ? 'spoiler' : ''}" data-up="${u.key}">
       ${u.preview ? `<img src="${esc(u.preview)}" alt="" />` : `<div class="up-ico">${icon(u.type.startsWith('audio/') ? 'audio-lines' : u.type.startsWith('video/') ? 'film' : 'file', 26)}</div>`}
       <span class="up-name">${esc(u.name)}</span><small>${fmtSize(u.size)}</small>
       ${u.id ? '' : '<div class="up-progress"><i style="width:' + Math.round(u.progress * 100) + '%"></i></div>'}
-      ${u.error ? `<small class="up-error">${esc(u.error)}</small><button class="btn xs" data-up-retry title="Tentar de novo">↻ Tentar de novo</button>` : ''}
+      ${u.error ? `<small class="up-error">${esc(u.error)}</small>${u.semVolta ? '' : '<button class="btn xs" data-up-retry title="Tentar de novo">↻ Tentar de novo</button>'}` : ''}
       <div class="up-actions"><button class="ghost-icon xs" data-up-spoiler title="Marcar como spoiler">${icon(u.isSpoiler ? 'eye-off' : 'eye', 15)}</button><button class="ghost-icon xs" data-up-remove title="Remover">${icon('trash-2', 15)}</button></div>
     </div>`).join('');
   $$('.up-card', bar).forEach(card => {
@@ -939,44 +1208,75 @@ function renderAttachBar() {
 // mensagem de voz
 async function toggleVoiceRecording() {
   const btn = $('#btn-record');
-  if (chat.recorder) { chat.recorder.stop(); return; }
+  if (chat.recorder) { if (chat.recorder.state !== 'inactive') chat.recorder.stop(); return; }
   if (composerLockReason()) return toast(composerLockReason(), 'error');
-  let stream;
+  if (chat.abrindoMic) return;
+  chat.abrindoMic = true;
+  const channelId = S.activeChannelId;
+  let stream, rec;
+  const soltar = () => stream.getTracks().forEach(t => t.stop());
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
   catch { return toast('Não foi possível usar o microfone.', 'error'); }
-  const channelId = S.activeChannelId;
-  const chunks = [];
-  const rec = new MediaRecorder(stream, MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? { mimeType: 'audio/webm;codecs=opus' } : {});
+  finally { chat.abrindoMic = false; }
+  if (S.activeChannelId !== channelId) return soltar(); // trocou de conversa antes de o microfone abrir
+  try {
+    rec = new MediaRecorder(stream, MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? { mimeType: 'audio/webm;codecs=opus' } : {});
+    rec.start(250);
+  } catch { soltar(); return toast('Não foi possível usar o microfone.', 'error'); }
+  const chunks = [], ehIphone = document.documentElement.classList.contains('iphone');
+  const parar = () => { if (rec.state !== 'inactive') rec.stop(); };
   const mime = (rec.mimeType || 'audio/webm').split(';')[0]; // o Safari grava em mp4
   chat.recorder = rec;
   const started = Date.now();
-  btn.classList.add('recording');
-  const timer = setInterval(() => { btn.dataset.time = Math.floor((Date.now() - started) / 1000) + 's'; if (Date.now() - started > 120000) rec.stop(); }, 250);
+  if (ehIphone) btn.classList.add('recording');
+  else btn.style.cssText = 'background:var(--solid-danger);color:#fff'; // o tempo aparece na barra, não em cima do botão
+  const barra = ehIphone ? null : barraDeGravacao(rec, parar);
+  const timer = setInterval(() => {
+    const s = Math.floor((Date.now() - started) / 1000);
+    if (ehIphone) btn.dataset.time = s + 's';
+    else barra.querySelector('[data-tempo]').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    if (s >= 120) parar();
+  }, 250);
   rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-  rec.onstop = async () => {
+  rec.onstop = () => {
     clearInterval(timer);
-    stream.getTracks().forEach(t => t.stop());
+    soltar();
+    btn.style.cssText = '';
     chat.recorder = null;
     btn.classList.remove('recording');
     delete btn.dataset.time;
-    if (rec.descartar) return; // cancelada no iPhone
+    if (rec.descartar) return;
     if (Date.now() - started < 700) return toast('A gravação ficou curta demais.', 'error');
     const blob = new Blob(chunks, { type: mime });
     if (blob.size > (S.me.fileLimitMB || 500) * 1024 * 1024) return toast('A gravação ficou grande demais.', 'error');
     const file = new File([blob], `mensagem-de-voz.${mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm'}`, { type: mime });
-    const up = await startUpload(file);
-    if (!up.id) return;
-    // vai para o canal onde foi gravada, mesmo que a pessoa já tenha mudado de conversa
-    chat.uploads = chat.uploads.filter(u => u !== up);
-    renderAttachBar();
-    rpc('message:send', { channelId, content: '', attachments: [{ id: up.id, isVoice: true }] });
+    startUpload(file, { isVoice: true, channelId }); // ao terminar de subir, vai pela fila
   };
-  rec.start(250);
-  if (!document.documentElement.classList.contains('iphone')) toast('Gravando… clique de novo no microfone para enviar.');
+}
+// No PC: tempo, descartar e enviar, encaixados em cima do campo. O iPhone tem a barra dele.
+function barraDeGravacao(rec, parar) {
+  const barra = document.createElement('div');
+  barra.className = 'reply-bar gravando';
+  barra.innerHTML = `<button type="button" class="ghost-icon" title="Descartar gravação" aria-label="Descartar gravação">${icon('trash-2', 17)}</button>
+    <span><span>Gravando</span> <b data-tempo style="font-variant-numeric:tabular-nums">0:00</b> / 2:00</span><button type="button" class="btn primary sm">Enviar</button>`;
+  $('#composer').before(barra);
+  const [lixo, enviar] = barra.querySelectorAll('button');
+  const descartar = () => { rec.descartar = true; parar(); };
+  const tecla = (e) => {
+    if (e.key !== 'Escape' || modalStack.length || openMenuEl || popEl || e.target.closest?.('.edit-box')) return;
+    e.stopPropagation();
+    descartar();
+  };
+  lixo.onclick = descartar;
+  enviar.onclick = parar;
+  document.addEventListener('keydown', tecla, true);
+  rec.addEventListener('stop', () => { barra.remove(); document.removeEventListener('keydown', tecla, true); }, { once: true });
+  return barra;
 }
 
 function pollDialog() {
   if (composerLockReason()) return toast(composerLockReason(), 'error');
+  const channelId = S.activeChannelId, clientNonce = newNonce(); // o mesmo em cada tentativa: a enquete nunca sai repetida
   openModal({
     title: 'Nova enquete', size: 'sm',
     body: `<label class="field"><span>Pergunta</span><input id="poll-q" maxlength="200" placeholder="Qual jogo hoje?" /></label>
@@ -993,7 +1293,7 @@ function pollDialog() {
     actions: [{ label: 'Cancelar' }, {
       label: 'Publicar enquete', kind: 'primary', fn: async (m) => {
         const options = $$('.poll-o', m.el).map(i => i.value.trim()).filter(Boolean);
-        const res = await rpc('message:send', { channelId: S.activeChannelId, content: '', poll: { question: m.el.querySelector('#poll-q').value, options, multi: m.el.querySelector('#poll-multi').checked } });
+        const res = await rpc('message:send', { channelId, clientNonce, content: '', poll: { question: m.el.querySelector('#poll-q').value, options, multi: m.el.querySelector('#poll-multi').checked } });
         return res.ok;
       }
     }]
@@ -1004,6 +1304,19 @@ function pollDialog() {
 function msgById(id) { return currentList().find(m => m.id === id); }
 
 function onMessagesClick(e) {
+  const alvo = e.target, segurar = () => { e.preventDefault(); e.stopPropagation(); };
+  // primeiro toque num spoiler só mostra: não abre o link nem o perfil que está dentro dele
+  const tapado = alvo.closest('.spoiler:not(.revealed)');
+  if (tapado && alvo.closest('a, .mention, .channel-ref')) { segurar(); return tapado.classList.add('revealed'); }
+  const link = alvo.closest('a[data-destino]');
+  if (link) {
+    segurar();
+    return confirmDialog('Abrir outro site?', `O link leva para ${link.hostname}.`, { ok: 'Abrir' }).then(sim => { if (sim) window.open(link.href, '_blank', 'noopener,noreferrer'); });
+  }
+  const intro = alvo.closest('[data-intro]');
+  if (intro) return acaoDaIntro(intro);
+  const daFila = alvo.closest('[data-fila]');
+  if (daFila) return acaoDaFila(daFila);
   const jump = e.target.closest('[data-jump]');
   if (jump) return scrollToMessage(jump.dataset.jump);
   const btn = e.target.closest('[data-mact]');
@@ -1029,6 +1342,23 @@ function reactTo(msg, emoji) {
   rpc('message:react', { channelId: S.activeChannelId, messageId: msg.id, emoji });
 }
 
+// quem reagiu, com os emojis em cima e as pessoas embaixo
+async function quemReagiu(msg, emoji) {
+  const lista = Object.entries(msg.reactions || {}).filter(([, ids]) => ids.length);
+  if (!lista.length) return;
+  await Promise.all(lista.flatMap(([, ids]) => ids).map(comPerfil));
+  if (!lista.some(([em]) => em === emoji)) emoji = lista[0][0];
+  const m = openModal({ title: 'Reações', size: 'sm', body: '<div class="chips"></div><div data-pessoas></div>' });
+  const desenhar = () => {
+    m.el.querySelector('.chips').innerHTML = lista.map(([em, ids]) => `<button type="button" class="chip ${em === emoji ? 'active' : ''}" aria-pressed="${em === emoji}" data-emoji="${esc(em)}">${esc(em)} ${ids.length}</button>`).join('');
+    m.el.querySelector('[data-pessoas]').innerHTML = lista.find(([em]) => em === emoji)[1].map(uid => estaBloqueado(uid) ? '<div class="comb-pessoa muted">Alguém que você bloqueou</div>'
+      : `<button type="button" class="comb-pessoa" style="width:100%;text-align:start" data-ver="${esc(uid)}">${avatarHtml(uid, 36)}<b data-nt>${esc(prof(uid).displayName)}</b></button>`).join('');
+    m.el.querySelectorAll('[data-emoji]').forEach(b => b.onclick = () => { emoji = b.dataset.emoji; desenhar(); });
+    m.el.querySelectorAll('[data-ver]').forEach(b => b.onclick = (e) => { e.stopPropagation(); const r = b.getBoundingClientRect(); m.close(); openProfilePopover(b.dataset.ver, r); });
+  };
+  desenhar();
+}
+
 function startEdit(id) {
   const msg = msgById(id);
   const row = $(`#messages [data-mid="${CSS.escape(id)}"]`);
@@ -1041,7 +1371,7 @@ function startEdit(id) {
   content.innerHTML = '<textarea class="edit-box" rows="1" enterkeyhint="done"></textarea>';
   content.insertAdjacentHTML('afterend', `<div class="edit-acoes"><button type="button" class="btn sm primary">Salvar</button><button type="button" class="btn sm">Cancelar</button><span class="edit-hint muted small">Enter para salvar · Esc para cancelar</span></div>`);
   const ta = content.querySelector('textarea'), [btnSalvar, btnCancelar] = content.nextElementSibling.querySelectorAll('button');
-  ta.value = msg.content;
+  ta.value = comNomes(msg.content);
   const grow = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
   grow();
   ta.focus();
@@ -1056,7 +1386,7 @@ function startEdit(id) {
   };
   // só sai da edição quando deu certo: se o servidor recusar, o texto continua no campo
   const salvar = async () => {
-    const v = ta.value.trim(), limite = S.me.limits.messageLength;
+    const v = comCodigos(ta.value.trim()), limite = S.me.limits.messageLength;
     if (v === msg.content) return sair();
     if (v.length > limite) return toast(`Sua mensagem tem ${v.length} caracteres; o limite é ${limite}.`, 'error');
     if (!v && !msg.attachments?.length) {
@@ -1091,6 +1421,7 @@ function messageMenu(id, x, y) {
   const texto = msg.content && !figurinhaDe(msg.content);
   openMenu(x, y, [
     { label: 'Reagir', icon: 'smile-plus', fn: () => openEmojiPicker({ left: x, right: x, top: y, bottom: y }, (em) => reactTo(msg, em)) },
+    Object.keys(msg.reactions || {}).length > 0 && { label: 'Ver reações', icon: 'smile', fn: () => quemReagiu(msg) },
     !msg.isSystem && { label: 'Responder', icon: 'reply', fn: () => startReply(msg) },
     !msg.isSystem && { label: 'Abrir tópico', icon: 'messages-square', fn: () => openThread(msg.id) },
     !msg.isSystem && { label: 'Encaminhar', icon: 'forward', fn: () => forwardDialog(msg) },
@@ -1233,21 +1564,30 @@ async function buscarMensagens() {
   const texto = $('#search-input').value.trim();
   chat.searchQuery = texto;
   chat.searchFeita = texto.length > 1 || (!texto && !!(chat.searchDe || chat.searchTem));
-  const res = chat.searchFeita ? await rpc('message:search', { channelId, query: texto, authorId: chat.searchDe || null, has: chat.searchTem || null }) : { ok: true, results: [] };
+  if (chat.searchFeita) { chat.searchEstado = 'buscando'; desenharBusca(); }
+  const res = chat.searchFeita ? await rpc('message:search', { channelId, query: texto, authorId: chat.searchDe || null, has: chat.searchTem || null }, { silent: true }) : { ok: true, results: [] };
   if (pedido !== chat.searchPedido || channelId !== S.activeChannelId) return; // já fez outra busca ou trocou de canal
   chat.searchResults = res.ok ? res.results : [];
-  if (!$('#search-results')) return;
-  $('#search-results').innerHTML = searchResultsHtml();
+  chat.searchEstado = res.ok ? '' : 'erro';
+  desenharBusca();
+}
+function desenharBusca() {
+  const el = $('#search-results');
+  if (!el) return;
+  el.innerHTML = searchResultsHtml();
   bindSearchResults();
 }
 function searchResultsHtml() {
   if (!chat.searchFeita) return `<p class="muted small pad">${document.documentElement.classList.contains('iphone') ? 'Digite pelo menos 2 letras ou escolha um filtro.' : 'Digite pelo menos 2 letras e aperte Enter, ou escolha um filtro.'}</p>`;
-  if (!chat.searchResults.length) return '<p class="muted small pad">Nenhuma mensagem encontrada.</p>';
+  if (chat.searchEstado === 'buscando') return `<div class="msg-loading">${icon('loader-circle', 22, 'spin')}</div>`;
+  if (chat.searchEstado === 'erro') return '<div class="pad"><p class="muted small">Não deu para buscar agora.</p><button type="button" class="btn sm" data-buscar-de-novo style="margin-top:8px">Tentar de novo</button></div>';
+  const achados = chat.searchResults.filter(m => !escondida(m));
+  if (!achados.length) return '<p class="muted small pad">Nenhuma mensagem encontrada.</p>';
   const termos = semAcento(chat.searchQuery).split(/\s+/).filter(Boolean).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const pattern = termos.length ? new RegExp(termos.join('|'), 'gi') : null;
-  return `<p class="muted small pad">${chat.searchResults.length} resultado(s)</p>` + chat.searchResults.map(m => {
+  return `<p class="muted small pad">${achados.length} resultado(s)</p>` + achados.map(m => {
     // corta antes de escapar e marcar, para nunca partir uma tag no meio
-    const inteiro = semMarca(m.content).normalize('NFC');
+    const inteiro = semSpoiler(m.content).replace(/<@(\d{1,9})>/g, (_, id) => '@' + prof(id).displayName).normalize('NFC');
     // o servidor ignora acentos, então o destaque também: "numero" marca "número"
     const plano = (t) => { const s = semAcento(t); return s.length === t.length ? s : t; };
     const at = pattern ? Math.max(0, plano(inteiro).search(pattern) - 80) : 0;
@@ -1261,7 +1601,10 @@ function searchResultsHtml() {
     return `<button class="result" data-jump-to="${esc(m.id)}">${avatarHtml(m.authorId, 28)}<div><div><b data-nt>${esc(m.isBot ? m.botName : prof(m.authorId).displayName)}</b> <span class="msg-time">${esc(fmtStamp(m.createdAt))}</span></div>${text ? `<div class="result-text" ${figurinhaDe(m.content) ? '' : 'data-nt'}>${text}</div>` : ''}${anexos ? `<div class="result-anexos">${anexos}</div>` : ''}</div></button>`;
   }).join('');
 }
-function bindSearchResults() { $$('#search-results [data-jump-to]').forEach(b => b.onclick = () => irDoPainel(b.dataset.jumpTo)); }
+function bindSearchResults() {
+  $$('#search-results [data-jump-to]').forEach(b => b.onclick = () => irDoPainel(b.dataset.jumpTo));
+  $$('#search-results [data-buscar-de-novo]').forEach(b => b.onclick = () => buscarMensagens());
+}
 // em tela estreita o painel cobre a conversa: fecha antes de mostrar a mensagem
 function irDoPainel(id) {
   if (narrowScreen() && S.panel) togglePanel(S.panel);

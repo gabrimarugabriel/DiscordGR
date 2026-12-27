@@ -5,10 +5,21 @@ const silencioDe = (alvo) => { const ate = S.me?.silenciados?.[alvo]; return ate
 const canalSilenciado = (canal, serverId) => silencioDe(canal) || (!!serverId && silencioDe(serverId));
 
 // O que pode virar número na tela. Num canal silenciado só sobra a menção direta (@você).
-function novidades(canal) {
-  const u = S.unread.get(canal);
+function novidades(canal, u = S.unread.get(canal)) {
   if (!u) return { count: 0, mention: 0 };
   return canalSilenciado(canal, u.serverId) ? { count: u.direta || 0, mention: u.direta || 0 } : u;
+}
+
+// Saiu do servidor, do grupo ou perdeu o canal: o que não dá mais para abrir não conta como não lido.
+// "fechadas" são as conversas particulares que acabaram de sair da lista.
+function limparOrfas(fechadas = []) {
+  let mudou = false;
+  for (const [canal, u] of S.unread) {
+    const sumiu = u.serverId ? !S.servers.find(s => s.id === u.serverId)?.channels.some(c => c.id === canal)
+      : canal.startsWith('gdm-') ? !S.groups.some(g => g.id === canal) : fechadas.includes(canal);
+    if (sumiu) { S.unread.delete(canal); mudou = true; }
+  }
+  if (mudou) pintarTitulo();
 }
 
 // quando um silêncio vence, os números voltam sem precisar mexer em nada

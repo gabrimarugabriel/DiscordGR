@@ -1,5 +1,5 @@
 // Loja de itens de perfil e página do GR.
-const shopState = { cat: 'all', pixOrders: [], pixOrdersKey: '', pixKeyVal: '' };
+const shopState = { cat: 'all', busca: '', ordem: 'padrao', cabe: false, pixOrders: [], pixOrdersKey: '', pixKeyVal: '' };
 
 function myTier() { return S.me.grInfo?.tier || 'none'; }
 function tierDiscount() { return S.shop.grTiers[myTier()]?.discount || 0; }
@@ -11,6 +11,15 @@ function itemPrice(item) {
   p = Math.round(p * (1 - tierDiscount()));
   return { price: p, original: item.price, discounted: p !== item.price, featured };
 }
+
+// quanto falta para comprar, e em quanto tempo online isso entra (20 cristais por minuto, vezes o plano)
+const falta = (preco) => Math.max(0, preco - S.me.points);
+function tempoAte(n) {
+  const min = Math.ceil(n / (20 * (S.shop.grTiers[myTier()]?.multiplier || 1)));
+  return min < 60 ? `cerca de ${min} min` : `cerca de ${fmtNum(Math.round(min / 60))} h`;
+}
+const faltaTexto = (preco) => `Faltam ${fmtNum(falta(preco))} cristais · ${tempoAte(falta(preco))} online`;
+const avisarFalta = (preco) => toast(`Faltam ${fmtNum(falta(preco))} cristais.`, 'error');
 
 function bundleInfo(b) {
   const items = b.items.map(shopItem).filter(Boolean);
@@ -54,19 +63,57 @@ function itemCardHtml(item) {
   </article>`;
 }
 
+const podeComBolso = (i) => !S.me.inventory.includes(i.id) && !(i.grOnly && myTier() === 'none') && itemPrice(i).price <= S.me.points;
+// o miolo da Loja: é só ele que muda enquanto a pessoa busca ou filtra
+function gradeDaLoja() {
+  const { cat, busca, ordem } = shopState, meus = cat === 'owned', cabe = shopState.cabe && !meus, alvo = semAcento(busca).trim();
+  if (cat === 'bundles') return `<div class="bundle-grid">${S.shop.bundles.map(b => { const bi = bundleInfo(b); const ownedAll = bi.items.every(i => S.me.inventory.includes(i.id)); return `<article class="bundle"><div class="bundle-prev">${bi.items.map(i => `<div class="bp">${itemPreviewHtml(i)}</div>`).join('')}</div><div class="bundle-info"><h3>${esc(b.name)}</h3><p class="muted small">${esc(b.desc)}</p><div class="bundle-price"><s>${fmtNum(bi.total)}</s><b>${icon('gem', 14)} ${fmtNum(bi.price)}</b><span class="sale-flag inline">−${Math.round(b.discount * 100)}%</span></div></div><button class="btn ${ownedAll ? '' : 'primary'}" ${ownedAll ? 'disabled' : ''} data-shop="bundle" data-id="${esc(b.id)}">${ownedAll ? 'Já é seu' : 'Comprar pacote'}</button></article>`; }).join('')}</div>`;
+  const filtrando = alvo || ordem !== 'padrao' || cabe;
+  if (cat === 'all' && !filtrando) return Object.entries(S.shop.categories).map(([k, v]) => `<section class="shop-sec"><header><h2>${esc(v.label)}</h2><p class="muted small">${esc(v.desc)}</p></header><div class="item-grid">${S.shop.items.filter(i => i.category === k && !i.hidden).map(itemCardHtml).join('')}</div></section>`).join('');
+  let items = S.shop.items.filter(i => meus ? S.me.inventory.includes(i.id) : (cat === 'all' ? !i.hidden : i.category === cat && (!i.hidden || S.me.inventory.includes(i.id))));
+  if (alvo) items = items.filter(i => semAcento(`${i.name} ${i.desc} ${S.shop.categories[i.category]?.label || ''}`).includes(alvo));
+  if (cabe) items = items.filter(podeComBolso);
+  if (ordem !== 'padrao') items.sort((a, b) => (itemPrice(a).price - itemPrice(b).price) * (ordem === 'menor' ? 1 : -1));
+  if (!items.length && (alvo || cabe)) return emptyState('shopping-bag', 'Nada encontrado', 'Tente outra palavra ou tire os filtros.', '<button class="btn" data-limpar-busca>Limpar</button>');
+  return `<div class="item-grid">${items.map(itemCardHtml).join('') || emptyState('shopping-bag', 'Nada por aqui ainda', 'Os itens que você comprar aparecem aqui.')}</div>`;
+}
+
+function filtrosDaLoja() {
+  if (shopState.cat === 'bundles') return '';
+  const opcao = (v, nome) => `<option value="${v}" ${shopState.ordem === v ? 'selected' : ''}>${nome}</option>`;
+  return `<div class="row gap wrap" id="loja-filtros" style="margin-bottom:16px">
+      <input type="search" id="loja-busca" maxlength="40" autocomplete="off" placeholder="Buscar na Loja" aria-label="Buscar na Loja" style="flex:1 1 200px;width:auto" />
+      <select id="loja-ordem" aria-label="Ordem dos itens" style="flex:0 1 auto;width:auto">${opcao('padrao', 'Ordem da Loja')}${opcao('menor', 'Menor preço')}${opcao('maior', 'Maior preço')}</select>
+      ${shopState.cat === 'owned' ? '' : `<button type="button" class="chip ${shopState.cabe ? 'active' : ''}" id="loja-cabe" aria-pressed="${shopState.cabe}">Cabe no bolso</button>`}
+    </div>`;
+}
+function bindFiltros(view) {
+  const busca = view.querySelector('#loja-busca'), ordem = view.querySelector('#loja-ordem'), cabe = view.querySelector('#loja-cabe');
+  if (!busca) return;
+  busca.value = shopState.busca;
+  busca.oninput = () => { shopState.busca = busca.value; trocarGrade(); };
+  ordem.onchange = () => { shopState.ordem = ordem.value; trocarGrade(); };
+  if (cabe) cabe.onclick = () => {
+    shopState.cabe = !shopState.cabe;
+    cabe.classList.toggle('active', shopState.cabe);
+    cabe.setAttribute('aria-pressed', String(shopState.cabe));
+    trocarGrade();
+  };
+}
+function trocarGrade() {
+  const grade = $('#shop-grade');
+  if (!grade) return;
+  grade.innerHTML = gradeDaLoja();
+  bindShop(grade);
+}
+
 function renderShop() {
   const view = $('#view-shop');
+  // a carteira e o catálogo redesenham a página: quem está buscando não perde o campo
+  const antes = view.querySelector('#loja-busca'), cursor = antes && antes === document.activeElement ? [antes.selectionStart, antes.selectionEnd] : null;
   const cats = [['all', 'Tudo'], ...Object.entries(S.shop.categories).map(([k, v]) => [k, v.label]), ['bundles', 'Pacotes'], ['owned', 'Meus itens']];
   const featured = S.shop.featured.items.map(shopItem).filter(Boolean);
   const msLeft = (S.shop.featured.day + 1) * 86400000 - Date.now();
-  let items = S.shop.items.filter(i => !i.hidden || S.me.inventory.includes(i.id));
-  if (shopState.cat === 'owned') items = items.filter(i => S.me.inventory.includes(i.id));
-  else if (S.shop.categories[shopState.cat]) items = items.filter(i => i.category === shopState.cat);
-  const grouped = shopState.cat === 'all'
-    ? Object.entries(S.shop.categories).map(([k, v]) => `<section class="shop-sec"><header><h2>${esc(v.label)}</h2><p class="muted small">${esc(v.desc)}</p></header><div class="item-grid">${S.shop.items.filter(i => i.category === k && !i.hidden).map(itemCardHtml).join('')}</div></section>`).join('')
-    : shopState.cat === 'bundles'
-      ? `<div class="bundle-grid">${S.shop.bundles.map(b => { const bi = bundleInfo(b); const ownedAll = bi.items.every(i => S.me.inventory.includes(i.id)); return `<article class="bundle"><div class="bundle-prev">${bi.items.map(i => `<div class="bp">${itemPreviewHtml(i)}</div>`).join('')}</div><div class="bundle-info"><h3>${esc(b.name)}</h3><p class="muted small">${esc(b.desc)}</p><div class="bundle-price"><s>${fmtNum(bi.total)}</s><b>${icon('gem', 14)} ${fmtNum(bi.price)}</b><span class="sale-flag inline">−${Math.round(b.discount * 100)}%</span></div></div><button class="btn ${ownedAll ? '' : 'primary'}" ${ownedAll ? 'disabled' : ''} data-shop="bundle" data-id="${esc(b.id)}">${ownedAll ? 'Já é seu' : 'Comprar pacote'}</button></article>`; }).join('')}</div>`
-      : `<div class="item-grid">${items.map(itemCardHtml).join('') || emptyState('shopping-bag', 'Nada por aqui ainda', 'Os itens que você comprar aparecem aqui.')}</div>`;
 
   view.innerHTML = `<div class="shop">
     <div class="shop-hero">
@@ -78,13 +125,19 @@ function renderShop() {
       </div>
     </div>
     <nav class="chips">${cats.map(([k, l]) => `<button class="chip ${shopState.cat === k ? 'active' : ''}" data-cat="${k}">${esc(l)}</button>`).join('')}</nav>
-    ${grouped}
+    ${filtrosDaLoja()}
+    <div id="shop-grade">${gradeDaLoja()}</div>
   </div>`;
+  view.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { shopState.cat = b.dataset.cat; renderShop(); view.scrollTop = 0; });
+  bindFiltros(view);
   bindShop(view);
+  const busca = cursor && view.querySelector('#loja-busca');
+  if (busca) { busca.focus({ preventScroll: true }); busca.setSelectionRange(...cursor); }
 }
 
 function bindShop(view) {
-  view.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { shopState.cat = b.dataset.cat; renderShop(); view.scrollTop = 0; });
+  const limpar = view.querySelector('[data-limpar-busca]');
+  if (limpar) limpar.onclick = () => { Object.assign(shopState, { busca: '', ordem: 'padrao', cabe: false }); renderShop(); };
   view.querySelectorAll('[data-play]').forEach(b => b.onclick = (e) => { e.stopPropagation(); playItemSound(b.dataset.play); });
   view.querySelectorAll('[data-shop]').forEach(b => b.onclick = async (e) => {
     e.stopPropagation();
@@ -112,7 +165,10 @@ function itemDetail(id) {
   const rar = S.shop.rarities[item.rarity];
   const friends = S.me.friends;
   const actions = [];
-  if (!owned && !grLocked) actions.push({ label: `Comprar por ${fmtNum(pr.price)}`, kind: 'primary', fn: async () => (await rpc('shop:buy', { itemId: id })).ok });
+  if (!owned && !grLocked) actions.push({ label: `Comprar por ${fmtNum(pr.price)}`, kind: 'primary', fn: async () => {
+    if (falta(pr.price)) { avisarFalta(pr.price); return false; }
+    return (await rpc('shop:buy', { itemId: id })).ok;
+  } });
   if (owned && item.category !== 'sound') actions.push({ label: S.me.equipped[item.category] === id ? 'Remover' : 'Usar', kind: 'primary', fn: async () => (await rpc('shop:equip', { itemId: id })).ok });
   if (grLocked) actions.push({ label: 'Conhecer o GR', kind: 'primary', fn: () => openGR() });
   openModal({
@@ -123,6 +179,9 @@ function itemDetail(id) {
         <span class="rarity-pill" style="--rar:${rar.color}">${esc(rar.label)}</span>
         <p>${esc(item.desc)}</p>
         <div class="price-line">${icon('gem', 18)}<b>${fmtNum(pr.price)}</b>${pr.discounted ? `<s>${fmtNum(pr.original)}</s>` : ''}</div>
+        ${owned || grLocked ? '' : falta(pr.price)
+          ? `<div><progress max="${pr.price}" value="${S.me.points}" aria-label="Cristais para este item" style="width:100%;accent-color:var(--accent)"></progress><p class="muted small">${faltaTexto(pr.price)}</p></div>`
+          : `<p class="muted small">Você fica com ${fmtNum(S.me.points - pr.price)} cristais</p>`}
         ${owned ? `<p class="owned-tag">${icon('check', 14)} Você já tem este item</p>` : ''}
         ${friends.length && !item.grOnly ? `<div class="gift-box"><span class="muted small">Dar de presente</span><div class="row gap"><select id="gift-to" aria-label="Dar de presente">${friends.map(f => `<option value="${esc(f)}">${esc(prof(f).displayName)} #${esc(f)}</option>`).join('')}</select><button class="btn sm" id="gift-btn">${icon('gift', 15)} Presentear</button></div></div>` : ''}
       </div></div>`,
@@ -188,7 +247,7 @@ function openCardNotice(t) {
 // Janela do Pix (pedido recém-criado ou reaberto pela lista). A confirmação é sempre feita à mão
 // pela equipe: a tela diz isso e nunca finge que o pagamento foi reconhecido.
 function pixOrderModal(o) {
-  const { orderId, payload, svg, expiresAt, txid = '', key = '', receiver = '', status = 'awaiting_payment' } = o;
+  const { orderId, payload, svg, expiresAt, txid = '', key = '', receiver = '', status = 'awaiting_payment', toName = null } = o;
   const review = status === 'under_review', late = !review && expiresAt <= Date.now();
   const steps = ['Escaneie', 'Pague', 'Aguarde a equipe confirmar'];
   openModal({
@@ -197,7 +256,7 @@ function pixOrderModal(o) {
       <ol class="pix-steps">${steps.map((t, i) => `<li class="${review || i === 0 || (late && i === 1) ? 'on' : ''}">${t}</li>`).join('')}</ol>
       <div class="pix-head">
         <span class="pix-head-ico">${icon(review ? 'clock' : 'qr-code', 18)}</span>
-        <div><b>${brl(o.amount)}</b><small class="muted">${review ? 'Você avisou que pagou' : late ? 'O prazo do código acabou' : 'Escaneie com o app do seu banco'}</small></div>
+        <div><b>${brl(o.amount)}</b><small class="muted">${review ? 'Você avisou que pagou' : late ? 'O prazo do código acabou' : 'Escaneie com o app do seu banco'}</small>${toName ? `<small class="muted">Presente para <b data-nt>${esc(toName)}</b></small>` : ''}</div>
         ${review ? '' : `<span class="pix-timer" id="pix-timer">${pixTime(expiresAt - Date.now())}</span>`}
       </div>
       ${review || late || !svg
@@ -208,7 +267,7 @@ function pixOrderModal(o) {
       <div class="pix-key">${icon('info', 14)} Quem recebe: <b>${esc(receiver)}</b>${key ? ` · chave <b>${esc(key)}</b>` : ''}</div>
       ${txid ? `<div class="pix-key">${icon('scroll-text', 14)} Código do pedido: <b>${esc(txid)}</b></div>` : ''}
       <p class="pix-note">${icon('user-check', 14)} ${review
-        ? 'O app não vê o seu banco. Assim que a equipe aprovar, o plano entra sozinho e você recebe um aviso aqui.'
+        ? toName ? 'O app não vê o seu banco. Assim que a equipe aprovar, o plano entra na conta de quem ganhou o presente.' : 'O app não vê o seu banco. Assim que a equipe aprovar, o plano entra sozinho e você recebe um aviso aqui.'
         : 'A confirmação é feita por uma pessoa, não na hora. Depois de pagar, clique em <b>Já paguei</b>: a equipe confere a conta e só então ativa o plano. Nenhum cristal é debitado.'}</p>
     </div>`,
     actions: review ? [{ label: 'Fechar', kind: 'primary' }] : [
@@ -244,11 +303,12 @@ function pixOrderModal(o) {
   });
 }
 
-async function openPixCheckout(t) {
-  const r = await rpc('pix:create', { tier: t.id }, { silent: true });
-  if (!r.ok) return toast(r.error || 'Não foi possível gerar o Pix.', 'error');
-  pixOrderModal({ ...r, tierName: r.tierName || t.name });
+async function openPixCheckout(t, giftTo = null) {
+  const r = await rpc('pix:create', { tier: t.id, ...(giftTo ? { giftTo } : {}) }, { silent: true });
+  if (!r.ok) { toast(r.error || 'Não foi possível gerar o Pix.', 'error'); return false; }
+  pixOrderModal({ ...r, tierName: r.tierName || t.name, toName: giftTo ? prof(giftTo).displayName : null });
   refreshPixOrders({ force: true });
+  return true;
 }
 
 // Busca os pedidos Pix da conta e atualiza a lista do GR sem loop de render.
@@ -324,6 +384,7 @@ function renderGR() {
       <header><span class="tier-mark">${icon(t.id === 'ultra' ? 'crown' : t.id === 'plus' ? 'sparkles' : 'gem', 22)}</span><h2>${esc(t.name)}</h2>${active ? '<span class="gr-chip">seu plano</span>' : ''}</header>
       <p class="muted">${esc(t.blurb || '')}</p>
       <div class="tier-price brl"><b>${real}</b><span class="muted small">/mês · ou ${fmtNum(t.price)} cristais</span></div>
+      ${!info.lifetime && !lower && falta(t.price) ? `<p class="muted small">${faltaTexto(t.price)}</p>` : ''}
       <ul>${perks}</ul>
       <div class="tier-actions">
         ${info.lifetime ? '' : `
@@ -355,6 +416,7 @@ function renderGR() {
   </div>`;
   view.querySelectorAll('[data-gr-buy]').forEach(b => b.onclick = async () => {
     const t = tiers[b.dataset.grBuy];
+    if (falta(t.price)) return avisarFalta(t.price);
     if (await confirmDialog(`Ativar ${t.name}`, `Usar ${fmtNum(t.price)} cristais para 30 dias de ${t.name}?`, { ok: 'Ativar' })) {
       const r = await rpc('gr:buy', { tier: t.id });
       if (r.ok) audioEngine.playTone('sininho');
@@ -362,13 +424,18 @@ function renderGR() {
   });
   view.querySelectorAll('[data-gr-gift]').forEach(b => b.onclick = () => {
     const t = tiers[b.dataset.grGift];
+    const escolhido = (m) => m.el.querySelector('input[name=gr-to]:checked')?.value || (toast('Escolha um amigo.', 'error'), null);
     openModal({
       title: `Dar ${t.name} de presente`, size: 'sm',
-      body: `<p class="muted">30 dias de ${esc(t.name)} por ${fmtNum(t.price)} cristais.</p><div class="pick-list">${S.me.friends.map(f => `<label class="pick-item">${avatarHtml(f, 26)}<span>${esc(prof(f).displayName)}</span><small>#${esc(f)}</small><input type="radio" name="gr-to" value="${esc(f)}" /></label>`).join('')}</div>`,
-      actions: [{ label: 'Cancelar' }, { label: 'Presentear', kind: 'primary', fn: async (m) => {
-        const to = m.el.querySelector('input[name=gr-to]:checked')?.value;
-        if (!to) { toast('Escolha um amigo.', 'error'); return false; }
+      body: `<p class="muted">30 dias de ${esc(t.name)} por ${fmtNum(t.price)} cristais ou ${brl(t.priceBRL)} no Pix.</p><div class="pick-list">${S.me.friends.map(f => `<label class="pick-item">${avatarHtml(f, 26)}<span>${esc(prof(f).displayName)}</span><small>#${esc(f)}</small><input type="radio" name="gr-to" value="${esc(f)}" /></label>`).join('')}</div>`,
+      actions: [{ label: 'Cancelar' }, { label: `Usar ${fmtNum(t.price)} cristais`, fn: async (m) => {
+        const to = escolhido(m);
+        if (!to) return false;
+        if (falta(t.price)) { avisarFalta(t.price); return false; }
         return (await rpc('gr:buy', { tier: t.id, giftTo: to })).ok;
+      } }, { label: `Pagar ${brl(t.priceBRL)} com Pix`, kind: 'primary', fn: async (m) => {
+        const to = escolhido(m);
+        return to ? await openPixCheckout(t, to) : false;
       } }]
     });
   });

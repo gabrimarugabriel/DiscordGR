@@ -39,3 +39,5 @@ function figurinhaDe(texto) {
 const figurinhaHtml = (id, tamanho = 148) => `<svg class="figurinha" width="${tamanho}" height="${tamanho}" role="img" aria-label="Figurinha: ${FIGURINHAS[id][0]}"><use href="#fig-${id}"/></svg>`;
 // Para avisos, respostas e listas, onde não cabe o desenho
 const semMarca = (texto) => { const id = figurinhaDe(texto); return id ? `Figurinha: ${FIGURINHAS[id][0]}` : String(texto || ''); };
+// O mesmo, sem entregar o que está em spoiler. Quem modera uma denúncia vê o texto inteiro, com semMarca.
+const semSpoiler = (texto) => semMarca(texto).replace(/\|\|([\s\S]+?)\|\|/g, '▒▒▒▒');

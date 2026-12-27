@@ -7,9 +7,9 @@ const { checks, ligar, parar, conta, voltar, copiarPara, rodar } = bancada('jogo
 function regras() {
   const V = '.'.repeat(42), por = (casas, i, l) => casas.slice(0, i) + l + casas.slice(i + 1);
   let t = 1e12;
-  const db = { messages: { c: [] }, users: { 1: { displayName: '@everyone', blocked: [] }, 2: { displayName: 'Bia', blocked: [] }, 3: { displayName: 'Rui', blocked: ['1'] } } };
-  const ctx = { id: 'c', kind: 'group', members: ['1', '2', '3'] }, eu = (id) => ({ id, ...db.users[id] });
-  const m = criar({ db, agora: () => t, findMessage: (c, id) => db.messages[c].find(x => x.id === id) || null, canRead: () => true, interactError: () => null, emitToUser() {}, mudou() {} });
+  const db = { messages: { c: [] }, users: { 1: { displayName: '@everyone', blocked: [] }, 2: { displayName: 'Bia', blocked: [] }, 3: { displayName: 'Rui', blocked: ['1'] }, 4: { displayName: 'Leo', blocked: [] } } };
+  const ctx = { id: 'c', kind: 'group', members: ['1', '2', '3', '4'] }, fora = new Set(), avisos = [], eu = (id) => ({ id, ...db.users[id] });
+  const m = criar({ db, agora: () => t, findMessage: (c, id) => db.messages[c].find(x => x.id === id) || null, canRead: (uid) => !fora.has(uid), interactError: () => null, emitToUser: (uid, ev, d) => { if (ev === 'app:notify') avisos.push(`${uid}: ${d.text}`); }, mudou() {} });
   let n = 0;
   const nova = (id = '1', d = {}) => { const r = m.montar(ctx, eu(id), { tipo: 'quatro', ...d }); if (r.error) return r; const msg = { id: 'm' + (++n), content: r.texto, ...r.campos }; db.messages.c.push(msg); r.depois(); return msg; };
   const partida = (jogadas) => { const g = nova(); m.aceitar(ctx, g, eu('2')); for (const c of jogadas) { const r = m.jogar(ctx, g, eu(g.jogo[g.jogo.vez]), c); if (r?.error) throw new Error(r.error); } return g; };
@@ -30,10 +30,30 @@ function regras() {
 
   const g = nova();
   checks.bloqueadoNaoTopa = !!m.aceitar(ctx, g, eu('3')).error && !!m.aceitar(ctx, g, eu('1')).error;
-  nova(); nova();
-  checks.tresPorConversa = /3 partidas/.test(nova('2').error);
+  checks.umDesafioPorPessoa = /já tem um desafio/.test(nova().error);
+  nova('2'); nova('3');
+  checks.tresPorConversa = /3 partidas/.test(nova('4').error);
+  t += 3600000;
+  const tarde = nova('4');
+  checks.desafioVelhoLiberaVaga = !tarde.error && !m.aceitar(ctx, g, eu('2'));
+  // cancelar logo depois de a outra pessoa topar não é derrota; quem sai da conversa não dá vitória nem derrota
+  checks.cancelarAtrasado = /acabou de ser aceito/.test(m.sair(ctx, g, eu('1'))?.error) && !g.jogo.fim;
+  t += 3000;
+  fora.add('2'); m.sair(ctx, g, eu('1')); fora.clear();
+  checks.quemFicaNaoPerde = g.jogo.fim === 'cancelado' && g.jogo.revanche && !g.jogo.desistiu && /^Partida de Ligue Quatro entre .* e Bia cancelada\.$/.test(g.content);
+  avisos.length = 0;
+  const rev = nova('1', { revancheDe: empate.id });
+  m.sair(ctx, rev, eu('2'));
+  checks.revancheAvisa = avisos.join('|') === '2: @\u200beveryone quer revanche no Ligue Quatro.|1: Bia não pode jogar agora.';
+  fora.add('1');
+  checks.revancheSemOOutro = /não está mais/.test(nova('2', { revancheDe: emPe.id }).error);
+  fora.clear();
   t += 86400000;
-  checks.paradaNaoSegueNemOcupa = /parada/.test(m.aceitar(ctx, g, eu('2')).error) && !nova('2').error;
+  checks.paradaNaoSegueNemOcupa = /parada/.test(m.aceitar(ctx, tarde, eu('2')).error) && !nova('2').error;
+  const antiga = nova('3');
+  antiga.content = 'Rui quer jogar Ligue Quatro. Para jogar, use a versão mais nova do NiteGR.';
+  m.refazer();
+  checks.fraseAntigaSai = antiga.content === 'Rui quer jogar Ligue Quatro. Abra a conversa para topar.';
   const boa = { ...emPe.jogo, extra: 1 };
   checks.confere = conferir(boa)?.fim === 'b' && conferir(boa).extra === undefined;
   checks.tortaSai = [null, {}, { ...boa, casas: 'x'.repeat(42) }, { ...boa, a: 1 }, { ...boa, b: '<b>' }, { ...boa, vez: 'c' }, { ...boa, fim: 'x' }, { ...boa, tipo: 'dama' }].every(x => conferir(x) === null);

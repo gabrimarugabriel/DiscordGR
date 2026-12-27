@@ -1,6 +1,7 @@
 // Páginas públicas dos links que a pessoa manda para os amigos: /convite/CÓDIGO e /amigo/NÚMERO.
 // São HTML puro, sem script, porque quem abre primeiro é o robô do WhatsApp montando a prévia.
 const { cota, redeIp } = require('./protecao');
+const { idiomaDe, tradutor } = require('./convite-idiomas');
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -59,9 +60,11 @@ const FAIXA = (() => {
   return `<svg class="faixa" aria-hidden="true"><defs><pattern id="az" width="336" height="56" patternUnits="userSpaceOnUse">${cores.map(peca).join('')}</pattern></defs><rect width="100%" height="56" fill="url(#az)"/></svg>`;
 })();
 
-function pagina(req, { titulo, descricao, caminho, corpo }) {
+// montar(tr) devolve { titulo, descricao, corpo } no idioma de quem abriu; a prévia (og:) fica sempre em português
+function pagina(req, montar, caminho) {
+  const idioma = idiomaDe(req), { titulo, descricao, corpo } = montar(tradutor(idioma));
   return `<!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="${idioma}">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -69,7 +72,7 @@ function pagina(req, { titulo, descricao, caminho, corpo }) {
 <meta name="robots" content="noindex" />
 <title>${esc(titulo)}</title>
 <meta name="description" content="${esc(descricao)}" />
-${caminho ? etiquetas(req, { titulo, descricao, caminho }) : ''}<link rel="icon" type="image/svg+xml" href="/icon.svg" />
+${caminho ? etiquetas(req, { ...montar(tradutor('pt-BR')), caminho }) : ''}<link rel="icon" type="image/svg+xml" href="/icon.svg" />
 <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 <style>${CSS}</style>
 </head>
@@ -90,49 +93,50 @@ const SEM_CONVITE = { titulo: 'Este convite não vale mais', texto: 'Peça outro
 const SEM_PAGINA = { titulo: 'Não tem nada neste endereço', texto: 'O link pode estar incompleto ou ter mudado de lugar.' };
 
 function instalar(app, { acharServidor, ipOf, temInstalador }) {
-  const responder = (res, status, html) => res.status(status).set('Cache-Control', 'no-cache').type('html').send(html);
-  const aviso = (req, res, { titulo, texto }, status = 404) => responder(res, status, pagina(req, {
-    titulo: `${titulo} · NiteGR`, descricao: texto,
-    corpo: `<div class="cartao"><h1>${esc(titulo)}</h1><p>${esc(texto)}</p><a class="btn sim" href="/">Abrir o NiteGR</a></div>`
-  }));
+  const responder = (res, status, html) => res.status(status).set('Cache-Control', 'no-cache').vary('Accept-Language').type('html').send(html);
+  const aviso = (req, res, { titulo, texto }, status = 404) => responder(res, status, pagina(req, (tr) => ({
+    titulo: `${tr(titulo)} · NiteGR`, descricao: tr(texto),
+    corpo: `<div class="cartao"><h1>${esc(tr(titulo))}</h1><p>${esc(tr(texto))}</p><a class="btn sim" href="/">${esc(tr('Abrir o NiteGR'))}</a></div>`
+  })));
   const comLimite = (fn) => (req, res) => {
     if (!cota(`pagina:${redeIp(ipOf(req))}`, 60, 60000)) return aviso(req, res, { titulo: 'Calma aí', texto: 'Foram muitos pedidos seguidos. Espere um minuto e abra o link de novo.' }, 429);
     fn(req, res);
   };
-  const baixar = () => (temInstalador() ? '<a class="btn" href="/download">Baixar para Windows</a>' : '');
+  const baixar = (tr) => (temInstalador() ? `<a class="btn" href="/download">${esc(tr('Baixar para Windows'))}</a>` : '');
+  const CONVERSE = 'Converse por texto e por voz. Se não tiver conta, você cria na hora.';
 
   app.get('/convite/:codigo', comLimite((req, res) => {
     const codigo = String(req.params.codigo);
     const srv = /^[\w-]{1,40}$/.test(codigo) && acharServidor(codigo);
     if (!srv) return aviso(req, res, SEM_CONVITE);
-    const n = Object.keys(srv.members).length, membros = n === 1 ? '1 membro' : `${n} membros`;
-    responder(res, 200, pagina(req, {
-      titulo: `Entre em ${srv.name} no NiteGR`, descricao: `${membros}. Converse por texto e por voz. Se não tiver conta, você cria na hora.`, caminho: `/convite/${codigo}`,
+    const n = Object.keys(srv.members).length, membros = (tr) => tr(n === 1 ? '1 membro' : '{0} membros', n);
+    responder(res, 200, pagina(req, (tr) => ({
+      titulo: tr('Entre em {0} no NiteGR', srv.name), descricao: `${membros(tr)}. ${tr(CONVERSE)}`,
       corpo: `<div class="cartao">
 <div class="foto">${srv.icon ? `<img src="${esc(srv.icon)}" alt="" />` : esc(iniciais(srv.name))}</div>
-<p class="antes">Você foi convidado para</p>
+<p class="antes">${esc(tr('Você foi convidado para'))}</p>
 <h1>${esc(srv.name)}</h1>
-<p>${membros}</p>
-<a class="btn sim" href="/?convite=${codigo}">Entrar no servidor</a>
-${baixar()}</div>
-<div class="codigo"><p>Já tem o aplicativo? Abra o NiteGR, toque no + no alto da tela, depois em “Tenho um convite”, e cole este código:</p><b>${codigo}</b></div>`
-    }));
+<p>${esc(membros(tr))}</p>
+<a class="btn sim" href="/?convite=${codigo}">${esc(tr('Entrar no servidor'))}</a>
+${baixar(tr)}</div>
+<div class="codigo"><p>${esc(tr('Já tem o aplicativo? Abra o NiteGR, toque no + no alto da tela, depois em “Tenho um convite”, e cole este código:'))}</p><b>${codigo}</b></div>`
+    }), `/convite/${codigo}`));
   }));
 
   // O número é sequencial e a página é aberta a qualquer um: ela não diz o nome nem se a conta existe.
   app.get('/amigo/:id', comLimite((req, res) => {
     const id = String(req.params.id);
     if (!/^[1-9]\d{0,8}$/.test(id)) return aviso(req, res, SEM_PAGINA);
-    responder(res, 200, pagina(req, {
-      titulo: `Me adiciona no NiteGR: #${id}`, descricao: 'Converse por texto e por voz. Se não tiver conta, você cria na hora.', caminho: `/amigo/${id}`,
+    responder(res, 200, pagina(req, (tr) => ({
+      titulo: tr('Me adiciona no NiteGR: #{0}', id), descricao: tr(CONVERSE),
       corpo: `<div class="cartao">
-<p class="antes">Alguém quer conversar com você</p>
+<p class="antes">${esc(tr('Alguém quer conversar com você'))}</p>
 <h1>#${id}</h1>
-<p>Esse é o número da pessoa no NiteGR. Entre ou crie sua conta para adicionar.</p>
-<a class="btn sim" href="/?amigo=${id}">Adicionar no NiteGR</a>
-${baixar()}</div>
-<div class="codigo"><p>Já tem o aplicativo? Abra o NiteGR, toque em “Adicionar amigo” e digite este número:</p><b>${id}</b></div>`
-    }));
+<p>${esc(tr('Esse é o número da pessoa no NiteGR. Entre ou crie sua conta para adicionar.'))}</p>
+<a class="btn sim" href="/?amigo=${id}">${esc(tr('Adicionar no NiteGR'))}</a>
+${baixar(tr)}</div>
+<div class="codigo"><p>${esc(tr('Já tem o aplicativo? Abra o NiteGR, toque em “Adicionar amigo” e digite este número:'))}</p><b>${id}</b></div>`
+    }), `/amigo/${id}`));
   }));
 
   // Só quem está navegando recebe a página; imagem ou script que falta continua com o 404 simples.

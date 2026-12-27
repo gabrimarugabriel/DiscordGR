@@ -93,6 +93,8 @@ function apagarDados(db, uid, { agora = Date.now(), marcar = () => {}, soltar = 
   // no mural a ideia em que outros votaram continua, sem o nome de quem escreveu
   for (const i of db.ideias || []) { i.votos = i.votos.filter(v => v !== uid); if (i.uid === uid) { i.uid = null; i.sair = apagar && !i.votos.length; } }
   if (db.ideias) db.ideias = db.ideias.filter(i => !i.sair).map(({ sair, ...i }) => i);
+  for (const t of db.temas || []) t.usos = t.usos.filter(u => u !== uid);
+  if (db.temas) db.temas = db.temas.filter(t => t.uid !== uid);
   // banimento que ainda vale fica, senão apagar a conta seria um jeito de fugir dele. Pedidos Pix e
   // denúncias também ficam: são a prova de um pagamento e a segurança de outra pessoa.
   db.platformBans = db.platformBans.filter(b => b.uid !== uid || (b.active && (!b.expiresAt || b.expiresAt > agora)));
@@ -156,6 +158,7 @@ function exportar(db, uid) {
     mensagens, respostasEmTopicos: respostas,
     pedidosDeAjuda: db.tickets.filter(t => t.uid === uid).map(t => ({ tipo: t.kind, titulo: t.title, texto: t.text, situacao: t.status, data: quando(t.createdAt), conversa: t.replies.map(r => ({ quem: r.by === 'equipe' ? 'equipe' : 'você', texto: r.text, data: quando(r.at) })) })),
     ideiasNoMural: (db.ideias || []).filter(i => i.uid === uid).map(i => ({ titulo: i.titulo, texto: i.texto, votos: i.votos.length, situacao: i.situacao, data: quando(i.createdAt) })),
+    temasPublicados: (db.temas || []).filter(t => t.uid === uid).map(t => ({ nome: t.nome, usos: t.usos.length, data: quando(t.createdAt) })),
     denunciasFeitas: db.reports.filter(r => r.reporterId === uid).map(r => ({ contra: `#${r.targetId}`, tipo: r.category, motivo: r.reason, data: quando(r.createdAt) })),
     pagamentosPix: (db.meta.pixOrders || []).filter(o => o.uid === uid).map(o => ({ codigo: o.txid, plano: o.tier, valor: o.amount, para: `#${o.to}`, situacao: o.status, data: quando(o.createdAt) })),
     acessos: {

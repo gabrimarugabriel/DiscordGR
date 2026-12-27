@@ -18,6 +18,8 @@ const database = require('./database');
 const store = require('./store');
 const { conferir: conferirCombinado } = require('./combinados');
 const { conferir: conferirJogo } = require('./jogos');
+const { conferir: conferirBots } = require('./bots');
+const { limpar: limparTema } = require('./temas');
 
 const MB = 1048576;
 const LIMITE_BANCO = Math.max(1, Number(env('RESTAURAR_MB')) || 256) * MB;
@@ -175,6 +177,7 @@ const CONFERIR = {
     s.roles = s.roles.filter(r => objeto(r) && idSimples(r.id) && Array.isArray(r.permissions));
     if (s.invites) s.invites = s.invites.filter(i => objeto(i) && texto(i.code));
     for (const [k, v] of Object.entries(s.members || {})) if (!Array.isArray(v)) delete s.members[k];
+    if (s.bots !== undefined) s.bots = conferirBots(s.bots);
     return true;
   },
   grupos: (g) => objeto(g) && idSimples(g.id) && Array.isArray(g.members),
@@ -185,6 +188,15 @@ const CONFERIR = {
     if (!texto(i.texto)) i.texto = '';
     if (!texto(i.resposta)) i.resposta = '';
     if (!['aberta', 'fazendo', 'pronta', 'nao'].includes(i.situacao)) i.situacao = 'aberta';
+    return true;
+  },
+  temas(t) {
+    const limpo = objeto(t) && idSimples(t.id) && numeroDeConta(t.uid) && texto(t.nome) ? limparTema(t) : null;
+    if (!limpo) return false;
+    t.nome = t.nome.slice(0, 30);
+    t.usos = Array.isArray(t.usos) ? [...new Set(t.usos.filter(numeroDeConta))] : [];
+    t.createdAt = Number(t.createdAt) || 0;
+    Object.assign(t, limpo);
     return true;
   },
   // a tela Hoje conta os pedidos quando a equipe entra: um torto impediria o dono de entrar
@@ -224,7 +236,7 @@ function lerBanco(file) {
       const tem = tabelas.has(t) ? colunas(t) : new Set();
       if (!tem.has('chave') || !tem.has('dados') || (t === 'mensagens' && !tem.has('canal'))) throw new Recusa(NAO_E_BACKUP);
     }
-    const db = { meta: {}, users: {}, sessions: {}, messages: {}, uploads: {}, servers: [], groups: [], reports: [], platformBans: [], adminLog: [], shopItems: [], flags: [], tickets: [], ideias: [] };
+    const db = { meta: {}, users: {}, sessions: {}, messages: {}, uploads: {}, servers: [], groups: [], reports: [], platformBans: [], adminLog: [], shopItems: [], flags: [], tickets: [], ideias: [], temas: [] };
     let ignoradas = 0;
     for (const t of database.buildTables({ isAdmin: () => false, isBanned: () => false })) {
       if (!tabelas.has(t.name)) continue; // tabela criada numa versão mais nova

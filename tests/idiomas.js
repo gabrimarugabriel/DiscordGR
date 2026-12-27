@@ -17,5 +17,11 @@ for (const c of codigos) {
     if (/[<>]/.test(t) && !/[<>]/.test(pt[i])) falha(`${c} ${i}: contém < ou >`);
   });
 }
+// todo motivo do Xerife precisa estar nas listas de idioma
+const bots = fs.readFileSync(path.join(__dirname, '..', 'server', 'bots.js'), 'utf8');
+const corpo = bots.slice(bots.indexOf('function proibido('), bots.indexOf('function criar('));
+const motivos = [...corpo.matchAll(/return '([^']+)'/g), ...bots.matchAll(/repetindo\(ctx\.srv[^\n]*\? '([^']+)'/g)].map(m => m[1]);
+if (motivos.length < 5) falha(`só achei ${motivos.length} motivos do Xerife`);
+for (const m of motivos) if (!pt.includes(`Xerife: ${m}.`)) falha(`motivo do Xerife sem tradução: ${m}`);
 if (erros) process.exit(1);
 console.log(`  idiomas: OK (${n} idiomas, ${pt.length} textos cada)`);

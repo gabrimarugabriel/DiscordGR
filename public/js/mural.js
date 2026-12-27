@@ -7,7 +7,7 @@ const MURAL_FILTROS = {
   prontas: ['Prontas', { situacao: 'pronta' }, 'Nenhuma ideia pronta ainda', 'As ideias que entrarem no app ficam guardadas aqui.'],
   recusadas: ['Recusadas', { situacao: 'nao', ordem: 'novas' }, 'Nenhuma ideia recusada', 'Quando a equipe não puder fazer uma ideia, o motivo fica escrito aqui.']
 };
-const mural = { modal: null, aba: 'ideias', filtro: 'votos', ideias: [], total: 0, vez: 0 };
+const mural = { modal: null, aba: 'ideias', filtro: 'votos', ideias: [], total: 0, vez: 0, naTela: '' };
 
 const muralBotao = () => `<button class="side-equipe side-mural" data-act="mural">${icon('sparkles', 19)}<span><b>Mural de ideias</b><small>${S.muralNovo ? 'Tem novidade pronta' : 'Peça e vote no que vem'}</small></span>${S.muralNovo ? '<i class="ponto-novo"></i>' : ''}</button>`;
 
@@ -47,12 +47,23 @@ function desenharMural() {
 }
 
 async function carregarMural({ mais = false } = {}) {
-  const vez = ++mural.vez, novidades = mural.aba === 'novidades';
+  const vez = ++mural.vez, novidades = mural.aba === 'novidades', lista = () => mural.modal?.el.querySelector('#mural-lista');
+  // recarregar a mesma lista (depois de responder ou apagar) não a tira da tela
+  const qual = novidades ? 'novidades' : mural.filtro, jaTem = mural.naTela === qual && !!lista()?.querySelector('[data-ideia]');
+  const demora = mais || jaTem ? 0 : setTimeout(() => { if (vez === mural.vez && lista()) lista().innerHTML = `<div class="msg-loading">${icon('loader-circle', 22, 'spin')}</div>`; }, 150);
   const r = novidades ? await rpc('ideias:novidades', {}, { silent: true })
     : await rpc('ideias:list', { ...MURAL_FILTROS[mural.filtro][1], pular: mais ? mural.ideias.length : 0 }, { silent: true });
-  const box = mural.modal?.el.querySelector('#mural-lista');
+  // os nomes de quem escreveu, antes de desenhar
+  if (r.ok) await Promise.all([...new Set(r.ideias.map(i => i.autor).filter(Boolean))].map(comPerfil));
+  clearTimeout(demora);
+  const box = lista();
   if (!box || vez !== mural.vez) return; // trocou de filtro enquanto a resposta vinha
-  if (!r.ok) { box.innerHTML = `<p class="muted">${esc(r.error === 'timeout' ? 'O servidor demorou para responder. Tente de novo.' : r.error)}</p>`; return; }
+  if (!r.ok) {
+    const erro = r.error === 'timeout' ? 'O servidor demorou para responder. Tente de novo.' : r.error;
+    if (mais || jaTem) toast(erro, 'error'); else box.innerHTML = `<p class="muted">${esc(erro)}</p>`;
+    return;
+  }
+  mural.naTela = qual;
   if (novidades && S.muralNovo) { S.muralNovo = false; renderSidebar(); }
   const antes = new Set(mais ? mural.ideias.map(i => i.id) : []); // alguém votou no meio: a página seguinte pode repetir uma
   mural.ideias = mais ? [...mural.ideias, ...r.ideias.filter(i => !antes.has(i.id))] : r.ideias;

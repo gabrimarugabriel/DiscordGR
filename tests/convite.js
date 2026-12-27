@@ -65,6 +65,8 @@ async function account(name) {
     checks.conviteSemScript = !/<script/i.test(c.html);
     checks.conviteContaMembros = c.html.includes('1 membro<') && !c.html.includes('Ana Segredo');
     checks.convitePrevia = og(c.html, 'title').startsWith('Entre em Turma') && !!og(c.html, 'description') && og(c.html, 'url') === `${URL_APP}/convite/${code}`;
+    const ingles = await pedir(`/convite/${code}`, { 'accept-language': 'en-US,en;q=0.9' });
+    checks.conviteNoIdiomaDaPessoa = c.html.includes('lang="pt-BR"') && ingles.html.includes('lang="en"') && ingles.html.includes('Join the server') && ingles.html.includes('Turma &lt;img') && og(ingles.html, 'title') === og(c.html, 'title');
     const semVale = await pedir('/convite/naoexiste');
     checks.convite404 = semVale.status === 404 && semVale.html.includes('Este convite não vale mais');
     checks.conviteEstranho404 = (await pedir('/convite/%3Cscript%3E')).status === 404;

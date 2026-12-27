@@ -1,0 +1,82 @@
+/* Músicas: a janela, o tocador do pé da coluna e a aba do soundboard (js/musica.js). */
+.modal.lg { width: min(820px, 100%); }
+.musicas .modal-body { display: flex; flex-direction: column; gap: 14px; height: min(640px, calc(100dvh - 130px)); padding-bottom: 0; overflow: hidden; }
+.mus-topo { display: flex; flex-wrap: wrap; gap: 10px; }
+.mus-busca { position: relative; display: flex; align-items: center; flex: 1; min-width: 180px; }
+.mus-busca .ico { position: absolute; inset-inline-start: 13px; color: var(--text3); pointer-events: none; }
+.mus-busca input { padding-inline-start: 38px !important; }
+.mus-andamento { display: flex; align-items: center; gap: 14px; font-size: .92rem; color: var(--text2); }
+.mus-pastas { margin: 0; align-items: center; }
+.mus-pastas:empty { display: none; }
+.mus-lista { flex: 1; min-height: 0; margin-inline: -8px; padding-inline: 8px; overflow-y: auto; }
+.mus-linha { display: flex; align-items: center; gap: 4px; border-radius: var(--r); content-visibility: auto; contain-intrinsic-size: auto 54px; transition: background .14s; }
+.mus-linha:hover { background: var(--bg3); }
+.mus-linha.atual { background: color-mix(in srgb, var(--accent) 14%, var(--bg3)); }
+.mus-tocar { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 54px; padding: 6px 8px; border-radius: inherit; text-align: start; }
+.mus-disco { display: flex; align-items: center; justify-content: center; gap: 3px; width: 40px; height: 40px; flex-shrink: 0; border-radius: var(--r-sm); background: var(--bg4); color: var(--text2); }
+.mus-disco i { display: none; width: 3px; height: 16px; border-radius: 2px; background: currentColor; transform-origin: bottom; }
+.tocando .mus-disco { background: var(--grad); color: var(--on-accent); }
+.tocando .mus-disco .ico { display: none; }
+.tocando .mus-disco i { display: block; animation: mus-barra .8s ease-in-out infinite alternate; }
+.tocando .mus-disco i:nth-of-type(2) { animation-delay: -.45s; }
+.tocando .mus-disco i:nth-of-type(3) { animation-delay: -.2s; }
+@keyframes mus-barra { from { transform: scaleY(.25); } to { transform: scaleY(1); } }
+:root:not([data-effects="full"]) .mus-disco i { animation: none !important; }
+.mus-nome { flex: 1; min-width: 0; line-height: 1.3; }
+.mus-nome :is(b, small), .mus-agora :is(b, small), .toc-nome :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mus-nome small, .mus-linha time, .mus-agora small, .toc-nome small { color: var(--text2); font-size: .84rem; }
+.mus-linha time, .mus-tempo time { font-variant-numeric: tabular-nums; }
+.mus-vazio { padding-block: 60px; border: 2px dashed var(--line2); border-radius: var(--quina); max-width: none; }
+.mus-player { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px 18px; margin: 0 -22px; padding: 14px 22px 18px; border-top: 1px solid var(--borda); background: color-mix(in srgb, var(--bg3) 60%, transparent); }
+.mus-controles { display: flex; align-items: center; gap: 6px; }
+.mus-play { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: var(--grad); color: var(--on-accent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), var(--brilho); transition: transform .14s var(--ease); }
+.mus-play:active { transform: scale(.94); }
+.mus-tempo { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; font-size: .84rem; color: var(--text2); }
+.mus-tempo time:last-child { text-align: end; }
+.mus-volumes { grid-column: 3; grid-row: 1; display: grid; gap: 6px; justify-items: end; }
+.mus-volumes label, .mus-chamada label { display: flex; align-items: center; gap: 10px; }
+.mus-volumes input[type=range] { width: 120px; }
+.mus-chamada { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; font-size: .92rem; }
+.mus-chamada input[type=range] { width: 150px; }
+.mus-player.parado :is(.mus-agora, .mus-tempo) { opacity: .5; }
+
+.tocador { position: relative; display: flex; align-items: center; gap: 0; margin: 0 10px 8px; padding: 6px; border-radius: calc(var(--quina) - 6px); background: var(--bg3); box-shadow: var(--topo-luz), inset 0 0 0 1px var(--borda); overflow: hidden; }
+.tocador::after { content: ""; position: absolute; left: 0; bottom: 0; width: var(--p, 0%); height: 2px; background: var(--accent); }
+.toc-nome { display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; text-align: start; line-height: 1.25; }
+.toc-nome > span:last-child { min-width: 0; }
+.toc-nome .mus-disco { width: 34px; height: 34px; }
+.tocador .ghost-icon { width: 30px; height: 30px; }
+
+.sb-pop { width: 330px; }
+.sb-abas { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 12px; }
+.sb-abas .tab { justify-content: center; }
+.sb-lado-musicas > .switch-row { margin-bottom: 10px; font-size: .92rem; }
+.sb-musicas .mus-tocar { min-height: 46px; }
+.sb-musicas .mus-disco { width: 34px; height: 34px; }
+.sb-musicas time { display: none; }
+.sb-mais { display: flex; gap: 6px; padding-top: 10px; }
+.sb-mais .btn { flex: 1; padding-inline: 8px; }
+
+html.soltando-musica::after { content: ""; position: fixed; inset: 10px; z-index: 600; border: 3px dashed var(--accent); border-radius: 26px; background: color-mix(in srgb, var(--accent) 12%, transparent); pointer-events: none; }
+
+@media (max-width: 700px) {
+  .mus-player { grid-template-columns: minmax(0, 1fr); justify-items: center; padding-bottom: max(18px, env(safe-area-inset-bottom)); }
+  .mus-agora, .mus-tempo, .mus-volumes, .mus-chamada { width: 100%; }
+  .mus-agora { text-align: center; }
+  .mus-volumes { grid-column: auto; grid-row: auto; display: flex; justify-content: space-between; gap: 12px; }
+  .mus-volumes input[type=range] { width: 90px; }
+}
+html.iphone [data-mus="pasta"] { display: none; }
+html.iphone .musicas .modal-body { height: calc(100dvh - 150px); }
+/* tela baixa: a janela inteira rola, senão a lista fica com duas linhas */
+@media (max-height: 620px) {
+  .musicas .modal-body { display: block; height: auto; max-height: calc(100dvh - 130px); overflow-y: auto; }
+  html.iphone .musicas .modal-body { height: auto; }
+  .musicas .modal-body > * + * { margin-top: 14px; }
+  .mus-lista { overflow: visible; }
+  .mus-player { position: sticky; bottom: 0; z-index: 1; border-radius: 0 0 var(--quina) var(--quina); background: var(--bg2); }
+}
+@media (max-height: 460px) { .mus-player { position: static; } }
+/* buscando com o teclado aberto, o espaço é dos resultados */
+html.iphone.teclado .musicas :is(.mus-player, .mus-pastas, .mus-topo > .btn) { display: none; }
+html.iphone .mus-player input[type=range] { height: 44px; margin-block: -10px; }

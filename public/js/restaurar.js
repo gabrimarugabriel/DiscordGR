@@ -2,10 +2,12 @@
 // A restauração abre pelo painel ADM ou, com o servidor ainda sem contas, pela tela de entrada.
 
 // ---------- baixar ----------
-// No iPhone o app não tem pasta de downloads: o arquivo sai pela folha de compartilhar.
+// No iPhone o app não tem pasta de downloads: o arquivo sai pela folha de compartilhar. O celular Android usa
+// as mesmas telas (classe iphone), mas lá o navegador baixa normalmente.
+const aparelhoDaApple = () => /iPhone|iPad|iPod/.test(`${navigator.userAgent} ${navigator.platform}`);
 function entregarArquivo(blob, nome, titulo = 'Backup pronto') {
   const file = new File([blob], nome, { type: blob.type || 'application/octet-stream' });
-  if (document.documentElement.classList.contains('iphone') && navigator.canShare?.({ files: [file] })) {
+  if (document.documentElement.classList.contains('iphone') && aparelhoDaApple() && navigator.canShare?.({ files: [file] })) {
     return new Promise((resolve) => {
       let guardou = false;
       openModal({
@@ -29,7 +31,14 @@ function entregarArquivo(blob, nome, titulo = 'Backup pronto') {
   return Promise.resolve(true);
 }
 
+// arquivo de texto feito na hora (códigos, número e senha)
+async function baixarTexto(nome, texto, titulo) {
+  if (semDownload()) return download(nome, texto); // mostra o texto para copiar
+  if (await entregarArquivo(new Blob([texto], { type: 'text/plain;charset=utf-8' }), nome, titulo)) toast('Arquivo salvo. Guarde em um lugar seguro.', 'ok');
+}
+
 async function baixarBackup(botao, completo = false) {
+  if (semDownload()) { avisoSemDownload(S.serverUrl); return false; }
   if (botao) botao.disabled = true;
   try {
     const r = await fetch(`${S.serverUrl}/api/admin/backup${completo ? '?completo=1' : ''}`, { headers: { Authorization: `Bearer ${S.token}` }, cache: 'no-store' });

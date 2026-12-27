@@ -36,7 +36,7 @@ if (IDIOMA !== 'pt') (() => {
   // nomes de pessoas, servidores e grupos, e tudo o que alguém escreveu
   const NAO = '.msg:not(.system) .msg-content, .uname, .ped-fala, .side-item.dm .side-name, .me-name, textarea, pre, code, script, style, [data-nt], ' +
     '.fr-text b, .tb-title h1[data-user], .activity-card b, .af-card b, .pick-item > span, .mm-who b, .settings-user b, .adm-user > span, .voice-user > span:not(.live), ' +
-    '.msg-ref b, .msg-ref:not(.fwd) span, .poll-q strong, .poll-opt span, .thread-root, .thread-msg > div > div:last-child, .result b, .result-text, .pc-status, .pc-sec > p, [data-open-dm] .side-sub, .rail-name';
+    '.srv-title > span, .mutual-item, .chan-intro h2, .msg-ref b, .msg-ref:not(.fwd) span, .poll-q strong, .poll-opt span, .thread-root, .thread-msg > div > div:last-child, .result b, .result-text, .pc-status, .pc-sec > p, [data-open-dm] .side-sub, .rail-name';
   const ATRIBUTOS = ['title', 'placeholder', 'aria-label', 'alt'];
   const letras = /[A-Za-zÀ-ú]/;
 
@@ -53,14 +53,29 @@ if (IDIOMA !== 'pt') (() => {
       const partes = original.split(/(\{\d\})/);
       const ordem = [];
       const re = partes.map((p, j) => {
-        // espaço ao lado de um marcador é opcional: às vezes o valor vem vazio
-        if (!/^\{\d\}$/.test(p)) return p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ $/, partes[j + 1] ? '\\s*' : ' ').replace(/^ /, partes[j - 1] ? '\\s*' : ' ').replace(/ /g, '\\s+');
+        // espaço ao lado de um marcador é opcional: às vezes o valor vem vazio. Antes do marcador, sem espaço
+        // não pode vir letra: "Yasmin" não é "Ya" + valor + "min"
+        if (!/^\{\d\}$/.test(p)) return p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ $/, partes[j + 1] ? '(?:\\s+|(?![A-Za-zÀ-ú]))' : ' ').replace(/^ /, partes[j - 1] ? '\\s*' : ' ').replace(/ /g, '\\s+');
         ordem.push(p);
-        return /[a-zà-ú]$/.test(partes[j - 1] || '') ? '([a-zà-ú]{0,3}|[\\s(.].*)' : '([\\s\\S]*?)'; // colado na palavra é plural
+        return /[a-zà-ú]$/.test(partes[j - 1] || '') ? '([a-zà-ú]{0,3}|[\\s(.].*)' // colado na palavra é plural
+          : (partes[j + 1] || '')[0] === ' ' ? '([\\s\\S]*?\\s|)' : '([\\s\\S]*?)';
       }).join('');
       moldes.push({ re: new RegExp(`^${re}$`), novo, ordem, peso: fixo.length });
     });
     moldes.sort((a, b) => b.peso - a.peso);
+  }
+
+  // Pessoa, servidor ou grupo com nome igual a uma palavra do app ("Rosa") continua com o nome.
+  let nomes = new Set(), nomesDe = [], nomesEm = 0;
+  function lerNomes() {
+    if (typeof S === 'undefined') return;
+    const de = [S.profiles, S.servers, S.groups];
+    if (Date.now() - nomesEm < 5000 && de.every((x, i) => x === nomesDe[i])) return;
+    nomesDe = de;
+    nomesEm = Date.now();
+    const novos = new Set([...Object.values(S.profiles).map(p => p.displayName), ...S.servers.map(s => s.name), ...S.groups.map(g => g.name)]);
+    if (novos.size !== nomes.size || [...novos].some(n => !nomes.has(n))) prontos.clear();
+    nomes = novos;
   }
 
   function achar(limpo, dentro = false) {
@@ -68,9 +83,9 @@ if (IDIOMA !== 'pt') (() => {
     if (direto) return direto;
     for (const m of moldes) {
       const r = limpo.match(m.re);
-      if (r) return m.novo.replace(/\{\d\}/g, (x) => { 
+      if (r) return m.novo.replace(/\{\d\}/g, (x) => {
         const v = r[m.ordem.indexOf(x) + 1] ?? '', so = v.trim();
-        return v.match(/^\s*/)[0] + (exatos.get(so) || (!dentro && so.includes(' ') && achar(so, true)) || so);
+        return v.match(/^\s*/)[0] + (nomes.has(so) ? so : exatos.get(so) || (!dentro && so.includes(' ') && achar(so, true)) || so);
       }).trim();
     }
     // "Raro · Disponível": cada pedaço por si
@@ -83,6 +98,7 @@ if (IDIOMA !== 'pt') (() => {
   traduzir = (texto) => {
     const limpo = String(texto ?? '').replace(/\s+/g, ' ').trim();
     if (!limpo || limpo.length > 600 || !letras.test(limpo)) return texto;
+    lerNomes();
     let novo = prontos.get(limpo);
     if (novo === undefined) {
       novo = achar(limpo);
@@ -92,18 +108,25 @@ if (IDIOMA !== 'pt') (() => {
     return novo === null ? texto : texto.match(/^\s*/)[0] + novo + texto.match(/\s*$/)[0];
   };
 
-  const pular = (el) => !el || (el.closest(NAO) && !el.classList.contains('edited')) || el.classList.contains('ped-titulo');
+  const tituloDaIA = (el) => el.matches('.chan-intro h2') && el.textContent === 'Assistente';
+  const pular = (el) => !el || (el.closest(NAO) && !el.classList.contains('edited') && !tituloDaIA(el)) || el.classList.contains('ped-titulo');
+  // o que já saiu traduzido não passa de novo pela lista: "Onde" em italiano não pode virar outra coisa
+  const feitos = new WeakMap(), feitosNoElemento = new WeakMap();
   function texto(no) {
-    if (pular(no.parentElement)) return;
+    if (feitos.get(no) === no.data || pular(no.parentElement)) return;
     const novo = traduzir(no.data);
-    if (novo !== no.data) no.data = novo;
+    if (novo !== no.data) { no.data = novo; feitos.set(no, novo); }
   }
   function atributos(el) {
+    const ja = feitosNoElemento.get(el);
     for (const a of ATRIBUTOS) {
       const v = el.getAttribute(a);
-      if (!v) continue;
+      if (!v || ja?.[a] === v) continue;
+      if ((a === 'title' || a === 'alt') && el.matches('[data-server], [data-user], [data-avatar], img') && (lerNomes(), nomes.has(v))) continue;
       const novo = traduzir(v);
-      if (novo !== v) el.setAttribute(a, novo);
+      if (novo === v) continue;
+      feitosNoElemento.set(el, { ...feitosNoElemento.get(el), [a]: novo });
+      el.setAttribute(a, novo);
     }
   }
   function arvore(raiz) {

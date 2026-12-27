@@ -35,7 +35,7 @@ async function ligarServidor() {
   });
   servidor.out = '';
   for (const s of [servidor.stdout, servidor.stderr]) s.on('data', c => { servidor.out += c; });
-  for (let i = 0; i < 80; i++) {
+  for (let i = 0; i < 250; i++) {
     try { if ((await fetch(URL + '/api/health')).ok) return; } catch {}
     if (servidor.exitCode !== null) break;
     await wait(150);

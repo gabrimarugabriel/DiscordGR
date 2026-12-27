@@ -221,19 +221,36 @@ function channelDialog(srv, channelId, type = 'text') {
 async function kickMember(srv, uid) {
   if (await confirmDialog('Expulsar', `Expulsar ${prof(uid).displayName} de ${srv.name}? A pessoa pode voltar com um convite.`, { ok: 'Expulsar', danger: true })) rpc('member:kick', { serverId: srv.id, targetId: uid });
 }
+// devolve true quando a pessoa foi mesmo banida
 async function banMember(srv, uid) {
-  if (await confirmDialog('Banir', `Banir ${prof(uid).displayName} de ${srv.name}? A pessoa não consegue voltar até ser desbanida.`, { ok: 'Banir', danger: true })) rpc('member:ban', { serverId: srv.id, targetId: uid });
+  return await confirmDialog('Banir', `Banir ${prof(uid).displayName} de ${srv.name}? A pessoa não consegue voltar até ser desbanida.`, { ok: 'Banir', danger: true }) && (await rpc('member:ban', { serverId: srv.id, targetId: uid })).ok;
 }
-function timeoutDialog(srv, uid) {
+// quem já está de castigo sai dele; com "mudar", a janela abre para trocar o tempo
+function timeoutDialog(srv, uid, { mudar = false, depois } = {}) {
   const active = (srv.timeouts?.[uid] || 0) > Date.now();
-  if (active) return rpc('member:timeout', { serverId: srv.id, targetId: uid, minutes: 0 });
+  if (active && !mudar) return rpc('member:timeout', { serverId: srv.id, targetId: uid, minutes: 0 });
   openModal({
     title: `Castigo para ${prof(uid).displayName}`, size: 'sm',
     body: `<p class="muted">Durante o castigo a pessoa lê, mas não escreve nem entra em calls deste servidor.</p>
       <div class="chips" id="to-opts">${[[5, '5 min'], [10, '10 min'], [60, '1 hora'], [1440, '1 dia'], [10080, '1 semana']].map(([v, l], i) => `<button class="chip ${i === 1 ? 'active' : ''}" data-v="${v}">${l}</button>`).join('')}</div>`,
     onMount: (m) => m.el.querySelectorAll('#to-opts .chip').forEach(b => b.onclick = () => m.el.querySelectorAll('#to-opts .chip').forEach(x => x.classList.toggle('active', x === b))),
-    actions: [{ label: 'Cancelar' }, { label: 'Aplicar castigo', kind: 'danger', fn: async (m) => (await rpc('member:timeout', { serverId: srv.id, targetId: uid, minutes: Number(m.el.querySelector('#to-opts .active').dataset.v) })).ok }]
+    actions: [{ label: 'Cancelar' }, { label: 'Aplicar castigo', kind: 'danger', fn: async (m) => {
+      const { ok } = await rpc('member:timeout', { serverId: srv.id, targetId: uid, minutes: Number(m.el.querySelector('#to-opts .active').dataset.v) });
+      if (ok) depois?.();
+      return ok;
+    } }]
   });
+}
+
+// A mesma hierarquia do servidor (topRolePos e canManageRole), só para a tela não oferecer o que ele vai recusar.
+function posDoCargo(srv, uid) {
+  if (srv.ownerId === uid) return Infinity;
+  return Math.max(0, ...(srv.members[uid] || []).map(id => srv.roles.findIndex(r => r.id === id)));
+}
+function podeMexerNoCargo(srv, roleId) {
+  if (roleId === 'role-everyone') return canI('ADMINISTRATOR', srv);
+  const i = srv.roles.findIndex(r => r.id === roleId);
+  return i >= 0 && canI('MANAGE_ROLES', srv) && posDoCargo(srv, S.me.id) > i;
 }
 
 // ---------------- configurações do servidor ----------------
@@ -247,6 +264,7 @@ function openServerSettings(serverId, tab = 'overview', focusUid = null) {
     ['overview', 'Visão geral', 'settings', canI('MANAGE_SERVER', srv)],
     ['roles', 'Cargos', 'shield', canI('MANAGE_ROLES', srv)],
     ['members', 'Membros', 'users', true],
+    ['bots', 'Bots', 'bot', podeMexerNosBots(srv)],
     ['invites', 'Convites', 'link', canI('MANAGE_SERVER', srv)],
     ['bans', 'Banimentos', 'hammer', canI('BAN_MEMBERS', srv)],
     ['reports', 'Denúncias', 'flag', canI('BAN_MEMBERS', srv) || canI('KICK_MEMBERS', srv)],
@@ -276,6 +294,26 @@ function refreshServerSettings(serverId) {
   }
 }
 
+// O que a pessoa mudou e ainda não salvou, para devolver depois de redesenhar.
+function camposMudados(box) {
+  return $$('.role-edit input, #ov-name, #bot-prefixo', box)
+    .filter(e => (e.type === 'checkbox' ? e.checked !== e.defaultChecked : e.value.toLowerCase() !== e.defaultValue.toLowerCase() || (e.type !== 'color' && e.value !== e.defaultValue)))
+    .map(e => [e.id ? `#${e.id}` : `.perm-list input[value="${e.value}"]`, e.type === 'checkbox' ? e.checked : e.value]);
+}
+// Depois de salvar vale o que o servidor gravou, que pode ser diferente do que foi digitado.
+function mostrarSalvo(serverId, tab, roleId = null) {
+  if (srvSettings?.serverId !== serverId || srvSettings.tab !== tab || (roleId && srvSettings.roleId !== roleId)) return;
+  delete srvSettings.modal.el.querySelector('#ss-content').dataset.onde;
+  drawServerSettings();
+}
+// Como achar de novo, na tela redesenhada, o botão em que o teclado estava. Campo de texto fica de fora.
+function seletorDoFoco(el) {
+  if (el.matches('input:not([type=checkbox]), textarea, select')) return '';
+  if (el.id) return `#${CSS.escape(el.id)}`;
+  if (el.matches('.perm-list input')) return `.perm-list input[value="${CSS.escape(el.value)}"]`;
+  return [...el.attributes].filter(a => /^data-(?!icon$|nt$|size$|user$)/.test(a.name)).map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join('');
+}
+
 function drawServerSettings() {
   const srv = S.servers.find(s => s.id === srvSettings.serverId);
   if (!srv) return srvSettings.modal.close();
@@ -283,27 +321,34 @@ function drawServerSettings() {
   el.querySelectorAll('[data-sstab]').forEach(b => { b.classList.toggle('active', b.dataset.sstab === srvSettings.tab); b.toggleAttribute('aria-current', b.dataset.sstab === srvSettings.tab); });
   el.querySelector('[data-sstab].active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   const box = el.querySelector('#ss-content');
-  const scroll = box.scrollTop;
-  ({ overview: ssOverview, roles: ssRoles, members: ssMembers, invites: ssInvites, bans: ssBans, reports: ssReports, audit: ssAudit })[srvSettings.tab](box, srv);
+  const scroll = box.scrollTop, antes = document.activeElement, foco = box.contains(antes) ? seletorDoFoco(antes) : '';
+  const onde = () => `${srvSettings.tab}/${srvSettings.roleId}`, estava = box.dataset.onde, mudados = estava === onde() ? camposMudados(box) : [];
+  ({ overview: ssOverview, roles: ssRoles, members: ssMembers, bots: ssBots, invites: ssInvites, bans: ssBans, reports: ssReports, audit: ssAudit })[srvSettings.tab](box, srv);
   hydrateIcons(box);
+  box.dataset.onde = onde();
+  if (estava === onde()) for (const [sel, valor] of mudados) {
+    const e = box.querySelector(sel);
+    if (e && !e.disabled) e[e.type === 'checkbox' ? 'checked' : 'value'] = valor;
+  }
+  if (foco && !antes.isConnected) box.querySelector(foco)?.focus({ preventScroll: true });
   box.scrollTop = scroll;
 }
 
 function ssOverview(box, srv) {
   const owner = srv.ownerId === S.me.id;
   box.innerHTML = `<h2>Visão geral</h2>
-    <div class="row gap align-start">
+    <section class="set-sec"><div class="row gap align-start">
       <div class="srv-icon-edit"><div class="avatar" style="--s:88px;--tint:${tintFor(srv.id)}">${srv.icon ? `<img src="${esc(asset(srv.icon))}" alt="" />` : `<span>${esc(initials(srv.name))}</span>`}</div>
         <button class="btn sm" id="ov-icon">${icon('image', 15)} Trocar ícone</button>${srv.icon ? '<button class="link small" id="ov-icon-rm">Remover</button>' : ''}</div>
       <div class="grow">
         <label class="field"><span>Nome do servidor</span><input id="ov-name" maxlength="60" value="${esc(srv.name)}" /></label>
         <div class="row end"><button class="btn primary" id="ov-save">Salvar</button></div>
       </div>
-    </div>
+    </div></section>
     ${owner && srv.id !== 'srv-geral' ? `<section class="set-sec danger-zone"><h3>Zona de perigo</h3>
       <div class="row between"><span><b>Transferir servidor</b><br><small class="muted">Passa a posse para outro membro.</small></span><button class="btn" id="ov-transfer">Transferir</button></div>
       <div class="row between"><span><b>Apagar servidor</b><br><small class="muted">Apaga canais e mensagens para sempre.</small></span><button class="btn danger" id="ov-delete">Apagar servidor</button></div></section>` : ''}`;
-  $('#ov-save', box).onclick = () => rpc('server:update', { serverId: srv.id, name: $('#ov-name', box).value }).then(r => r.ok && toast('Servidor atualizado.'));
+  $('#ov-save', box).onclick = () => rpc('server:update', { serverId: srv.id, name: $('#ov-name', box).value }).then(r => { if (r.ok) { mostrarSalvo(srv.id, 'overview'); toast('Servidor atualizado.'); } });
   $('#ov-icon', box).onclick = async () => {
     const f = await pickFile('image/*');
     if (!f) return;
@@ -329,8 +374,9 @@ function ssOverview(box, srv) {
 
 function ssRoles(box, srv) {
   const ordered = [...srv.roles].map((r, i) => ({ ...r, pos: i })).reverse();
-  if (!srvSettings.roleId || !srv.roles.find(r => r.id === srvSettings.roleId)) srvSettings.roleId = ordered[0]?.id;
+  if (!srvSettings.roleId || !srv.roles.find(r => r.id === srvSettings.roleId)) srvSettings.roleId = (ordered.find(r => podeMexerNoCargo(srv, r.id)) || ordered[0])?.id;
   const role = srv.roles.find(r => r.id === srvSettings.roleId);
+  const pode = !!role && podeMexerNoCargo(srv, role.id), travado = pode ? '' : 'disabled';
   const count = (rid) => rid === 'role-everyone' ? Object.keys(srv.members).length : Object.values(srv.members).filter(l => l.includes(rid)).length;
   const isOwner = srv.ownerId === S.me.id;
   box.innerHTML = `<h2>Cargos</h2><p class="muted">Cargos mais acima na lista mandam nos de baixo. Você só edita cargos abaixo do seu.</p>
@@ -340,23 +386,37 @@ function ssRoles(box, srv) {
         ${ordered.map(r => `<button class="role-row ${r.id === srvSettings.roleId ? 'active' : ''}" data-role="${esc(r.id)}"><i style="background:${esc(r.color)}"></i><span>${esc(r.name)}</span><small>${count(r.id)}</small></button>`).join('')}
       </div>
       ${role ? `<div class="role-edit">
-        <div class="row gap"><label class="field grow"><span>Nome</span><input id="re-name" maxlength="32" value="${esc(role.name)}" ${role.id === 'role-everyone' ? 'disabled' : ''} /></label>
-          <label class="field"><span>Cor</span><input type="color" id="re-color" value="${esc(role.color)}" /></label></div>
-        <label class="switch-row"><span><b>Mostrar separado</b><small class="muted">Membros com este cargo aparecem em um grupo próprio na lista.</small></span><input type="checkbox" class="switch" id="re-sep" ${role.separate ? 'checked' : ''} /></label>
+        ${pode ? '' : `<p class="muted" style="margin-bottom:12px">${role.id === 'role-everyone' ? 'Só quem tem a permissão Administrador muda este cargo.' : 'Este cargo está no mesmo nível do seu ou acima. Você pode ver, mas não mudar.'}</p>`}
+        <div class="row gap"><label class="field grow"><span>Nome</span><input id="re-name" maxlength="32" value="${esc(role.name)}" ${role.id === 'role-everyone' ? 'disabled' : travado} /></label>
+          <label class="field"><span>Cor</span><input type="color" id="re-color" value="${esc(role.color)}" ${travado} /></label></div>
+        <label class="switch-row"><span><b>Mostrar separado</b><small class="muted">Membros com este cargo aparecem em um grupo próprio na lista.</small></span><input type="checkbox" class="switch" id="re-sep" ${role.separate ? 'checked' : ''} ${travado} /></label>
         <h3>Permissões</h3>
-        <div class="perm-list">${S.permissions.map(p => `<label class="switch-row ${p === 'ADMINISTRATOR' && !isOwner ? 'locked' : ''}"><span><b>${esc(PERM_INFO[p]?.[0] || p)}</b><small class="muted">${esc(PERM_INFO[p]?.[1] || '')}</small></span><input type="checkbox" class="switch" value="${p}" ${role.permissions.includes(p) ? 'checked' : ''} ${p === 'ADMINISTRATOR' && !isOwner && !role.permissions.includes(p) ? 'disabled' : ''} /></label>`).join('')}</div>
+        <div class="perm-list">${S.permissions.map(p => {
+          // ninguém dá uma permissão que não tem; a que o cargo já tem continua podendo sair
+          const falta = !role.permissions.includes(p) && (!canI(p, srv) || (p === 'ADMINISTRATOR' && !isOwner));
+          return `<label class="switch-row ${falta || !pode || (p === 'ADMINISTRATOR' && !isOwner) ? 'locked' : ''}"><span><b>${esc(PERM_INFO[p]?.[0] || p)}</b><small class="muted">${esc(PERM_INFO[p]?.[1] || '')}</small></span><input type="checkbox" class="switch" value="${p}" ${role.permissions.includes(p) ? 'checked' : ''} ${falta || !pode ? 'disabled' : ''} /></label>`;
+        }).join('')}</div>
         <div class="row between sticky-foot">
-          <div class="row gap">${role.id !== 'role-everyone' ? `<button class="btn sm" id="re-up" title="Subir cargo">${icon('arrow-up', 14)}</button><button class="btn sm" id="re-down" title="Descer cargo">${icon('arrow-down', 14)}</button><button class="btn sm danger" id="re-del">Apagar cargo</button>` : ''}</div>
-          <button class="btn primary" id="re-save">Salvar cargo</button></div>
+          <div class="row gap">${role.id !== 'role-everyone' ? `<button class="btn sm" id="re-up" title="Subir cargo" ${travado}>${icon('arrow-up', 14)}</button><button class="btn sm" id="re-down" title="Descer cargo" ${travado}>${icon('arrow-down', 14)}</button><button class="btn sm danger" id="re-del" ${travado}>Apagar cargo</button>` : ''}</div>
+          <button class="btn primary" id="re-save" ${travado}>Salvar cargo</button></div>
       </div>` : ''}
     </div>`;
-  $('#rl-new', box).onclick = async () => { const r = await rpc('role:create', { serverId: srv.id, name: 'Novo cargo' }); if (r.ok) { srvSettings.roleId = r.roleId; } };
+  $('#rl-new', box).onclick = async () => {
+    const r = await rpc('role:create', { serverId: srv.id, name: 'Novo cargo' });
+    if (!r.ok || srvSettings?.serverId !== srv.id || srvSettings.tab !== 'roles') return;
+    srvSettings.roleId = r.roleId;
+    drawServerSettings();
+    const nome = srvSettings.modal.el.querySelector('#re-name');
+    nome?.focus();
+    nome?.select();
+    nome?.scrollIntoView({ block: 'nearest' });
+  };
   box.querySelectorAll('[data-role]').forEach(b => b.onclick = () => { srvSettings.roleId = b.dataset.role; drawServerSettings(); });
   if (!role) return;
   $('#re-save', box).onclick = () => rpc('role:update', {
     serverId: srv.id, roleId: role.id, name: $('#re-name', box).value, color: $('#re-color', box).value, separate: $('#re-sep', box).checked,
     permissions: $$('.perm-list input:checked', box).map(i => i.value)
-  }).then(r => r.ok && toast('Cargo salvo.'));
+  }).then(r => { if (r.ok) { mostrarSalvo(srv.id, 'roles', role.id); toast('Cargo salvo.'); } });
   const up = $('#re-up', box), down = $('#re-down', box), del = $('#re-del', box);
   if (up) up.onclick = () => rpc('role:move', { serverId: srv.id, roleId: role.id, dir: 'up' });
   if (down) down.onclick = () => rpc('role:move', { serverId: srv.id, roleId: role.id, dir: 'down' });
@@ -367,14 +427,14 @@ function ssMembers(box, srv) {
   const q = srvSettings.memberFilter.toLowerCase();
   const all = Object.keys(srv.members).filter(u => !q || prof(u).displayName.toLowerCase().includes(q) || u.includes(q.replace('#', '')));
   const roles = srv.roles.filter(r => r.id !== 'role-everyone');
-  const canRoles = canI('MANAGE_ROLES', srv);
+  const meu = posDoCargo(srv, S.me.id), mexo = new Set(roles.filter(r => podeMexerNoCargo(srv, r.id)).map(r => r.id));
   box.innerHTML = `<h2>Membros <span class="muted">${Object.keys(srv.members).length}</span></h2>
     <input id="mm-filter" placeholder="Buscar por nome ou #número" value="${esc(srvSettings.memberFilter)}" />
     <div class="mm-list">${all.map(u => {
-      const timed = (srv.timeouts?.[u] || 0) > Date.now();
+      const timed = (srv.timeouts?.[u] || 0) > Date.now(), alcanco = u === S.me.id || meu > posDoCargo(srv, u);
       return `<div class="mm-row ${srvSettings.focusUid === u ? 'focus' : ''}">
-        <div class="mm-who" data-user="${esc(u)}">${avatarHtml(u, 34, { status: true })}<div><b>${esc(prof(u).displayName)}</b><small class="muted">#${esc(u)}${srv.ownerId === u ? ' · dono' : ''}${timed ? ` · de castigo até ${fmtTime(srv.timeouts[u])}` : ''}</small></div></div>
-        <div class="mm-roles">${roles.map(r => { const has = srv.members[u].includes(r.id); return `<button class="role-chip toggle ${has ? 'on' : ''}" style="--rc:${esc(r.color)}" ${canRoles ? `data-toggle-role="${esc(r.id)}" data-uid="${esc(u)}"` : 'disabled'}>${has ? icon('check', 12) : icon('plus', 12)}${esc(r.name)}</button>`; }).join('')}</div>
+        <div class="mm-who" data-user="${esc(u)}">${avatarHtml(u, 34, { status: true })}<div><b>${esc(prof(u).displayName)}</b><small class="muted">#${esc(u)}${srv.ownerId === u ? ' · dono' : ''}${timed ? ` · de castigo até ${fmtStamp(srv.timeouts[u])}` : ''}</small></div></div>
+        <div class="mm-roles">${roles.map(r => { const has = srv.members[u].includes(r.id); return `<button class="role-chip toggle ${has ? 'on' : ''}" style="--rc:${esc(r.color)}" ${alcanco && mexo.has(r.id) ? `data-toggle-role="${esc(r.id)}" data-uid="${esc(u)}"` : 'disabled'}>${has ? icon('check', 12) : icon('plus', 12)}${esc(r.name)}</button>`; }).join('')}</div>
         ${u !== S.me.id && u !== srv.ownerId ? `<button class="ghost-icon" data-mm-more="${esc(u)}" title="Mais">${icon('ellipsis', 18)}</button>` : '<span></span>'}
       </div>`;
     }).join('')}</div>`;
@@ -382,11 +442,11 @@ function ssMembers(box, srv) {
   f.oninput = () => { srvSettings.memberFilter = f.value; drawServerSettings(); const nf = $('#mm-filter', box); nf.focus(); nf.selectionStart = nf.selectionEnd = nf.value.length; };
   box.querySelectorAll('[data-toggle-role]').forEach(b => b.onclick = () => rpc('member:toggle-role', { serverId: srv.id, targetId: b.dataset.uid, roleId: b.dataset.toggleRole }));
   box.querySelectorAll('[data-mm-more]').forEach(b => b.onclick = () => {
-    const uid = b.dataset.mmMore, r = b.getBoundingClientRect();
+    const uid = b.dataset.mmMore, r = b.getBoundingClientRect(), manda = posDoCargo(srv, S.me.id) > posDoCargo(srv, uid);
     openMenu(r.left - 170, r.bottom + 4, [
-      canI('TIMEOUT_MEMBERS', srv) && { label: (srv.timeouts?.[uid] || 0) > Date.now() ? 'Tirar do castigo' : 'Castigo', icon: 'timer', fn: () => timeoutDialog(srv, uid) },
-      canI('KICK_MEMBERS', srv) && srv.id !== 'srv-geral' && { label: 'Expulsar', icon: 'door-open', danger: true, fn: () => kickMember(srv, uid) },
-      canI('BAN_MEMBERS', srv) && { label: 'Banir', icon: 'hammer', danger: true, fn: () => banMember(srv, uid) },
+      manda && canI('TIMEOUT_MEMBERS', srv) && { label: (srv.timeouts?.[uid] || 0) > Date.now() ? 'Tirar do castigo' : 'Castigo', icon: 'timer', fn: () => timeoutDialog(srv, uid) },
+      manda && canI('KICK_MEMBERS', srv) && srv.id !== 'srv-geral' && { label: 'Expulsar', icon: 'door-open', danger: true, fn: () => kickMember(srv, uid) },
+      manda && canI('BAN_MEMBERS', srv) && { label: 'Banir', icon: 'hammer', danger: true, fn: () => banMember(srv, uid) },
       { label: 'Copiar número', icon: 'copy', fn: () => copyText(`#${uid}`, 'Número copiado.') }
     ]);
   });
@@ -408,15 +468,19 @@ function ssBans(box, srv) {
 
 function ssReports(box, srv) {
   const list = srv.reports || [];
+  const castigo = (r) => ((srv.timeouts?.[r.targetId] || 0) > Date.now() ? srv.timeouts[r.targetId] : 0);
+  const outras = (r) => { const n = list.filter(x => x.targetId === r.targetId).length - 1; return !n ? '' : n === 1 ? 'Tem mais 1 denúncia contra esta pessoa' : `Tem mais ${n} denúncias contra esta pessoa`; };
   box.innerHTML = `<h2>Denúncias</h2><div class="reports">${list.length ? list.map(r => `<article class="report">
       <header><span class="tag">${esc(r.category)}</span><span class="muted small">${esc(fmtStamp(r.createdAt))}</span></header>
       <p><b>${esc(prof(r.targetId).displayName)}</b> <small class="muted">#${esc(r.targetId)}</small> — denunciado por ${esc(prof(r.reporterId).displayName)}</p>
       ${r.messageContent ? `<blockquote class="quote-box">${esc(r.messageContent)}</blockquote>` : ''}${r.reason ? `<p class="muted">${esc(r.reason)}</p>` : ''}
-      <div class="row gap">${canI('TIMEOUT_MEMBERS', srv) && srv.members[r.targetId] ? `<button class="btn sm" data-rep-timeout="${esc(r.targetId)}">Castigo</button>` : ''}${canI('BAN_MEMBERS', srv) && srv.members[r.targetId] ? `<button class="btn sm danger" data-rep-ban="${esc(r.targetId)}">Banir</button>` : ''}<button class="btn sm" data-rep-done="${esc(r.id)}">${icon('check', 14)} Resolvida</button></div>
+      ${outras(r) ? `<p class="muted small">${outras(r)}</p>` : ''}${castigo(r) ? `<p class="muted small">De castigo até ${esc(fmtStamp(castigo(r)))}</p>` : ''}
+      <div class="row gap wrap">${canI('TIMEOUT_MEMBERS', srv) && srv.members[r.targetId] ? `<button class="btn sm" data-rep-timeout="${esc(r.targetId)}" data-rep="${esc(r.id)}">${castigo(r) ? 'Mudar castigo' : 'Castigo'}</button>` : ''}${canI('BAN_MEMBERS', srv) && srv.members[r.targetId] ? `<button class="btn sm danger" data-rep-ban="${esc(r.targetId)}" data-rep="${esc(r.id)}">Banir</button>` : ''}<button class="btn sm" data-rep-done="${esc(r.id)}">${icon('check', 14)} Não precisa de nada</button></div>
     </article>`).join('') : emptyState('flag', 'Nenhuma denúncia', 'Quando alguém denunciar algo neste servidor, aparece aqui.')}</div>`;
-  box.querySelectorAll('[data-rep-done]').forEach(b => b.onclick = () => rpc('report:resolve', { reportId: b.dataset.repDone }));
-  box.querySelectorAll('[data-rep-ban]').forEach(b => b.onclick = () => banMember(srv, b.dataset.repBan));
-  box.querySelectorAll('[data-rep-timeout]').forEach(b => b.onclick = () => timeoutDialog(srv, b.dataset.repTimeout));
+  const encerrar = (reportId, resultado) => rpc('report:resolve', { reportId, resultado });
+  box.querySelectorAll('[data-rep-done]').forEach(b => b.onclick = () => encerrar(b.dataset.repDone, 'nada'));
+  box.querySelectorAll('[data-rep-ban]').forEach(b => b.onclick = async () => { if (await banMember(srv, b.dataset.repBan)) encerrar(b.dataset.rep, 'agiu'); });
+  box.querySelectorAll('[data-rep-timeout]').forEach(b => b.onclick = () => timeoutDialog(srv, b.dataset.repTimeout, { mudar: true, depois: () => encerrar(b.dataset.rep, 'agiu') }));
 }
 
 function ssAudit(box, srv) {

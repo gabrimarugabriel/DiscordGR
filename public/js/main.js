@@ -33,6 +33,7 @@ function bootApp(data) {
   (data.notices || []).forEach(showNotice);
   S.voiceStates = data.voiceStates || {};
   S.muralNovo = !!data.muralNovo;
+  const naoLidasAntes = S.unread;
   if (data.naoLidas) S.unread = new Map(data.naoLidas.map(({ channelId, ...u }) => [channelId, u]));
   S.iceServers = data.voice?.iceServers || null;
   refreshIceServers();
@@ -51,16 +52,39 @@ function bootApp(data) {
     if (!usarLinkRecebido()) maybeWelcome();
   } else {
     // reconexão: mantém onde a pessoa estava e recarrega o canal aberto
+    if (data.naoLidas) avisarPerdidas(naoLidasAntes);
+    const canal = S.activeChannelId, antiga = S.channelCache.get(canal);
     S.channelCache.clear();
     if (S.activeServerId && !activeServer()) goHome();
-    else if (S.activeChannelId) openChannel(S.activeChannelId, { force: true });
+    else if (canal && !channelContextInfo(canal)) openServer(S.activeServerId); // o canal foi apagado durante a queda
+    else if (canal) {
+      if (antiga) S.channelCache.set(canal, antiga); // com a lista antiga, openChannel junta o que chegou sem tirar a pessoa do lugar
+      openChannel(canal, { force: true });
+    }
     renderAll();
     offerVoiceRejoin();
   }
+  if (S.ausente) rpc('presence:idle', { idle: true }, { silent: true }); // o servidor esquece quem estava ausente quando a conexão cai
   if (myOutbox().length) setTimeout(flushOutbox, 400);
   if (S.me.password.mode === 'temp' && S.me.password.expiresAt - Date.now() < 2 * 86400000) {
     toast(`Sua senha temporária vence ${fmtRelative(S.me.password.expiresAt)}. Troque em Configurações › Conta e segurança.`, 'error');
   }
+}
+
+// O que chegou durante a queda não passou por onMessageNew: um som e um aviso só, com o total.
+function avisarPerdidas(antes) {
+  const merece = (canal, u) => novidades(canal, u)[canal.startsWith('gdm-') ? 'count' : 'mention'];
+  let n = 0;
+  for (const [canal, u] of S.unread) {
+    const aberto = canal === S.activeChannelId; // o que ele já tinha de novo está em foraDaTela
+    const novas = Math.max(0, merece(canal, u) - (aberto ? foraDaTela : antes.has(canal) ? merece(canal, antes.get(canal)) : 0));
+    if (aberto && !lendoAgora()) foraDaTela += novas;
+    n += novas;
+  }
+  pintarTitulo();
+  if (!n || lendoAgora() || S.me.status === 'dnd') return;
+  audioEngine.playTone('mention');
+  desktopNotify('NiteGR', n === 1 ? 'Chegou uma mensagem enquanto a conexão estava fora.' : `Chegaram ${n} mensagens enquanto a conexão estava fora.`);
 }
 
 // Primeira vez no app: mostra o número e pergunta uma coisa só, o que a pessoa quer fazer agora.
@@ -126,6 +150,7 @@ function linkRecebido() { try { return JSON.parse(sessionStorage.getItem('dgr_li
 function usarLinkRecebido() {
   const link = linkRecebido();
   if (!link) return false;
+  S.veioPorLink = true;
   try { sessionStorage.removeItem('dgr_link'); } catch {}
   abrirLink(link);
   return true;
@@ -224,6 +249,7 @@ function homeBadge() {
   return n;
 }
 
+let servidorNaBarra = null; // o último que a barra rolou para mostrar
 function renderRail() {
   $('#rail-home').classList.toggle('active', S.view === 'home');
   $('#rail-shop').classList.toggle('active', S.view === 'shop');
@@ -247,6 +273,9 @@ function renderRail() {
       ${inVoice ? `<span class="rail-voice">${icon('volume-2', 11)}</span>` : ''}
     </button>`;
   }).join(''));
+  if (servidorNaBarra === S.activeServerId) return;
+  servidorNaBarra = S.activeServerId;
+  $('#rail-servers .active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 // ---------------- barra lateral ----------------
@@ -348,7 +377,8 @@ function renderServerSidebar() {
 // ---------------- barra superior ----------------
 function renderTopbar() {
   const bar = $('#topbar');
-  const btn = (act, ic, title, active = false) => `<button class="ghost-icon ${active ? 'on' : ''}" data-act="${act}" title="${title}" aria-label="${title}">${icon(ic, 19)}</button>`;
+  const btn = (act, ic, title, active = false, dica = title) => `<button class="ghost-icon ${active ? 'on' : ''}" data-act="${act}" title="${dica}" aria-label="${title}">${icon(ic, 19)}</button>`;
+  const buscar = () => btn('search', 'search', 'Buscar', S.panel === 'search', 'Buscar (Ctrl F)');
   const mobileBtn = '<button id="btn-mobile-menu" data-act="mobile-menu" aria-label="Abrir canais" title="Canais">☰</button>';
   const sino = () => { const mudo = canalSilenciado(S.activeChannelId, findChannel(S.activeChannelId)?.srv.id); return btn('sino', mudo ? 'bell-off' : 'bell', mudo ? 'Silenciado' : 'Silenciar', mudo); };
   const withMenu = (html) => mobileBtn + html;
@@ -369,20 +399,20 @@ function renderTopbar() {
   if (cid.startsWith('dm:')) {
     const other = dmOther(cid);
     pintar(bar, withMenu(`<div class="tb-title">${avatarHtml(other, 26, { status: true })}<h1 data-user="${esc(other)}">${esc(prof(other).displayName)}</h1><span class="tb-id">#${esc(other)}</span></div>
-      <div class="tb-actions">${S.me.friends.includes(other) ? btn('call', 'phone', 'Ligar') : ''}${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${sino()}${btn('dm-profile', 'circle-user-round', 'Perfil', S.panel === 'profile')}</div>`));
+      <div class="tb-actions">${S.me.friends.includes(other) ? btn('call', 'phone', 'Ligar') : ''}${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${buscar()}${sino()}${btn('dm-profile', 'circle-user-round', 'Perfil', S.panel === 'profile')}</div>`));
     return;
   }
   if (cid.startsWith('gdm-')) {
     const g = S.groups.find(x => x.id === cid);
     pintar(bar, withMenu(g?.ia ? `<div class="tb-title">${icon('sparkles', 20)}<h1>Assistente</h1><span class="bot-tag">IA</span></div>
-      <div class="tb-actions">${btn('search', 'search', 'Buscar', S.panel === 'search')}${sino()}${btn('group-menu', 'ellipsis', 'Opções')}</div>` : `<div class="tb-title">${icon('users', 20)}<h1>${esc(g?.name || 'Grupo')}</h1></div>
-      <div class="tb-actions">${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${sino()}${btn('group-menu', 'ellipsis', 'Opções do grupo')}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`));
+      <div class="tb-actions">${buscar()}${sino()}${btn('group-menu', 'ellipsis', 'Opções')}</div>` : `<div class="tb-title">${icon('users', 20)}<h1>${esc(g?.name || 'Grupo')}</h1></div>
+      <div class="tb-actions">${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${buscar()}${sino()}${btn('group-menu', 'ellipsis', 'Opções do grupo')}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`));
     return;
   }
   const found = findChannel(cid);
   if (!found) { pintar(bar, mobileBtn); return; }
   pintar(bar, withMenu(`<div class="tb-title">${icon(channelIcon(found.ch), 20)}<h1>${esc(found.ch.name)}</h1>${found.ch.topic ? `<span class="tb-topic">${esc(found.ch.topic)}</span>` : ''}${found.ch.slowmode ? `<span class="tb-chip" title="Modo lento">${icon('timer', 13)} ${found.ch.slowmode}s</span>` : ''}</div>
-    <div class="tb-actions">${found.srv.id === 'srv-geral' ? '' : btn('invite', 'user-plus', 'Convidar pessoas')}${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${btn('search', 'search', 'Buscar', S.panel === 'search')}${sino()}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`));
+    <div class="tb-actions">${found.srv.id === 'srv-geral' ? '' : btn('invite', 'user-plus', 'Convidar pessoas')}${btn('pins', 'pin', 'Mensagens fixadas', S.panel === 'pins')}${buscar()}${sino()}${btn('members', 'users', 'Membros', S.panel === 'members')}</div>`));
 }
 
 // ---------------- barra do usuário ----------------
@@ -413,7 +443,29 @@ function statusMenu(e) {
 }
 
 // ---------------- painel lateral direito ----------------
+// Alguém entrar ou sair redesenha o painel: a rolagem e o campo em uso continuam no mesmo lugar.
 function renderSidePanel() {
+  const panel = $('#side-panel'), chave = `${S.panel}|${S.activeChannelId}|${chat.threadMsgId}`;
+  const escondido = panel.classList.contains('hidden'), antes = $('.panel-scroll', panel), rolado = antes?.scrollTop || 0;
+  const noFim = !!antes && antes.scrollHeight - rolado - antes.clientHeight < 60;
+  const ativo = document.activeElement, campo = panel.contains(ativo) && ativo.matches('input, textarea, select') ? ativo : null;
+  const qual = campo?.id ? `#${CSS.escape(campo.id)}` : campo?.dataset.noteFor ? `[data-note-for="${CSS.escape(campo.dataset.noteFor)}"]` : '';
+  const cursor = campo && [campo.selectionStart, campo.selectionEnd];
+  desenharPainelLateral();
+  if (panel.classList.contains('hidden')) return;
+  if (!escondido && panel._chave === chave) {
+    const agora = $('.panel-scroll', panel);
+    if (agora && !(S.panel === 'thread' && noFim)) agora.scrollTop = rolado;
+    const novo = qual && !campo.isConnected && $(qual, panel);
+    if (novo) { novo.focus({ preventScroll: true }); if (cursor[0] != null) novo.setSelectionRange(...cursor); }
+  }
+  panel._chave = chave;
+  const raiz = document.documentElement;
+  if (escondido && narrowScreen() && !raiz.classList.contains('iphone') && raiz.dataset.effects !== 'off' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    panel.animate([{ opacity: 0, transform: `translateX(${raiz.dir === 'rtl' ? -28 : 28}px)` }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'ease-out' });
+  }
+}
+function desenharPainelLateral() {
   const panel = $('#side-panel');
   const show = S.panel && (S.activeChannelId || S.panel === 'members') && !['shop', 'gr', 'admin'].includes(S.view);
   panel.classList.toggle('hidden', !show);
@@ -434,7 +486,9 @@ function togglePanel(name) {
 }
 
 // ---------------- conexão ----------------
+const abrindoAinda = () => document.documentElement.classList.contains('abrindo');
 function showConnBanner(text, canRetry = true) {
+  if (abrindoAinda()) return avisarAbrindo(text);
   let b = $('#conn-banner');
   if (!b) { b = document.createElement('div'); b.id = 'conn-banner'; b.className = 'conn-banner'; document.body.appendChild(b); }
   b.setAttribute('role', 'status');
@@ -443,10 +497,53 @@ function showConnBanner(text, canRetry = true) {
     (canRetry && !S.authTerminated ? '<button type="button" data-conn-retry>Tentar agora</button>' : '');
   b.querySelector('[data-conn-retry]')?.addEventListener('click', () => {
     showConnBanner('Tentando conectar…', false);
-    if (!S.socket) connect(S.serverUrl); else S.socket.connect();
+    religarAgora();
   });
+  b._texto = text;
 }
 function hideConnBanner() { $('#conn-banner')?.remove(); }
+// na tela "Abrindo suas conversas" a explicação entra no lugar do texto dela
+function avisarAbrindo(texto) {
+  const p = $('.abrindo-aviso p');
+  if (p._texto === texto) return;
+  p._texto = texto;
+  p.innerHTML = `${esc(texto)} <button type="button" class="btn sm" data-tentar>Tentar agora</button> <button type="button" class="link small" data-outra>Entrar com outra conta</button>`;
+  p.querySelector('[data-tentar]').onclick = (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    setTimeout(() => { b.disabled = false; }, 2000);
+    if (S.socket?.connected) resumeSession(); else religarAgora();
+  };
+  p.querySelector('[data-outra]').onclick = async () => {
+    if (!await confirmDialog('Entrar com outra conta', 'Você vai precisar do seu número e da senha para entrar de novo.', { ok: 'Continuar' })) return;
+    clearToken();
+    chat.drafts = {}; saveDrafts();
+    location.reload();
+  };
+}
+
+// Sem conexão, a faixa explica o que está acontecendo. É chamada a cada segundo até a conexão voltar.
+let relogioDaQueda = null;
+function pintarConexao() {
+  if (S.authTerminated || S.socket?.connected) return;
+  S.caiuEm ||= Date.now();
+  relogioDaQueda ||= setInterval(pintarConexao, 1000);
+  const fora = Date.now() - S.caiuEm, semRede = navigator.onLine === false;
+  if (abrindoAinda()) {
+    if (fora > 6000) avisarAbrindo(semRede ? 'Sem internet. O NiteGR abre sozinho quando a conexão voltar.' : 'O servidor está acordando. Isso pode levar até um minuto. Suas conversas continuam guardadas.');
+    return;
+  }
+  const texto = semRede ? (S.ready ? 'Sem internet. O que você escrever fica guardado e sai quando ela voltar.' : 'Sem conexão com o servidor. Tentando de novo…')
+    : fora > 15000 ? 'O servidor está demorando. Se estava parado, pode levar até um minuto.'
+    : S.ready ? 'Conexão perdida. Reconectando…' : 'Conectando ao servidor…';
+  if ($('#conn-banner')?._texto !== texto) showConnBanner(texto);
+}
+function conexaoVoltou() {
+  clearInterval(relogioDaQueda);
+  relogioDaQueda = null;
+  S.caiuEm = 0;
+  if (!S.token) hideConnBanner(); // com sessão, a faixa só sai quando a conta entrar de novo (bootApp)
+}
 
 // Junta os pedidos de desenho num quadro só. Com a janela oculta o navegador não chama o quadro,
 // então nada é desenhado até ela voltar.
@@ -479,32 +576,36 @@ function queueRender(fn = renderBackground) {
 
 function bindSocketEvents(sock) {
   sock.on('connect', () => {
+    conexaoVoltou();
     refreshIceServers(); // renova credenciais TURN em sessões longas
-    if (S.token) resumeSession(); else if (!S.ready) showAuth();
+    if (S.token) return resumeSession();
+    if (S.ready) return;
+    // a tela de entrada já está aberta: não volta para o começo nem apaga o que foi digitado
+    if (abrindoAinda() || $('#auth').classList.contains('hidden')) showAuth();
+    else { oferecerRestauracao(); mostrarLinkNaEntrada({ trocar: false }); }
   });
   sock.on('disconnect', (reason) => {
+    soltarRpcs();
     if (!S.ready || S.authTerminated) return;
     voiceHardReset();
     if (reason === 'io client disconnect') return;
-    if (reason === 'io server disconnect') {
-      // O Socket.IO NÃO reconecta sozinho quando o servidor chama disconnect(true).
-      showConnBanner('O servidor encerrou a conexão. Voltando…');
-      setTimeout(() => { if (!S.authTerminated && !S.socket?.connected) S.socket?.connect(); }, 600);
-    } else {
-      showConnBanner('Conexão perdida. Reconectando…');
-    }
+    pintarConexao();
+    // O Socket.IO NÃO reconecta sozinho quando o servidor chama disconnect(true).
+    if (reason === 'io server disconnect') setTimeout(() => { if (!S.authTerminated && !S.socket?.connected) S.socket?.connect(); }, 600);
   });
   sock.on('connect_error', (err) => {
-    showConnBanner(S.ready ? 'Sem conexão com o servidor. Tentando de novo…' : 'Conectando ao servidor…');
+    pintarConexao();
     const b = $('#conn-banner');
     if (b && err?.message) b.title = err.message;
   });
-  sock.on('auth:revoked', () => { S.authTerminated = true; clearToken(); toast('Esta sessão foi encerrada.', 'error'); setTimeout(() => location.reload(), 800); });
+  sock.on('auth:revoked', () => { S.authTerminated = true; clearToken(); chat.drafts = {}; saveDrafts(); toast('Esta sessão foi encerrada.', 'error'); setTimeout(() => location.reload(), 800); });
 
   sock.on('me:update', (me) => {
     const prev = S.me;
     S.me = me;
     agendarSilencio();
+    limparOrfas((prev?.dms || []).filter(id => !me.dms?.some(x => String(x) === String(id))).map(dmChannelId));
+    topoAjustes();
     if (prev && prev.friends.length !== me.friends.length) buscarPergunta();
     if (!me.isPlatformAdmin && S.view === 'admin') { S.view = 'home'; renderAll(); }
     if (prev && prev.points !== me.points) $$('.wallet-amount').forEach(el => { el.textContent = fmtNum(me.points); });
@@ -514,6 +615,7 @@ function bindSocketEvents(sock) {
     const antes = naConversa(S.profiles[p.id]);
     const novo = !S.profiles[p.id];
     S.profiles[p.id] = p;
+    if (p.id === S.me?.id) topoAjustes();
     if (novo) return; // ninguém na tela está esperando por esta pessoa
     queueRender(antes === naConversa(p) ? renderPresence : renderProfiles);
   });
@@ -527,6 +629,7 @@ function bindSocketEvents(sock) {
   sock.on('server:update', (srv) => {
     const i = S.servers.findIndex(s => s.id === srv.id);
     if (i >= 0) S.servers[i] = srv; else S.servers.push(srv);
+    limparOrfas();
     if (S.activeServerId === srv.id && S.activeChannelId && !srv.channels.find(c => c.id === S.activeChannelId)) {
       toast('Você não tem mais acesso a este canal.', 'error');
       return openServer(srv.id);
@@ -543,6 +646,7 @@ function bindSocketEvents(sock) {
   sock.on('ia:pergunta', (d, responder) => { responderComOPc(d, responder).catch(() => responder({})); });
   sock.on('groups:update', (groups) => {
     S.groups = groups;
+    limparOrfas();
     if (S.activeChannelId?.startsWith('gdm-') && !groups.find(g => g.id === S.activeChannelId)) goHome();
     else queueRender();
   });
@@ -630,6 +734,7 @@ const ACTIONS = {
   'support-server': () => openServer('srv-geral'),
   'read-rules': () => lerRegras(),
   'mural': () => openMural(),
+  'musicas': () => niteMusica.abrir(),
   'accept-rules': (el) => aceitarRegras(el),
   'support-kind': (el) => openSupport({ kind: el.dataset.kind }),
   'mobile-menu': () => document.querySelector('.app')?.classList.toggle('sidebar-open')
@@ -686,6 +791,13 @@ function bindGlobalClicks() {
     if (srvBtn) { e.preventDefault(); const s = S.servers.find(x => x.id === srvBtn.dataset.server); if (s) serverMenu(srvBtn, s, e.clientX, e.clientY); }
   });
   $('#rail-home').onclick = () => goHome();
+  // a barra de servidores rola de lado; a roda de um mouse comum só vai para cima e para baixo
+  const barra = $('#rail-servers');
+  barra.addEventListener('wheel', (e) => {
+    if (barra.scrollWidth <= barra.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    e.preventDefault();
+    barra.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 32 : 1) * (document.documentElement.dir === 'rtl' ? -1 : 1);
+  }, { passive: false });
   $('#rail-shop').onclick = () => openShop();
   $('#rail-gr').onclick = () => openGR();
   $('#rail-admin').onclick = () => openAdmin();
@@ -695,7 +807,8 @@ function bindGlobalClicks() {
 
 // Busca geral (Ctrl+K): conversas, servidores, canais e as ações mais usadas.
 function quickSwitcher() {
-  if ($('#qs-input')) return;
+  const aberta = modalStack.find(x => $('#qs-input', x.el));
+  if (aberta) return aberta.close(); // Ctrl+K de novo fecha
   const naoLidas = (cid) => novidades(cid).count;
   const items = [];
   const dms = [...new Set([...(S.me.dms || []), ...S.me.friends])].filter(conhece);
@@ -706,7 +819,7 @@ function quickSwitcher() {
   const acoes = [
     ['Adicionar amigo', 'user-plus', () => addFriendDialog()], ['Criar servidor', 'plus', () => createServerDialog()], ['Entrar com convite', 'link', () => joinServerDialog()],
     ['Mudar o tema', 'palette', () => openSettings('appearance')], ['Editar perfil', 'pencil', () => openSettings('profile')], ['Testar o microfone', 'mic', () => openSettings('voice')],
-    ['Falar com a equipe', 'hand', () => openSupport()], ['Mural de ideias', 'sparkles', () => openMural()], ['Loja', 'shopping-bag', () => openShop()], ['Planos GR', 'gem', () => openGR()], ['Configurações', 'settings', () => openSettings()]
+    ['Falar com a equipe', 'hand', () => openSupport()], ['Mural de ideias', 'sparkles', () => openMural()], ['Músicas', 'music', () => niteMusica.abrir()], ['Loja', 'shopping-bag', () => openShop()], ['Planos GR', 'gem', () => openGR()], ['Configurações', 'settings', () => openSettings()]
   ].map(([label, ic, go]) => ({ acao: true, label: traduzir(label), sub: traduzir('ação'), ic, novas: 0, go }));
   // sem nada digitado: o que tem mensagem nova, as últimas conversas e algumas ações
   const inicio = [...items.filter(i => i.novas), ...items.filter(i => !i.novas && !i.canal).slice(0, 5), ...acoes.slice(0, 4)].slice(0, 10);
@@ -717,7 +830,12 @@ function quickSwitcher() {
   });
   let sel = 0, filtered = inicio;
   const inp = m.el.querySelector('#qs-input'), lista = m.el.querySelector('#qs-list');
-  const abrir = (it) => { m.close(); it.go(); };
+  const abrir = (it) => {
+    m.close();
+    // a conversa abriria por trás das Configurações, e pareceria que nada aconteceu
+    if (!it.acao) { settingsModal?.close(); if (typeof srvSettings !== 'undefined') srvSettings?.modal?.close(); }
+    it.go();
+  };
   const draw = () => {
     lista.innerHTML = filtered.map((it, i) => `<button class="qs-item ${i === sel ? 'sel' : ''}" id="qs-${i}" role="option" aria-selected="${i === sel}" tabindex="-1" data-i="${i}">${it.av ? avatarHtml(it.av, 26, { status: true }) : `<i class="qs-ico">${icon(it.ic, 16)}</i>`}<span ${it.acao ? '' : 'class="uname"'}>${esc(it.label)}</span>${it.novas ? `<b class="pill-badge">${it.novas}</b>` : ''}<small>${esc(it.sub)}</small></button>`).join('') || '<p class="muted small pad">Nada encontrado. Tente outra palavra.</p>';
     inp.setAttribute('aria-activedescendant', filtered.length ? `qs-${sel}` : '');
@@ -725,9 +843,15 @@ function quickSwitcher() {
     lista.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
   };
   inp.oninput = () => {
-    const q = semAcento(inp.value.trim()), id = q.replace(/^#/, '');
+    // "#geral" procura só canais; "#12" é o número de alguém
+    const q = semAcento(inp.value.trim()), id = q.replace(/^#/, '').trim(), palavras = id.split(/\s+/);
+    const soCanais = q.startsWith('#') && !/^\d+$/.test(id);
     // quem começa com o que foi digitado vem antes de quem só contém
-    const nota = (it) => { const l = semAcento(it.label); return l.startsWith(q) || it.sub === `#${id}` ? 0 : l.includes(q) ? 1 : semAcento(it.sub).includes(q) && !it.acao ? 2 : 3; };
+    const nota = (it) => {
+      if (soCanais && !it.canal) return 3;
+      const l = semAcento(it.label), tudo = `${l} ${semAcento(it.sub)}`;
+      return l.startsWith(id) || it.sub === `#${id}` ? 0 : l.includes(id) ? 1 : !it.acao && palavras.every(p => tudo.includes(p)) ? 2 : 3;
+    };
     filtered = q ? [...items, ...acoes].map(it => [nota(it), it]).filter(x => x[0] < 3).sort((x, y) => x[0] - y[0]).map(x => x[1]).slice(0, 12) : inicio;
     if (/^\d{1,9}$/.test(id) && id !== S.me.id && !S.me.friends.includes(id)) filtered.push({ acao: true, label: `Adicionar #${id}`, sub: '', ic: 'user-plus', novas: 0, go: () => addFriendDialog(id) });
     sel = 0;
@@ -743,18 +867,51 @@ function quickSwitcher() {
 
 // ausente automático após 10 minutos sem mexer
 function setupIdle() {
-  let last = Date.now(), idle = false;
-  const bump = () => { last = Date.now(); if (idle && S.ready) { idle = false; rpc('presence:idle', { idle: false }, { silent: true }); } };
-  ['mousemove', 'keydown', 'mousedown', 'wheel'].forEach(ev => window.addEventListener(ev, bump, { passive: true }));
+  let last = Date.now();
+  const bump = () => { last = Date.now(); if (S.ausente && S.ready) { S.ausente = false; rpc('presence:idle', { idle: false }, { silent: true }); } };
+  ['mousemove', 'keydown', 'mousedown', 'wheel', 'touchstart', 'touchmove'].forEach(ev => window.addEventListener(ev, bump, { passive: true }));
   setInterval(() => {
-    if (!idle && S.ready && Date.now() - last > 10 * 60000) { idle = true; rpc('presence:idle', { idle: true }, { silent: true }); }
+    if (!S.ausente && S.ready && Date.now() - last > 10 * 60000) { S.ausente = true; rpc('presence:idle', { idle: true }, { silent: true }); }
   }, 30000);
 }
 
 function applyAppearance() {
+  const m = $('#messages'), noFim = m && m.scrollHeight - m.scrollTop - m.clientHeight < 120;
   niteAparencia.aplicar();
+  if (noFim) setTimeout(() => { m.scrollTop = m.scrollHeight; }, 60); // a conversa muda de altura junto com o tema
   const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg0').trim();
   if (bg) $('meta[name=theme-color]')?.setAttribute('content', bg);
+}
+
+// ---------------- atalhos de navegação ----------------
+function atalhos(e) {
+  if (!S.ready || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+  const tecla = e.key.toLowerCase();
+  if (tecla === 'k') { e.preventDefault(); return quickSwitcher(); }
+  if (modalStack.length || $('#chamada')) return;
+  if (tecla === 'f' && S.activeChannelId) {
+    e.preventDefault();
+    if (S.panel !== 'search') togglePanel('search');
+    $('#search-input')?.focus();
+    $('#search-input')?.select();
+  }
+  if (tecla === '/') { e.preventDefault(); openSettings('keys'); }
+}
+// Alt + setas andam pelas conversas da lista; com Shift, só pelas que têm mensagem nova.
+// Vem antes do compositor, onde a seta para cima edita a última mensagem.
+function andarPelasConversas(e) {
+  const passo = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (!passo || !e.altKey || e.ctrlKey || e.metaKey || !S.ready || modalStack.length || openMenuEl || $('#chamada')) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const linhas = $$('#side-body :is([data-open-dm], [data-open-group], [data-channel-open])').filter(el => !el.dataset.channelOpen || findChannel(el.dataset.channelOpen)?.ch.type !== 'voice');
+  const n = linhas.length, atual = linhas.findIndex(el => el.classList.contains('active'));
+  for (let i = 1; i <= n; i++) {
+    const el = linhas[((atual < 0 && passo < 0 ? 0 : atual) + passo * i + n * 2) % n];
+    if (e.shiftKey && !el.classList.contains('unread')) continue;
+    el.scrollIntoView({ block: 'nearest' });
+    return el.click();
+  }
 }
 
 // ---------------- início ----------------
@@ -775,26 +932,34 @@ document.addEventListener('DOMContentLoaded', () => {
   initComposer();
   initVoiceKeys();
   setupIdle();
-  window.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && S.ready) { e.preventDefault(); quickSwitcher(); }
-  });
+  window.addEventListener('keydown', atalhos);
+  window.addEventListener('keydown', andarPelasConversas, true);
+  window.addEventListener('online', () => { religarAgora(); if (S.caiuEm) pintarConexao(); });
+  window.addEventListener('offline', () => { if (S.caiuEm) pintarConexao(); });
+  // mensagem que falhou na queda e ficou na fila: tenta de novo sozinha (o servidor ignora a repetida)
+  setInterval(() => {
+    if (S.ready && S.socket?.connected && myOutbox().some(i => i.status === 'failed' && !i.refused && !chat.sending.has(i.nonce))) flushOutbox();
+  }, 8000);
   connect(S.serverUrl);
   if (!S.token) showAuth();
+  else if (abrindoAinda()) pintarConexao(); // conta os segundos: demorando, a tela explica
 });
 
 // ---------------- sistema de atualização ----------------
 let updateTimer = null, updateSnoozeUntil = 0;
 function canAutoReload() {
   return S.socket?.connected && !S.pendingRpc && !myOutbox().length &&
-    !voice.channelId && !voice.voltando && !chamada.atual && !$('#composer-input').value.trim() && !modalStack.length && !chat.uploads.length && !chat.recorder;
+    !voice.channelId && !voice.joining && !voice.voltando && !chamada.atual && !$('#composer-input').value.trim() && !modalStack.length && !chat.uploads.length && !chat.recorder &&
+    !textoAberto() && !chat.replyTo && atualizacao.feito === null && !authState.guardando &&
+    !window.niteMusica?.tocando && !$$('audio, video').some(m => !m.paused && !m.ended && !m.muted);
 }
 function doReload() {
-  try { sessionStorage.setItem('dgr_after_update', '1'); } catch {}
+  try { sessionStorage.setItem('dgr_after_update', '1'); if (S.ready) guardarLugar('atualizacao'); } catch {}
   location.reload();
 }
 function updateAvailable(force = false) {
   S.updatePending = true;
-  if (force && !voice.channelId && !chamada.atual && S.socket?.connected && !S.pendingRpc && !myOutbox().length) return doReload();
+  if (force && !authState.guardando && !voice.channelId && !voice.joining && !voice.voltando && !chamada.atual && S.socket?.connected && !S.pendingRpc && !myOutbox().length) return doReload();
   renderUpdateBar();
 }
 function renderUpdateBar() {
@@ -805,10 +970,14 @@ function renderUpdateBar() {
   let left = 15;
   const draw = () => {
     bar.innerHTML = `${icon('refresh-cw', 16)}<span>${auto ? `Nova versão do NiteGR. Atualizando em ${left}s…` : voice.channelId ? 'Nova versão do NiteGR. Ela entra quando você sair da call.' : 'Nova versão do NiteGR disponível.'}</span>
-      <button class="btn sm primary" id="upd-now">Atualizar agora</button>${auto ? '<button class="btn sm" id="upd-later">Depois</button>' : ''}`;
+      <button class="btn sm primary" id="upd-now">Atualizar agora</button><button class="btn sm" id="upd-later">Depois</button>`;
     $('#upd-now').onclick = doReload;
-    const later = $('#upd-later');
-    if (later) later.onclick = () => { updateSnoozeUntil = Date.now() + 10 * 60000; renderUpdateBar(); };
+    $('#upd-later').onclick = () => {
+      updateSnoozeUntil = Date.now() + 10 * 60000;
+      bar.remove();
+      clearInterval(updateTimer);
+      updateTimer = setTimeout(renderUpdateBar, 10 * 60000 + 500); // o clearInterval lá de cima também cancela este
+    };
   };
   draw();
   updateTimer = setInterval(() => {

@@ -1,14 +1,15 @@
 {
-  "id": "1.1-beta",
-  "versao": "1.1 beta",
+  "id": "1.2-beta",
+  "versao": "1.2 beta",
   "itens": [
-    { "icone": "refresh-cw", "titulo": "Atualizar pelo aplicativo", "texto": "Quando sair uma versão nova, aparece um aviso com o botão para atualizar." },
-    { "icone": "hard-drive", "titulo": "Cofre de contas e mensagens", "texto": "Quem cuida do servidor pode guardar tudo fora dele. Com o cofre ligado, atualizar não apaga nada." },
-    { "icone": "messages-square", "titulo": "Assistente", "texto": "Pode falar de qualquer assunto" },
-    { "icone": "sparkles", "titulo": "Visual novo", "texto": "Telas redesenhadas no computador e no celular." },
-    { "icone": "smartphone", "titulo": "NiteGR para Android", "texto": "Agora tem aplicativo para Android, com telas próprias para celular." },
-    { "icone": "maximize", "titulo": "Tela cheia no celular", "texto": "A câmera e a transmissão agora abrem em uma tela cheia própria do NiteGR." },
-    { "icone": "video", "titulo": "Câmera nas chamadas", "texto": "Mostre o rosto nas salas de voz e nas ligações." },
-    { "icone": "music", "titulo": "Sons novos e os seus", "texto": "Coloque os seus próprios sons em MP3 na mesa de sons." }
+    { "icone": "palette", "titulo": "Temas e posição dos botões", "texto": "São 12 estilos prontos, 18 temas de cor e 6 lugares para os botões. Dá para criar o seu e publicar." },
+    { "icone": "sparkles", "titulo": "Vidro líquido", "texto": "As barras ficaram transparentes, com brilho e curva na borda, como vidro de verdade." },
+    { "icone": "music", "titulo": "Suas músicas em MP3", "texto": "Arraste os arquivos ou escolha uma pasta. Ouça sozinho ou toque para a chamada." },
+    { "icone": "bot", "titulo": "Bots nos servidores", "texto": "Boas-vindas, moderação, jogos, níveis, sorteios e lembretes. Você também cria os seus." },
+    { "icone": "volume-2", "titulo": "Som melhor nas chamadas", "texto": "A voz ganhou mais qualidade, e há um modo Estúdio em estéreo para música." },
+    { "icone": "monitor-up", "titulo": "Transmissão mais nítida", "texto": "A imagem começa boa mais rápido e o app escolhe o melhor formato para o seu computador." },
+    { "icone": "hard-drive", "titulo": "Menos memória", "texto": "Minimizado, o programa de Windows quase para de usar memória e continua avisando." },
+    { "icone": "shield", "titulo": "Mais privacidade", "texto": "As fotos JPEG perdem a localização antes de serem guardadas, e quem é denunciado não vê quem denunciou." },
+    { "icone": "check", "titulo": "Mais de 200 melhorias", "texto": "Chamadas, conversas, loja, bots e celular foram revisados parte por parte." }
   ]
 }

@@ -28,6 +28,7 @@ const JSON_FALLBACK = path.join(DATA_DIR, 'db.json');
 // um servidor antigo: a restauração recusa backups de uma versão maior que a sua.
 const VERSAO_ESQUEMA = 3;
 const KEEP_BACKUPS = Math.max(5, Number(env('BACKUPS')) || 48);
+const DIAS_DE_BACKUP = 14; // além desses, fica o último de cada dia das duas últimas semanas
 // teto de espaço dos backups: os mais antigos saem primeiro, mas sempre ficam pelo menos 5
 const MAX_BACKUP_BYTES = Math.max(100, Number(env('BACKUPS_MB')) || 4096) * 1024 * 1024;
 // cópia extra dos backups em outra pasta/drive (opcional): NITEGR_BACKUP_ESPELHO
@@ -143,6 +144,7 @@ function buildTables(ctx) {
     { name: 'denuncias', kind: 'list', get: (db) => db.reports, set: (db, v) => { db.reports = v; }, cols: {}, row: () => ({}) },
     { name: 'pedidos_suporte', kind: 'list', get: (db) => db.tickets, set: (db, v) => { db.tickets = v; }, cols: { usuario_id: 'TEXT', tipo: 'TEXT', situacao: 'TEXT', titulo: 'TEXT' }, row: (t) => ({ usuario_id: t.uid, tipo: t.kind, situacao: t.status, titulo: t.title }) },
     { name: 'ideias', kind: 'list', get: (db) => db.ideias, set: (db, v) => { db.ideias = v; }, cols: { usuario_id: 'TEXT', situacao: 'TEXT', votos: 'INTEGER', titulo: 'TEXT' }, row: (i) => ({ usuario_id: i.uid, situacao: i.situacao, votos: i.votos.length, titulo: i.titulo }) },
+    { name: 'temas', kind: 'list', get: (db) => db.temas, set: (db, v) => { db.temas = v; }, cols: { usuario_id: 'TEXT', nome: 'TEXT', usos: 'INTEGER' }, row: (t) => ({ usuario_id: t.uid, nome: t.nome, usos: t.usos.length }) },
     { name: 'registro_adm', kind: 'list', get: (db) => db.adminLog, set: (db, v) => { db.adminLog = v; }, cols: { acao: 'TEXT' }, row: (e) => ({ acao: e.action || '' }) },
     { name: 'moderacao', kind: 'list', get: (db) => db.flags, set: (db, v) => { db.flags = v; }, cols: { usuario_id: 'TEXT', resultado: 'TEXT' }, row: (f) => ({ usuario_id: f.uid, resultado: f.verdict }) },
     { name: 'config', kind: 'meta', get: (db) => db.meta, cols: {}, row: () => ({}) }
@@ -188,12 +190,16 @@ function listDirBackups(dir) {
 // Apaga só os backups feitos pelo NiteGR: os do app antigo nunca são tocados.
 function pruneBackups(dir) {
   let total = 0, kept = 0;
-  for (const name of listDirBackups(dir).filter(n => n.startsWith('nitegr-'))) {
-    const file = path.join(dir, name);
+  const dias = new Set(), limite = fmtDate(Date.now() - DIAS_DE_BACKUP * 86400000).slice(0, 10);
+  for (const [i, name] of listDirBackups(dir).filter(n => n.startsWith('nitegr-')).entries()) {
+    const file = path.join(dir, name), dia = backupDate(name).slice(0, 10);
+    const fica = i < KEEP_BACKUPS || (dia > limite && !dias.has(dia)); // do mais novo para o mais antigo: o primeiro do dia é o mais novo dele
+    dias.add(dia);
     try {
-      total += fs.statSync(file).size;
+      const { size } = fs.statSync(file);
+      if (!fica || (kept >= 5 && total + size > MAX_BACKUP_BYTES)) { fs.unlinkSync(file); continue; }
+      total += size;
       kept++;
-      if (kept > KEEP_BACKUPS || (kept > 5 && total > MAX_BACKUP_BYTES)) fs.unlinkSync(file);
     } catch { /* arquivo em uso: tenta no próximo */ }
   }
 }
@@ -265,6 +271,9 @@ function migrateLegacy(driver) {
     + 'Nada foi apagado. Feche o app antigo e tente de novo, ou defina NITEGR_IGNORAR_BANCO_ANTIGO=1 para começar um banco novo.');
 }
 
+// O erro é do conteúdo do arquivo? 11 e 26 são SQLITE_CORRUPT e SQLITE_NOTADB; o better-sqlite3 dá o nome por extenso.
+const estragou = (e) => !!e.danificado || [11, 26].includes(e.errcode & 255) || /^SQLITE_(CORRUPT|NOTADB)/.test(String(e.code));
+
 // ======================================================================
 function openDatabase() {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
@@ -278,12 +287,14 @@ function openDatabase() {
     conn = driver.open(DB_PATH);
     conn.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 4000;');
     const r = conn.prepare('PRAGMA quick_check').get();
-    if (r && Object.values(r)[0] !== 'ok') throw new Error('arquivo danificado');
+    if (r && Object.values(r)[0] !== 'ok') throw Object.assign(new Error('arquivo danificado'), { danificado: true });
   };
   try {
     tryOpen();
   } catch (err) {
     try { conn && conn.close(); } catch {}
+    // disco cheio, arquivo preso ou sem permissão passa sozinho: só dano de verdade troca o banco pelo backup
+    if (!estragou(err)) throw new Error(`Não foi possível abrir o banco ${DB_PATH}: ${err.message}. Nada foi alterado.`);
     const bad = DB_PATH + '.danificado-' + Date.now();
     try { fs.renameSync(DB_PATH, bad); } catch (e) {
       // arquivo preso por outro programa não é banco danificado: não troca nada
@@ -304,10 +315,17 @@ function openDatabase() {
         console.error(`[banco] O backup ${name} (${path.basename(dir)}) também está inválido. Tentando o anterior.`);
         continue;
       }
-      try { fs.copyFileSync(src, DB_PATH); restored = `${path.basename(dir)}/${name}`; break; } catch (e) { console.error(`[banco] Não deu para restaurar ${name}: ${e.message}`); }
+      const novo = DB_PATH + '.restaurando'; // copia ao lado e só depois troca: uma queda no meio não deixa meio banco
+      try { fs.copyFileSync(src, novo); fs.renameSync(novo, DB_PATH); restored = `${path.basename(dir)}/${name}`; break; } catch (e) { console.error(`[banco] Não deu para restaurar ${name}: ${e.message}`); }
     }
     if (restored) console.error(`[banco] Restaurado o backup ${restored}.`);
-    else console.error('[banco] Nenhum backup válido encontrado — o servidor vai começar com um banco vazio.');
+    else if (env('COMECAR_VAZIO') === '1') console.error('[banco] Nenhum backup válido encontrado — o servidor vai começar com um banco vazio.');
+    else {
+      dropFiles(DB_PATH + '.restaurando');
+      for (const ext of ['', '-wal', '-shm']) try { fs.renameSync(bad + ext, DB_PATH + ext); } catch {}
+      throw new Error(`O banco ${DB_PATH} está danificado (${err.message}) e nenhum backup serviu. Nada foi apagado. `
+        + 'Coloque um backup bom no lugar dele, ou defina NITEGR_COMECAR_VAZIO=1 para começar um banco vazio (o danificado fica guardado ao lado).');
+    }
     tryOpen();
   }
   return { conn, driver: driver.name, openDb: driver.open };
@@ -327,6 +345,16 @@ function openLoose(file) {
   return { conn, driver: driver.name, openDb: driver.open };
 }
 
+// Cria as tabelas e colunas que faltam: o arquivo pode ser de uma versão anterior.
+function prepararTabelas(conn, tables) {
+  for (const t of tables) {
+    const extra = Object.entries(t.cols).map(([c, type]) => `, ${c} ${type}`).join('');
+    conn.exec(`CREATE TABLE IF NOT EXISTS ${t.name} (chave TEXT PRIMARY KEY, pos INTEGER NOT NULL DEFAULT 0${extra}, dados TEXT NOT NULL)`);
+    const have = new Set(conn.prepare(`PRAGMA table_info(${t.name})`).all().map(r => r.name));
+    for (const [c, type] of Object.entries(t.cols)) if (!have.has(c)) conn.exec(`ALTER TABLE ${t.name} ADD COLUMN ${c} ${type}`);
+  }
+}
+
 // Põe num arquivo de banco as mudanças que o cofre guardou depois da foto. Devolve quantas contas ficaram.
 function aplicarDiario(file, linhas) {
   const driver = loadDriver();
@@ -334,8 +362,9 @@ function aplicarDiario(file, linhas) {
   if (!verifyDbFile(driver.open, file)) throw new Error('arquivo danificado');
   const conn = driver.open(file);
   try {
-    const feito = {};
-    for (const t of buildTables({ isAdmin: () => false, isBanned: () => false })) {
+    const feito = {}, puladas = new Map(), tables = buildTables({ isAdmin: () => false, isBanned: () => false });
+    prepararTabelas(conn, tables);
+    for (const t of tables) {
       const cols = ['chave', 'pos', ...Object.keys(t.cols), 'dados'];
       feito[t.name] = {
         n: cols.length,
@@ -346,10 +375,12 @@ function aplicarDiario(file, linhas) {
     conn.exec('BEGIN IMMEDIATE');
     for (const [tabela, chave, valores] of linhas) {
       const f = feito[tabela];
-      if (!f || (valores && valores.length !== f.n - 1)) throw new Error('mudança desconhecida em ' + tabela);
+      if (!f) { puladas.set(tabela, (puladas.get(tabela) || 0) + 1); continue; } // tabela de uma versão mais nova
+      if (valores && valores.length !== f.n - 1) throw new Error('mudança desconhecida em ' + tabela);
       if (valores) f.poe.run(chave, ...valores); else f.tira.run(chave);
     }
     conn.exec('COMMIT');
+    for (const [tabela, n] of puladas) console.warn(`[banco] ${n} mudança(s) da tabela ${tabela} ficaram de fora: esta versão não a conhece.`);
     if (Object.values(conn.prepare('PRAGMA quick_check').get())[0] !== 'ok') throw new Error('arquivo danificado');
     return conn.prepare('SELECT COUNT(*) AS n FROM usuarios').get().n;
   } finally { conn.close(); }
@@ -362,13 +393,7 @@ function createPersistence(ctx, looseFile = null) {
   const { conn, driver, openDb } = opened;
   const tables = buildTables(ctx);
 
-  // cria/atualiza tabelas
-  for (const t of tables) {
-    const extra = Object.entries(t.cols).map(([c, type]) => `, ${c} ${type}`).join('');
-    conn.exec(`CREATE TABLE IF NOT EXISTS ${t.name} (chave TEXT PRIMARY KEY, pos INTEGER NOT NULL DEFAULT 0${extra}, dados TEXT NOT NULL)`);
-    const have = new Set(conn.prepare(`PRAGMA table_info(${t.name})`).all().map(r => r.name));
-    for (const [c, type] of Object.entries(t.cols)) if (!have.has(c)) conn.exec(`ALTER TABLE ${t.name} ADD COLUMN ${c} ${type}`);
-  }
+  prepararTabelas(conn, tables);
   if (conn.prepare('PRAGMA user_version').get().user_version < VERSAO_ESQUEMA) conn.exec(`PRAGMA user_version = ${VERSAO_ESQUEMA}`);
   try { dropSearchIndex(conn); }
   catch (e) { console.error('[banco] Não deu para remover o índice de busca antigo:', e.message); }
@@ -399,7 +424,7 @@ function createPersistence(ctx, looseFile = null) {
 
   // ---------- leitura ----------
   function load() {
-    const db = { meta: {}, users: {}, sessions: {}, messages: {}, uploads: {}, servers: [], groups: [], reports: [], platformBans: [], adminLog: [], shopItems: [], flags: [], tickets: [], ideias: [] };
+    const db = { meta: {}, users: {}, sessions: {}, messages: {}, uploads: {}, servers: [], groups: [], reports: [], platformBans: [], adminLog: [], shopItems: [], flags: [], tickets: [], ideias: [], temas: [] };
     const edits = [];
     for (const t of tables) {
       const cache = written.get(t.name);
@@ -675,7 +700,8 @@ function applyUserColumns(u, cols, grTiers) {
   const vital = Number(cols.gr_vitalicio) === 1;
   const exp = parseDate(cols.gr_expira_em);
   if (!wantGr && active) { u.gr = { tier: 'none', expiresAt: 0, lifetime: false }; changed = true; }
-  else if (wantGr) {
+  // data que já passou não vira nada aqui: o relógio do servidor encerra o plano e avisa a pessoa
+  else if (wantGr && (vital || !(exp > 0 && exp <= Date.now()))) {
     // gr = 1 sem data válida vira vitalício
     const next = !vital && exp > Date.now() ? { tier: plano, lifetime: false, expiresAt: exp } : { tier: plano, lifetime: true, expiresAt: 0 };
     if (next.tier !== u.gr?.tier || next.lifetime !== !!u.gr?.lifetime || (!next.lifetime && Math.abs((u.gr?.expiresAt || 0) - next.expiresAt) > 60000)) {
