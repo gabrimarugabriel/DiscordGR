@@ -1757,6 +1757,7 @@ input[type=color].accent-custom { width: 52px; height: 34px; border-radius: var(
   .rail-grow { min-width: 0; margin: 0; background: none; }
   .rail-btn { min-width: 38px; padding: 0 9px; }
   .rail-sep { margin: 0 3px; }
+  #rail-musica { display: none; } /* em janela estreita as músicas abrem pela busca e pela mesa de sons */
   .sidebar { position: fixed; left: 0; top: calc(56px + env(safe-area-inset-top)); bottom: 0; z-index: 45; width: min(calc(100vw - 56px), 320px); padding-bottom: env(safe-area-inset-bottom); visibility: hidden; transform: translateX(-380px); transition: transform .22s var(--ease), visibility 0s .22s; }
   .app.sidebar-open .sidebar { visibility: visible; transform: none; transition: transform .22s var(--ease); }
   .app.sidebar-open::before { content: ""; position: fixed; inset: calc(56px + env(safe-area-inset-top)) 0 0; z-index: 44; background: rgba(6, 24, 21, .7); }
