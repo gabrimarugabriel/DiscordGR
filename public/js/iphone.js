@@ -43,10 +43,20 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     marcarAba();
     pintarRelogio();
   }
+  // Sair da conversa no meio de uma gravação solta o microfone e não envia nada. Se a pessoa já mandou enviar, segue.
+  function largarGravacao() {
+    const rec = chat.recorder;
+    if (!rec || rec.state === 'inactive') return;
+    rec.descartar = true;
+    rec.stop();
+    toast('Gravação descartada.');
+  }
+  const sairDaConversa = () => { if (html.dataset.tela === 'conversa') largarGravacao(); };
   // O canal é fechado na hora (senão mensagens novas dele contariam como lidas); a tela só é
   // redesenhada depois de sair de vista. Abrir outra conversa no meio cancela o redesenho.
   function voltar() {
     if (html.dataset.tela !== 'conversa') return;
+    largarGravacao();
     saveDraft(S.activeChannelId, $('#composer-input').value);
     trimCache(S.channelCache.get(S.activeChannelId), CACHE_TAIL);
     irPara('lista');
@@ -60,14 +70,16 @@ if (document.documentElement.classList.contains('iphone')) (() => {
 
   const abrirCanal = openChannel, inicio = goHome, desenhar = renderAll, trilho = renderRail, lateral = renderSidebar, topo = renderTopbar;
   openChannel = function (id, ...a) {
+    if (id !== S.activeChannelId) largarGravacao();
     if (channelContextInfo(id)) { fecharCall(); irPara('conversa'); }
     return abrirCanal(id, ...a);
   };
-  goHome = function (aba) { irPara(typeof aba === 'string' ? 'pagina' : 'lista'); return inicio(aba); };
+  goHome = function (aba) { sairDaConversa(); irPara(typeof aba === 'string' ? 'pagina' : 'lista'); return inicio(aba); };
   ACTIONS.home = () => { goHome(); irPara('pagina'); };
   // Tocar num servidor mostra os canais dele; nenhum canal é aberto (nem dado como lido) sozinho.
   openServer = function (id) {
     if (!S.servers.some(s => s.id === id)) return goHome();
+    sairDaConversa();
     fecharCall();
     irPara('lista');
     S.view = 'server';
@@ -78,7 +90,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     leaveChannelRoom();
     renderAll();
   };
-  const pagina = (abrir) => function (...a) { fecharCall(); irPara('pagina'); return abrir(...a); };
+  const pagina = (abrir) => function (...a) { sairDaConversa(); fecharCall(); irPara('pagina'); return abrir(...a); };
   openShop = pagina(openShop);
   openGR = pagina(openGR);
   openAdmin = pagina(openAdmin);
@@ -195,6 +207,11 @@ if (document.documentElement.classList.contains('iphone')) (() => {
   abas.addEventListener('click', (e) => {
     const aba = e.target.closest('[data-aba]')?.dataset.aba;
     if (!aba || !S.ready) return;
+    // tocar de novo na aba aberta volta ao começo da lista; com pedido de amizade esperando, vai para ele
+    if (e.target.closest('[data-aba]').classList.contains('ativa') && !(aba === 'amigos' && S.me.incoming?.length && S.homeTab !== 'pending')) {
+      const rola = html.dataset.tela === 'lista' ? $('#side-body') : $('.view:not(.hidden)');
+      if (rola?.scrollTop > 8) return rola.scrollTo({ top: 0, behavior: semMovimento.matches ? 'auto' : 'smooth' });
+    }
     if (aba === 'conversas') goHome();
     if (aba === 'amigos') {
       // o número na aba é de pedidos: o primeiro toque já mostra onde aceitar
@@ -304,8 +321,14 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     }, { passive: false });
     palco.addEventListener('touchend', () => { pinca = null; });
   };
-  // dentro do app o iPhone não tem avisos de página: a opção morta some das configurações
-  html.classList.toggle('sem-avisos', !('Notification' in window));
+  // em celular a página não consegue mostrar avisos do sistema: no lugar da opção morta, uma explicação
+  html.classList.add('sem-avisos');
+  const ajustesDeAviso = settingsNotifications;
+  settingsNotifications = function (box) {
+    ajustesDeAviso(box);
+    const linha = box.querySelector('.set-sec .switch-row');
+    if (linha) linha.outerHTML = '<p class="muted small">No celular os avisos tocam enquanto o NiteGR está aberto. Com ele fechado, o que chegou aparece quando você voltar.</p>';
+  };
   // fora da página o iPhone às vezes esquece de avisar que o arquivo foi escolhido
   pickFile = (accept = 'image/*') => new Promise((resolve) => {
     const inp = document.createElement('input');
@@ -342,7 +365,9 @@ if (document.documentElement.classList.contains('iphone')) (() => {
   const relogio = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600); return `${h ? h + ':' : ''}${String(Math.floor(s / 60) % 60).padStart(h ? 2 : 1, '0')}:${String(s % 60).padStart(2, '0')}`; };
   const gravar = toggleVoiceRecording;
   toggleVoiceRecording = async function () {
+    const canal = S.activeChannelId, havia = chat.recorder;
     await gravar();
+    if (!havia && chat.recorder && S.activeChannelId !== canal) return largarGravacao(); // saiu enquanto o aparelho pedia a permissão
     const rec = chat.recorder;
     if (!rec || $('.gravando')) return;
     const inicioGrav = Date.now(), el = document.createElement('div');
@@ -531,7 +556,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
       else if (topo && janela.dismissable) { g.modo = 'fechar'; g.alvo = janela.el; }
       return;
     }
-    if (!app.contains(el) || el.closest('.abas, .barra-call')) return;
+    if (!app.contains(el) || el.closest('.abas, .barra-call, .tocador')) return;
     if (html.classList.contains('call-aberta')) {
       if (noTopo(el, call)) { g.modo = 'fechar'; g.alvo = call; }
     } else if (html.dataset.tela === 'conversa') {
@@ -630,9 +655,14 @@ if (document.documentElement.classList.contains('iphone')) (() => {
   caixa.addEventListener('scroll', () => { noFim = caixa.scrollHeight - caixa.scrollTop - caixa.clientHeight < 90; }, { passive: true });
   // teclado, resposta, anexo ou texto de várias linhas encolhem a conversa: quem lia o fim continua no fim
   new ResizeObserver(() => { if (noFim && !caixa.querySelector('.sup-pagina')) caixa.scrollTop = caixa.scrollHeight; }).observe(caixa);
+  // No app do Android a página inteira encolhe com o teclado: a comparação é com a maior altura já vista nesta largura.
+  const android = /Android/.test(navigator.userAgent), cheia = {};
+  const digitando = () => !!document.activeElement?.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), textarea, [contenteditable=true]');
   const medir = () => {
     if (vv.scale > 1.02) return;
-    const aberto = Math.max(html.clientHeight, window.innerHeight) - vv.height > 120;
+    const larg = window.innerWidth, base = Math.max(html.clientHeight, window.innerHeight);
+    cheia[larg] = Math.max(cheia[larg] || 0, base);
+    const aberto = (android && digitando() ? cheia[larg] : base) - vv.height > 120;
     html.classList.toggle('teclado', aberto);
     // com o teclado fechado vale a tela toda: o iPhone às vezes demora a zerar estes números
     if (aberto) {
@@ -645,6 +675,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     }
   };
   if (vv) { vv.addEventListener('resize', medir); vv.addEventListener('scroll', medir); medir(); }
+  if (vv && android) for (const nome of ['focusin', 'focusout']) document.addEventListener(nome, () => setTimeout(medir, 60));
 
   // ---------- relógio e bateria legíveis sobre o que estiver no topo da tela ----------
   let corDoRelogio = '';
@@ -671,7 +702,14 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     const fecharUma = () => {
       if ($('#tela-cheia')) return fecharTelaCheia(), true;
       if ($('#menu, .menu, .popover')) return closeMenu(), closePop(), true;
-      if (modalStack.length) return modalStack.at(-1).close(), true;
+      const janela = modalStack.at(-1);
+      if (janela) {
+        const volta = janela.el.querySelector('.settings-layout:not(.so-lista) .set-topo .painel-volta');
+        if (volta?.getClientRects().length) volta.click(); // do assunto para a lista de ajustes
+        else if (janela.dismissable) janela.close();
+        else toast('Use os botões desta janela para continuar.');
+        return true;
+      }
       if ($('#chamada')) return minimizarChamada(), true;
       if (html.classList.contains('call-aberta')) return fecharCall(), true;
       if (S.panel) return fecharPainel(), true;
@@ -679,7 +717,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
       if (html.dataset.tela === 'pagina') return abas.querySelector('[data-aba="conversas"]').click(), true;
       return false;
     };
-    window.addEventListener('popstate', () => { if (fecharUma()) guardar(); }); // nada aberto: o próximo sai do app
+    window.addEventListener('popstate', () => { if (fecharUma()) return guardar(); if (S.ready) toast('Volte de novo para sair.'); });
     document.addEventListener('touchend', guardar, { passive: true });
   }
 

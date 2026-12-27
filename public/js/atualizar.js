@@ -25,10 +25,7 @@ function atualizarApp() {
     appShell.update();
     return desenharAtualizacao();
   }
-  if (appInstalado.tipo === 'android') {
-    abrirDownload(novo.url);
-    return toast('Quando o download terminar, toque no arquivo para instalar por cima. Sua conta continua no app.');
-  }
+  if (appInstalado.tipo === 'android') return avisoSemDownload(S.serverUrl + novo.url);
   openModal({
     title: 'Atualizar no iPhone', size: 'sm',
     body: '<p>A Apple não deixa este tipo de app se instalar sozinho. Baixe o arquivo novo em um computador e instale pelo Sideloadly por cima do atual, com o mesmo Apple ID. Sua conta continua no app.</p>',

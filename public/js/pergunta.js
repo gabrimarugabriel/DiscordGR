@@ -56,8 +56,11 @@ function desenharPergunta(escrevendo = false) {
   const d = pergunta.dados, campo = box.querySelector('#pergunta-texto'), ativo = document.activeElement === campo;
   if (campo && !escrevendo && d.minha && box.dataset.troca) return; // está trocando a resposta: um amigo responder não pode apagar o que foi digitado
   if (campo) pergunta.rascunho = campo.value;
+  // chegou resposta de amigo enquanto a pessoa escreve: trocar o campo levaria o cursor para o começo
+  if (campo && !escrevendo && !d.minha && box.dataset.dia === String(d.dia)) return;
   const forma = !d.minha || escrevendo;
   box.dataset.troca = escrevendo ? '1' : '';
+  box.dataset.dia = d.dia;
   box.innerHTML = `<h3 class="pergunta-titulo">${esc(perguntaDeHoje())}</h3>
     ${forma ? `<form><label class="field"><span>Sua resposta</span><input id="pergunta-texto" maxlength="140" autocomplete="off" value="${esc(escrevendo ? d.minha : pergunta.rascunho)}" /></label>
       <p class="muted small pergunta-nota">Só seus amigos veem. Responda para ver o que eles disseram. Amanhã tem outra.</p>
@@ -72,7 +75,7 @@ function desenharPergunta(escrevendo = false) {
   de('[data-ver]', (b) => { const r = b.getBoundingClientRect(); pergunta.modal.close(); openProfilePopover(b.dataset.ver, r); });
   const form = box.querySelector('form'), novo = box.querySelector('#pergunta-texto');
   if (!form) return;
-  if (escrevendo || ativo || !campo) novo.focus();
+  if (escrevendo || ativo || !campo) { novo.focus(); novo.setSelectionRange(novo.value.length, novo.value.length); }
   form.onsubmit = async (e) => {
     e.preventDefault();
     const b = form.querySelector('[type=submit]');

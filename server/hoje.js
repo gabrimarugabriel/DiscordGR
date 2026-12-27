@@ -57,12 +57,13 @@ module.exports = function criarHoje({ db, now, online, nomeDoPlano, emitir }) {
     return { abertas: abertas.length, topo: abertas.reduce((a, i) => (!a || i.votos.length > a.votos.length ? i : a), null)?.titulo || '' };
   }
 
-  function resumo() {
+  // naoVer: quem é alvo de uma denúncia não vê quem denunciou
+  function resumo(naoVer = null) {
     return {
       pendencias: pendencias(),
       pedidos: antigos(pedidos(), 'updatedAt').map(t => ({ id: t.id, kind: t.kind, title: t.title, uid: t.uid, name: t.uid ? nome(t.uid) : null, createdAt: t.createdAt })),
       pix: antigos(pix(), 'paidAt').map(o => ({ id: o.id, uid: o.uid, name: nome(o.uid), amount: o.amount, plano: nomeDoPlano(o.tier), txid: o.txid, paidAt: o.paidAt })),
-      denuncias: antigos(denuncias()).map(r => ({
+      denuncias: antigos(denuncias().filter(r => r.targetId !== naoVer)).map(r => ({
         id: r.id, targetId: r.targetId, targetName: nome(r.targetId), reporterId: r.reporterId, reporterName: nome(r.reporterId),
         category: r.category, reason: r.reason, messageContent: r.messageContent, createdAt: r.createdAt,
         abertas: db.reports.filter(x => x.targetId === r.targetId && x.id !== r.id).length, antes: historico(r.targetId)

@@ -8,14 +8,26 @@ const BOTS_PRONTOS = {
   sorteio: ['Sorteio', 'ticket', 'Abre um sorteio no canal. Quem reage participa, e o bot escolhe quem ganhou.']
 };
 const BOTS_COM_AJUSTE = ['recepcao', 'xerife', 'niveis', 'sorteio'];
-const botsTela = { serverId: null, dados: null, em: 0 };
+// comando, uso e texto: cópia de COMANDOS em server/bots.js
+const COMANDOS_DOS_BOTS = {
+  diversao: [
+    ['dado', '[lados]', 'Joga um dado. Aceita 20 ou 2d6'], ['moeda', '', 'Cara ou coroa'], ['escolher', 'pizza, lanche', 'Escolhe uma das opções'],
+    ['8ball', 'pergunta', 'A bola mágica responde'], ['ppt', 'pedra', 'Pedra, papel ou tesoura'], ['piada', '', 'Conta uma piada'],
+    ['amor', '@alguém', 'Mede o amor entre duas pessoas'], ['numero', '1 100', 'Tira um número entre dois']],
+  lembretes: [['lembrar', '10m tirar o bolo', 'Lembra você na hora certa'], ['lembretes', '', 'Mostra os seus lembretes'], ['cancelar', '1', 'Cancela um lembrete seu']],
+  niveis: [['nivel', '[@alguém]', 'Mostra o nível e os pontos'], ['ranking', '', 'As dez pessoas com mais pontos']],
+  sorteio: [['sortear', '10m prêmio', 'Abre um sorteio no canal'], ['encerrar', '', 'Encerra agora o sorteio do canal'], ['resortear', '', 'Tira outro nome no último sorteio do canal']]
+};
+const botsTela = { serverId: null, dados: null, em: 0, erro: '' };
 
 // no servidor da comunidade só a equipe liga bots
 const podeMexerNosBots = (srv) => (srv.id === 'srv-geral' ? !!S.me.isPlatformAdmin : canI('MANAGE_SERVER', srv));
 
-async function pedirBots(evento, dados = {}, { aviso = '' } = {}) {
-  const serverId = botsTela.serverId, r = await rpc(evento, { serverId, ...dados });
+async function pedirBots(evento, dados = {}, { aviso = '', silent = false } = {}) {
+  const serverId = botsTela.serverId, r = await rpc(evento, { serverId, ...dados }, { silent });
+  if (!r.ok && evento === 'bots:ver' && botsTela.serverId === serverId) Object.assign(botsTela, { erro: r.error || 'erro', em: Date.now() });
   if (r.ok && botsTela.serverId === serverId) {
+    botsTela.erro = '';
     botsTela.dados = r;
     botsTela.em = Date.now();
     comandosDosBots.delete(serverId);
@@ -25,10 +37,36 @@ async function pedirBots(evento, dados = {}, { aviso = '' } = {}) {
   return r;
 }
 
-function ssBots(box, srv) {
-  if (botsTela.serverId !== srv.id) Object.assign(botsTela, { serverId: srv.id, dados: null, em: 0 });
-  if (Date.now() - botsTela.em > 5000) { botsTela.em = Date.now(); pedirBots('bots:ver'); }
+// O que o bot ligado está fazendo agora, embaixo da descrição.
+function estadoDoBot(k, d, srv) {
+  if (!d.bots[k].ligado) return '';
+  const conta = (n, um, varios) => (n > 0 ? (n === 1 ? um : `${n} ${varios}`) : '');
+  if (k === 'recepcao') {
+    const canal = srv.channels.find(c => c.id === d.bots.recepcao.canal && c.type === 'text' && !c.isPrivate);
+    return canal ? `<small class="muted">Fala em <b data-nt>#${esc(canal.name)}</b></small>` : '<small style="color:var(--danger)">Escolha outro canal</small>';
+  }
+  const texto = { lembretes: () => conta(d.numeros.lembretes, '1 lembrete marcado', 'lembretes marcados'), sorteio: () => conta(d.numeros.sorteios, '1 sorteio aberto', 'sorteios abertos'), niveis: () => conta(d.numeros.pessoas, '1 pessoa com pontos', 'pessoas com pontos') }[k]?.();
+  return texto ? `<small class="muted">${texto}</small>` : '';
+}
+
+function comandosDoBotDialog(k) {
   const d = botsTela.dados;
+  openModal({
+    title: BOTS_PRONTOS[k][0], size: 'sm',
+    body: `${COMANDOS_DOS_BOTS[k].map(([cmd, uso, faz]) => `<p style="margin-bottom:10px"><b class="bot-ex" data-nt>${esc(d.prefixo + cmd + (uso ? ' ' + uso : ''))}</b><br><small class="muted">${faz}</small></p>`).join('')}<p class="muted small">Funciona nos canais de texto abertos.</p>`,
+    actions: d.bots[k].ligado ? [] : [{ label: 'Ligar este bot', kind: 'primary', fn: async () => (await pedirBots('bots:ligar', { bot: k, ligado: true })).ok }]
+  });
+}
+
+function ssBots(box, srv) {
+  if (botsTela.serverId !== srv.id) Object.assign(botsTela, { serverId: srv.id, dados: null, em: 0, erro: '' });
+  const d = botsTela.dados;
+  if (!d && botsTela.erro) {
+    box.innerHTML = '<h2>Bots</h2><p class="muted">Não deu para carregar os bots.</p><button class="btn" id="bots-de-novo">Tentar de novo</button>';
+    $('#bots-de-novo', box).onclick = () => { Object.assign(botsTela, { em: 0, erro: '' }); drawServerSettings(); };
+    return;
+  }
+  if (Date.now() - botsTela.em > 5000) { botsTela.em = Date.now(); pedirBots('bots:ver', {}, { silent: !d }); }
   if (!d) { box.innerHTML = `<h2>Bots</h2><div class="msg-loading">${icon('loader-circle', 22, 'spin')}</div>`; return; }
   const p = d.prefixo, prog = d.bots.programador;
   const chave = (ligado, nome, attr) => `<input type="checkbox" class="switch" ${attr} ${ligado ? 'checked' : ''} aria-label="${esc(nome)}" />`;
@@ -36,8 +74,8 @@ function ssBots(box, srv) {
     <p class="muted bots-intro">Ajudantes que trabalham sozinhos neste servidor. Ligue os que quiser. Eles só falam em canais de texto abertos.</p>
     <div class="bots-grade">${Object.entries(BOTS_PRONTOS).map(([k, [nome, ic, desc]]) => `<article class="bot-cartao ${d.bots[k].ligado ? 'ligado' : ''}">
         <header><span class="bot-icone">${icon(ic, 24)}</span>${chave(d.bots[k].ligado, nome, `data-bot-ligar="${k}"`)}</header>
-        <b>${nome}</b><p class="muted">${desc}</p>
-        ${BOTS_COM_AJUSTE.includes(k) ? `<button class="btn sm" data-bot-ajustar="${k}">${icon('sliders-horizontal', 15)} Configurar</button>` : ''}
+        <b>${nome}</b><p class="muted">${desc}</p>${estadoDoBot(k, d, srv)}
+        <div class="row wrap" style="column-gap:8px">${BOTS_COM_AJUSTE.includes(k) ? `<button class="btn sm" data-bot-ajustar="${k}">${icon('sliders-horizontal', 15)} Configurar</button>` : ''}${COMANDOS_DOS_BOTS[k] ? `<button class="btn sm" data-bot-comandos="${k}">Ver comandos</button>` : ''}</div>
       </article>`).join('')}</div>
     <section class="set-sec"><div class="row between"><div><h3>Seus bots</h3><p class="muted">Crie um bot com nome, ícone e respostas suas. Não precisa programar.</p></div>
       ${d.meus.length < d.limites.meus ? `<button class="btn sm primary" id="bot-criar">${icon('plus', 15)} Criar bot</button>` : ''}</div>
@@ -54,18 +92,48 @@ function ssBots(box, srv) {
       <button class="btn" id="bot-chave">${icon('key-round', 16)} ${prog.temToken ? 'Trocar a chave' : 'Criar a chave'}</button>
     </section>`;
 
-  box.querySelectorAll('[data-bot-ligar]').forEach(i => i.onchange = () => pedirBots('bots:ligar', { bot: i.dataset.botLigar, ligado: i.checked }));
+  box.querySelectorAll('[data-bot-ligar]').forEach(i => i.onchange = async () => {
+    const bot = i.dataset.botLigar, ligado = i.checked, n = ligado ? 0 : { lembretes: d.numeros.lembretes, sorteio: d.numeros.sorteios }[bot];
+    if (n > 0 && !await confirmDialog(bot === 'sorteio' ? 'Desligar o Sorteio' : 'Desligar os Lembretes',
+      bot === 'sorteio' ? 'Os sorteios abertos param até o bot ser ligado de novo. O que já tiver acabado sai quando ele voltar.' : 'Os lembretes marcados param até o bot ser ligado de novo. Os atrasados saem quando ele voltar.',
+      { ok: 'Desligar', danger: true })) { i.checked = true; return; }
+    pedirBots('bots:ligar', { bot, ligado });
+  });
+  box.querySelectorAll('[data-bot-comandos]').forEach(b => b.onclick = () => comandosDoBotDialog(b.dataset.botComandos));
   box.querySelectorAll('[data-bot-ajustar]').forEach(b => b.onclick = () => ajustarBot(srv, b.dataset.botAjustar));
   const meu = (id) => d.meus.find(m => m.id === id);
-  box.querySelectorAll('[data-meu-ligar]').forEach(i => i.onchange = () => pedirBots('bots:salvar-meu', { ...meu(i.dataset.meuLigar), ligado: i.checked }));
-  box.querySelectorAll('[data-bot-editar]').forEach(b => b.onclick = () => meuBotDialog(srv, meu(b.dataset.botEditar)));
+  // o pedido leva a ficha inteira: busca a de agora, para não desfazer o que outra pessoa mudou
+  const redesenhar = () => { if (srvSettings?.tab === 'bots' && srvSettings.serverId === srv.id) drawServerSettings(); };
+  const meuAgora = async (id) => {
+    const r = await rpc('bots:ver', { serverId: srv.id });
+    if (!r.ok || botsTela.serverId !== srv.id) return null;
+    Object.assign(botsTela, { dados: r, em: Date.now() });
+    return r.meus.find(m => m.id === id) || null;
+  };
+  box.querySelectorAll('[data-meu-ligar]').forEach(i => {
+    let indo = false;
+    i.onclick = (e) => { if (indo) e.preventDefault(); }; // desativar a chave tiraria o foco do teclado
+    i.onchange = async () => {
+      const ligado = i.checked;
+      indo = true;
+      const m = await meuAgora(i.dataset.meuLigar);
+      if (m) return pedirBots('bots:salvar-meu', { ...m, ligado });
+      redesenhar();
+    };
+  });
+  box.querySelectorAll('[data-bot-editar]').forEach(b => b.onclick = async () => {
+    const m = await meuAgora(b.dataset.botEditar);
+    if (!srvSettings) return;
+    redesenhar();
+    if (m) meuBotDialog(srv, m);
+  });
   box.querySelectorAll('[data-bot-apagar]').forEach(b => b.onclick = async () => {
     const m = meu(b.dataset.botApagar);
     if (await confirmDialog('Apagar bot', `Apagar "${m.nome}" e os comandos dele?`, { ok: 'Apagar', danger: true })) pedirBots('bots:apagar-meu', { id: m.id }, { aviso: 'Bot apagado.' });
   });
   const criar = $('#bot-criar', box);
   if (criar) criar.onclick = () => meuBotDialog(srv, null);
-  const prefixo = $('#bot-prefixo', box), salvarPrefixo = () => { prefixo.blur(); pedirBots('bots:prefixo', { prefixo: prefixo.value.trim() }, { aviso: 'Começo dos comandos salvo.' }); };
+  const prefixo = $('#bot-prefixo', box), salvarPrefixo = async () => { prefixo.blur(); if ((await pedirBots('bots:prefixo', { prefixo: prefixo.value.trim() }, { aviso: 'Começo dos comandos salvo.' })).ok) mostrarSalvo(srv.id, 'bots'); };
   $('#bot-prefixo-ok', box).onclick = salvarPrefixo;
   prefixo.onkeydown = (e) => { if (e.key === 'Enter') salvarPrefixo(); };
   $('#bot-chave', box).onclick = async () => {
@@ -85,7 +153,7 @@ bot.on('messageCreate', ({ channelId, author, content }) => {
   if (content === '!oi') bot.emit('message:send', { channelId, content: 'Oi, ' + author });
 });`;
   openModal({
-    title: 'Chave do bot', size: 'md',
+    title: 'Chave do bot', size: 'md', dismissable: false, // a chave aparece uma vez só
     body: `<p class="muted">Copie agora. Por segurança, ela não aparece de novo. Quem tiver esta chave fala como bot neste servidor.</p>
       <div class="link-row"><input id="bot-token" readonly data-nt value="${esc(token)}" aria-label="Chave do bot" /><button class="btn primary" id="bot-token-copiar">${icon('copy', 16)} Copiar</button></div>
       <h3 class="bot-ex-titulo">Exemplo em Node.js</h3><pre class="bot-codigo" data-nt>${esc(exemplo)}</pre>`,
@@ -148,12 +216,23 @@ function ajustarBot(srv, bot) {
 // ---------- bot próprio ----------
 function meuBotDialog(srv, atual) {
   const { prefixo, icones, limites } = botsTela.dados;
-  let icone = atual?.icone || 'bot';
+  let icone = atual?.icone || 'bot', inicio = '';
+  // tudo o que está escrito na janela, para saber se há algo a perder
+  const retrato = (m) => JSON.stringify([m.el.querySelector('#mb-nome').value, icone, ...$$('.bot-comando', m.el).map(l => [l.querySelector('[data-gatilho]').value, l.querySelector('[data-resposta]').value])]);
+  const gatilhoDe = (v) => semAcento(v).trim().replace(/^[^\w]+/, ''); // como o servidor guarda
+  const marcar = (campo, motivo) => {
+    campo.setAttribute('aria-invalid', 'true');
+    campo.style.borderColor = 'var(--danger)';
+    campo.scrollIntoView({ block: 'center' });
+    campo.focus({ preventScroll: true });
+    if (motivo) toast(motivo, 'error');
+    return false;
+  };
   const linhaHtml = (c = { gatilho: '', resposta: '' }) => `<div class="bot-comando"><div class="bot-gatilho"><span data-nt>${esc(prefixo)}</span><input data-gatilho maxlength="24" value="${esc(c.gatilho)}" placeholder="regras" aria-label="Comando" autocomplete="off" autocapitalize="off" spellcheck="false" /></div>
     <textarea data-resposta rows="2" maxlength="1000" placeholder="O que o bot responde" aria-label="Resposta">${esc(c.resposta)}</textarea>
     <button type="button" class="ghost-icon" data-tirar title="Tirar comando">${icon('x', 16)}</button></div>`;
   openModal({
-    title: atual ? 'Editar bot' : 'Criar bot', size: 'md',
+    title: atual ? 'Editar bot' : 'Criar bot', size: 'md', dismissable: false,
     body: `<div class="bot-previa"><span class="bot-icone" id="mb-icone">${icon(icone, 24)}</span><label class="field grow"><span>Nome</span><input id="mb-nome" maxlength="24" value="${esc(atual?.nome || '')}" placeholder="Garçom" autocomplete="off" /></label></div>
       <div class="field"><span>Ícone</span><div class="bot-icones">${icones.map(i => `<button type="button" class="ghost-icon ${i === icone ? 'escolhido' : ''}" data-ic="${esc(i)}" aria-label="Ícone ${esc(i)}" aria-pressed="${i === icone}">${icon(i, 20)}</button>`).join('')}</div></div>
       <div class="field"><span>Comandos</span><div id="mb-comandos">${(atual?.comandos || [undefined]).map(linhaHtml).join('')}</div>
@@ -164,16 +243,29 @@ function meuBotDialog(srv, atual) {
       const contar = () => { mais.classList.toggle('hidden', lista.children.length >= limites.comandos); };
       mais.onclick = () => { lista.insertAdjacentHTML('beforeend', linhaHtml()); lista.lastElementChild.querySelector('input').focus(); contar(); };
       lista.onclick = (e) => { const b = e.target.closest('[data-tirar]'); if (!b) return; b.closest('.bot-comando').remove(); if (!lista.children.length) lista.innerHTML = linhaHtml(); contar(); };
+      lista.oninput = (e) => { e.target.removeAttribute('aria-invalid'); e.target.style.borderColor = ''; };
       m.el.querySelectorAll('[data-ic]').forEach(b => b.onclick = () => {
         icone = b.dataset.ic;
         m.el.querySelectorAll('[data-ic]').forEach(x => { x.classList.toggle('escolhido', x === b); x.setAttribute('aria-pressed', x === b); });
         m.el.querySelector('#mb-icone').innerHTML = icon(icone, 24);
       });
       contar();
+      inicio = retrato(m);
     },
-    actions: [{ label: 'Cancelar' }, { label: atual ? 'Salvar' : 'Criar bot', kind: 'primary', fn: async (m) => {
-      const comandos = $$('.bot-comando', m.el).map(l => ({ gatilho: l.querySelector('[data-gatilho]').value, resposta: l.querySelector('[data-resposta]').value })).filter(c => c.gatilho.trim() || c.resposta.trim());
-      return (await pedirBots('bots:salvar-meu', { id: atual?.id, nome: m.el.querySelector('#mb-nome').value, icone, ligado: atual?.ligado, comandos }, { aviso: atual ? 'Bot salvo.' : 'Bot criado. Já pode testar no canal.' })).ok;
+    actions: [{ label: 'Cancelar', fn: async (m) => retrato(m) === inicio || confirmDialog('Descartar mudanças', 'O que você escreveu neste bot vai se perder.', { ok: 'Descartar', danger: true }) }, { label: atual ? 'Salvar' : 'Criar bot', kind: 'primary', fn: async (m) => {
+      const linhas = $$('.bot-comando', m.el).map(l => ({ comando: l.querySelector('[data-gatilho]'), resposta: l.querySelector('[data-resposta]') })).filter(l => l.comando.value.trim() || l.resposta.value.trim());
+      const usados = new Set();
+      for (const l of linhas) {
+        const g = gatilhoDe(l.comando.value);
+        if (!g) return marcar(l.comando, 'Escreva o comando desta resposta.');
+        if (!l.resposta.value.trim()) return marcar(l.resposta, 'Escreva a resposta de cada comando.');
+        if (usados.has(g)) return marcar(l.comando, `O comando ${g} já existe.`);
+        usados.add(g);
+      }
+      const comandos = linhas.map(l => ({ gatilho: l.comando.value, resposta: l.resposta.value }));
+      const r = await pedirBots('bots:salvar-meu', { id: atual?.id, nome: m.el.querySelector('#mb-nome').value, icone, ligado: atual?.ligado, comandos }, { aviso: atual ? 'Bot salvo.' : 'Bot criado. Já pode testar no canal.' });
+      const repetido = !r.ok && /^O comando (\S+) já existe\.$/.exec(r.error || '')?.[1], onde = repetido && linhas.find(l => gatilhoDe(l.comando.value) === repetido);
+      return onde ? marcar(onde.comando) : r.ok;
     } }]
   });
 }
@@ -182,7 +274,7 @@ function meuBotDialog(srv, atual) {
 const comandosDosBots = new Map(); // servidor -> { em, prefixo, comandos }
 function sugestoesDeBots(antes) {
   const info = channelContextInfo();
-  if (info?.kind !== 'server' || !/^[!?.$%&+=~;:,-]\S*$/.test(antes)) return [];
+  if (info?.kind !== 'server' || info.ch?.type !== 'text' || info.ch.isPrivate || !/^[!?.$%&+=~;:,-]\S*$/.test(antes)) return [];
   const id = info.srv.id, sei = comandosDosBots.get(id);
   if (!sei || Date.now() - sei.em > 60000) {
     comandosDosBots.set(id, { prefixo: '!', comandos: [], ...sei, em: Date.now() });

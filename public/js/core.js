@@ -1,6 +1,10 @@
 // Núcleo do cliente: estado, conexão, utilitários de interface.
 // A interface é servida pelo próprio servidor; o endereço dele é o da página.
 
+// A versão com que esta página foi servida ("?v=" dos arquivos). Quem abre o app no meio de uma publicação fica
+// com a interface antiga, e a versão que o servidor informa ao entrar já é a nova.
+const versaoDaPagina = (document.currentScript?.src.split('?v=')[1] || '').match(/^[0-9a-f]{10}$/)?.[0] || null;
+
 // ---------- armazenamento à prova de chave corrompida / modo privado ----------
 // Um JSON inválido no localStorage chegava a derrubar o boot inteiro (tela morta).
 function safeGet(key, fallback = '') { try { const v = localStorage.getItem(key); return v === null ? fallback : v; } catch { return fallback; } }
@@ -41,7 +45,9 @@ const S = {
   token: safeGet('dgr_token') || (() => { try { return sessionStorage.getItem('dgr_token') || ''; } catch { return ''; } })() || appShell?.savedSession?.token || '',
   pendingRpc: 0,
   authTerminated: false,
-  reconnectAttempt: 0,
+  caiuEm: 0,                 // quando a conexão caiu; 0 com ela de pé
+  ausente: false,
+  veioPorLink: false,
   me: null,
   profiles: {},
   servers: [],
@@ -50,7 +56,7 @@ const S = {
   permissions: [],
   games: [],
   fileLimitMB: 500,
-  loadedVersion: null,
+  loadedVersion: versaoDaPagina,
   updatePending: false,
   view: 'home',
   homeTab: 'online',
@@ -71,7 +77,7 @@ const esc = escapeHtml;
 
 // ---------- conexão ----------
 function connect(url) {
-  if (S.socket) { S.socket.removeAllListeners(); S.socket.disconnect(); }
+  if (S.socket) { soltarRpcs(); S.socket.removeAllListeners(); S.socket.disconnect(); }
   S.serverUrl = url.replace(/\/+$/, '');
   safeSet('dgr_url', S.serverUrl);
   S.authTerminated = false;
@@ -86,15 +92,21 @@ function connect(url) {
     auth: { device: deviceId(), shell: appShell?.shellVersion || null }
   });
   bindSocketEvents(S.socket);
-  // eventos do gerenciador alimentam o banner de conexão com número da tentativa
-  const mgr = S.socket.io;
-  if (mgr) {
-    mgr.on('reconnect_attempt', (n) => { S.reconnectAttempt = n; showConnBanner(`Reconectando… tentativa ${n}`); });
-    mgr.on('reconnect', () => { S.reconnectAttempt = 0; hideConnBanner(); });
-    mgr.on('reconnect_failed', () => showConnBanner('Não consegui reconectar. Tente novamente.', true));
-  }
+  S.socket.io?.on('reconnect_attempt', pintarConexao);
   return S.socket;
 }
+// connect() sozinho não faz nada enquanto o Socket.IO espera a vez da próxima tentativa
+function religarAgora() {
+  if (!S.socket) return connect(S.serverUrl);
+  if (S.socket.connected || S.authTerminated) return;
+  S.socket.disconnect();
+  S.socket.connect();
+}
+
+// Pedidos que saíram e perderam a conexão antes da resposta: ela não vem mais, então param de esperar na hora.
+const rpcsNoAr = new Set();
+function soltarRpcs() { const lista = [...rpcsNoAr]; rpcsNoAr.clear(); lista.forEach(f => f()); }
+const textoDoErro = (res, reserva = 'Não deu certo. Tente de novo.') => (res?.error === 'timeout' ? 'O servidor não respondeu. Tente de novo em alguns segundos.' : res?.error || reserva);
 
 function rpc(event, data = {}, { silent = false, timeout = 12000 } = {}) {
   return new Promise((resolve) => {
@@ -104,13 +116,16 @@ function rpc(event, data = {}, { silent = false, timeout = 12000 } = {}) {
     const finish = (res) => {
       if (done) return;
       done = true;
+      rpcsNoAr.delete(caiu);
       S.pendingRpc = Math.max(0, S.pendingRpc - 1);
       clearTimeout(timer);
       resolve(res);
     };
+    const caiu = () => finish({ ok: false, error: 'Sem conexão.', event });
+    if (S.socket.connected) rpcsNoAr.add(caiu); // sem conexão, o Socket.IO guarda o pedido e entrega depois
     const timer = setTimeout(() => {
       if (done) return;
-      if (!silent) toast(`O servidor não respondeu (${event}). Verifique a conexão.`, 'error');
+      if (!silent) toast(textoDoErro({ error: 'timeout' }), 'error');
       finish({ ok: false, error: 'timeout', event });
     }, timeout);
     S.socket.emit(event, data, (res) => {
@@ -282,16 +297,25 @@ function pintar(el, html) {
 }
 
 // ---------- toasts ----------
+// Texto longo fica mais tempo, um aviso igual ao que já está na tela só renova o tempo dele, e um toque fecha.
 function toast(text, kind = 'info') {
-  const box = $('#toasts');
-  const el = document.createElement('div');
-  el.className = `toast ${kind}`;
-  el.innerHTML = `${icon(kind === 'error' ? 'triangle-alert' : kind === 'gem' ? 'gem' : 'check', 16)}<span>${esc(text)}</span>`;
-  const cabem = innerWidth <= 960 || modalStack.length ? 2 : 5;
-  while (box.children.length >= cabem) box.firstElementChild.remove(); // uma enxurrada de avisos não cobre a tela
-  box.appendChild(el);
-  setTimeout(() => el.classList.add('out'), 3600);
-  setTimeout(() => el.remove(), 4000);
+  const box = $('#toasts'), chave = `${kind}|${text}`;
+  let el = Array.from(box.children).find(x => x._chave === chave && !x.classList.contains('out'));
+  if (!el) {
+    el = document.createElement('div');
+    el.className = `toast ${kind}`;
+    el.innerHTML = `${icon(kind === 'error' ? 'triangle-alert' : kind === 'gem' ? 'gem' : 'check', 16)}<span>${esc(text)}</span>`;
+    el._chave = chave;
+    el.style.pointerEvents = 'auto';
+    el.style.cursor = 'pointer';
+    el.onclick = () => el.remove();
+    const cabem = innerWidth <= 960 || modalStack.length ? 2 : 5;
+    while (box.children.length >= cabem) box.firstElementChild.remove(); // uma enxurrada de avisos não cobre a tela
+    box.appendChild(el);
+  }
+  const dura = Math.min(10000, Math.max(4000, 1500 + String(text).length * 60)) + (kind === 'error' ? 1000 : 0);
+  el._t?.forEach(clearTimeout);
+  el._t = [setTimeout(() => el.classList.add('out'), dura - 400), setTimeout(() => el.remove(), dura)];
 }
 
 // ---------- modais ----------
@@ -331,16 +355,6 @@ function openModal({ title = '', label = title, body = '', size = '', actions = 
       if (res !== false) close();
     };
   });
-  wrap.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && dismissable) { e.preventDefault(); return close(); }
-    if (e.key !== 'Tab') return;
-    const focusables = $$('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])', api.el)
-      .filter(el => el.getClientRects().length);
-    if (!focusables.length) return;
-    const first = focusables[0], last = focusables[focusables.length - 1];
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-  });
   hydrateIcons(wrap);
   onMount?.(api);
   // no iPhone o foco abre o teclado: numa janela grande ele taparia o que a pessoa quer ler
@@ -351,14 +365,28 @@ function openModal({ title = '', label = title, body = '', size = '', actions = 
   return api;
 }
 
-function confirmDialog(title, text, { ok = 'Confirmar', danger = false } = {}) {
+// Tab não sai da janela de cima, nem quando o foco se perdeu atrás dela.
+document.addEventListener('keydown', (e) => {
+  const janela = modalStack[modalStack.length - 1], ativo = document.activeElement;
+  if (e.key !== 'Tab' || e.defaultPrevented || !janela || openMenuEl || popEl || ativo?.closest?.('#ligacao, #chamada')) return;
+  const focaveis = $$('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])', janela.el)
+    .filter(el => el.getClientRects().length);
+  if (!focaveis.length) return;
+  const primeiro = focaveis[0], ultimo = focaveis[focaveis.length - 1];
+  if (janela.el.contains(ativo) && ativo !== (e.shiftKey ? primeiro : ultimo)) return;
+  e.preventDefault();
+  (e.shiftKey ? ultimo : primeiro).focus();
+});
+
+// "Cancelar combinado" ao lado de "Cancelar" confundia: ali o botão de desistir vira "Voltar"
+function confirmDialog(title, text, { ok = 'Confirmar', nao = /^Cancelar/.test(ok) ? 'Voltar' : 'Cancelar', danger = false } = {}) {
   return new Promise((resolve) => {
     let answered = false;
     openModal({
       title, size: 'sm',
       body: `<p class="muted">${esc(text)}</p>`,
       actions: [
-        { label: 'Cancelar', fn: () => { answered = true; resolve(false); } },
+        { label: nao, fn: () => { answered = true; resolve(false); } },
         { label: ok, kind: danger ? 'danger' : 'primary', fn: () => { answered = true; resolve(true); } }
       ],
       onClose: () => { if (!answered) resolve(false); }
@@ -394,19 +422,26 @@ function openMenu(x, y, items, { header = '' } = {}) {
     : it.html ? `<div class="menu-html">${it.html}</div>`
     : `<button role="menuitem" class="menu-item ${it.danger ? 'danger' : ''}" data-i="${i}">${it.icon ? icon(it.icon, 16) : ''}<span>${esc(it.label)}</span>${it.hint ? `<kbd>${esc(it.hint)}</kbd>` : ''}</button>`).join('');
   document.body.appendChild(el);
+  // aberto pelo teclado: o foco entra no menu, as setas andam e Esc devolve o foco
+  const antes = document.activeElement;
   const list = items.filter(Boolean);
-  el.querySelectorAll('.menu-item').forEach(b => b.onclick = (e) => { const it = list[Number(b.dataset.i)]; closeMenu(); it.fn?.(e); });
-  const r = el.getBoundingClientRect();
+  el.querySelectorAll('.menu-item').forEach(b => b.onclick = (e) => {
+    const it = list[Number(b.dataset.i)], devolver = el.contains(document.activeElement) && !matchMedia('(pointer: coarse)').matches;
+    closeMenu();
+    if (devolver) antes?.focus?.({ preventScroll: true });
+    it.fn?.(e);
+  });
+  const r = { width: el.offsetWidth, height: el.offsetHeight }; // sem a escala da animação de abrir
   el.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
   el.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
   openMenuEl = el;
-  // aberto pelo teclado: o foco entra no menu, as setas andam e Esc devolve o foco
-  const antes = document.activeElement;
   const pontos = $$('.menu-item', el);
   el.onkeydown = (e) => {
     const passo = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (passo) { e.preventDefault(); pontos[(pontos.indexOf(document.activeElement) + passo + pontos.length) % pontos.length]?.focus(); }
+    if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); pontos.at(e.key === 'Home' ? 0 : -1)?.focus(); }
     if (e.key === 'Escape') antes?.focus?.();
+    if (e.key === 'Tab') { e.preventDefault(); closeMenu(); antes?.focus?.(); }
   };
   if (antes?.matches?.(':focus-visible') && !antes.matches('input, textarea, select')) pontos[0]?.focus();
   return el;
@@ -415,15 +450,23 @@ document.addEventListener('mousedown', (e) => { if (openMenuEl && !openMenuEl.co
 window.addEventListener('blur', closeMenu);
 
 let popEl = null;
-function closePop() { popEl?.remove(); popEl = null; }
+function closePop() {
+  const el = popEl;
+  popEl = null;
+  if (!el) return;
+  const devolver = el.contains(document.activeElement) && el._antes?.isConnected && !matchMedia('(pointer: coarse)').matches;
+  el.remove();
+  if (devolver) el._antes.focus({ preventScroll: true });
+}
 function openPopover(anchorRect, html, { cls = '', side = 'right' } = {}) {
   closePop();
   const el = document.createElement('div');
   el.className = `popover ${cls}`;
+  el._antes = document.activeElement;
   el.innerHTML = html;
   document.body.appendChild(el);
   hydrateIcons(el);
-  const r = el.getBoundingClientRect();
+  const r = { width: el.offsetWidth, height: el.offsetHeight }; // sem a escala da animação de abrir
   let x = side === 'right' ? anchorRect.right + 10 : side === 'left' ? anchorRect.left - r.width - 10 : anchorRect.left;
   let y = side === 'top' ? anchorRect.top - r.height - 10 : anchorRect.top;
   x = Math.max(8, Math.min(x, innerWidth - r.width - 8));
@@ -437,10 +480,13 @@ document.addEventListener('mousedown', (e) => { if (popEl && !popEl.contains(e.t
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  if (openMenuEl) return closeMenu();
-  if (popEl) return closePop();
+  // uma coisa por vez, a de cima primeiro. Quem fecha algo segura a tecla para a ligação aberta não encolher junto.
+  const fechei = () => { e.preventDefault(); e.stopPropagation(); };
+  if (openMenuEl) { fechei(); return closeMenu(); }
+  if (popEl) { fechei(); return closePop(); }
   const top = modalStack[modalStack.length - 1];
-  if (top && top.dismissable) top.close();
+  if (top) { if (top.dismissable) { fechei(); top.close(); } return; }
+  if (S.panel && document.activeElement?.closest?.('#side-panel')) { fechei(); togglePanel(S.panel); $('#composer-input').focus(); }
 });
 
 // ---------- emoji picker ----------
@@ -522,7 +568,13 @@ function readImage(file, { maxW, maxH, keepGif = false, quality = 0.88, crop = t
         const scale = crop ? Math.max(maxW / img.width, maxH / img.height) : Math.min(maxW / img.width, maxH / img.height);
         const w = img.width * scale, h = img.height * scale;
         g.drawImage(img, (maxW - w) / 2, (maxH - h) / 2, w, h);
-        resolve(c.toDataURL('image/jpeg', quality));
+        // JPEG não guarda transparência: o fundo sairia preto
+        let tipo = 'image/jpeg';
+        if (file.type !== 'image/jpeg') {
+          const px = g.getImageData(0, 0, maxW, maxH).data;
+          for (let i = 3; i < px.length; i += 4) if (px[i] < 250) { tipo = 'image/webp'; break; }
+        }
+        resolve(c.toDataURL(tipo, quality));
       };
       img.onerror = () => reject(new Error('Imagem inválida.'));
       img.src = fr.result;
@@ -542,24 +594,47 @@ function pickFile(accept = 'image/*') {
 }
 
 async function copyText(text, label = 'Copiado!') {
-  try {
-    // em http fora do localhost (servidor na rede de casa) o navegador não oferece clipboard
-    if (navigator.clipboard) await navigator.clipboard.writeText(text);
-    else {
-      const t = document.createElement('textarea');
-      t.value = text;
-      t.style.cssText = 'position:fixed;opacity:0';
-      (modalStack[modalStack.length - 1]?.el || document.body).appendChild(t);
-      t.select();
-      const done = document.execCommand('copy');
-      t.remove();
-      if (!done) throw new Error('sem acesso');
-    }
-    toast(label);
-  } catch { toast('Não foi possível copiar.', 'error'); }
+  let copiou = true;
+  try { await navigator.clipboard.writeText(text); } // em http fora do localhost (servidor na rede de casa) não existe
+  catch {
+    const t = document.createElement('textarea'), antes = document.activeElement;
+    t.value = text;
+    t.style.cssText = 'position:fixed;opacity:0';
+    (modalStack[modalStack.length - 1]?.el || document.body).appendChild(t);
+    t.select();
+    try { copiou = document.execCommand('copy'); } catch { copiou = false; }
+    t.remove();
+    antes?.focus?.({ preventScroll: true });
+  }
+  if (copiou) toast(label); else toast('Não foi possível copiar.', 'error');
 }
 
+// ---------- aplicativo do Android: ele ainda não salva arquivos, então o app diz isso e mostra outro caminho ----------
+const semDownload = () => window.Capacitor?.getPlatform?.() === 'android';
+function avisoSemDownload(url = '') {
+  openModal({
+    title: 'Não dá para baixar por aqui', size: 'sm',
+    body: '<p class="muted">O aplicativo do Android ainda não salva arquivos. Abra o NiteGR no navegador do celular para baixar.</p>',
+    actions: url ? [{ label: 'Agora não' }, { label: 'Copiar link', kind: 'primary', fn: () => { copyText(url); } }] : [{ label: 'Entendi', kind: 'primary' }]
+  });
+}
+if (semDownload()) document.addEventListener('click', (e) => {
+  const a = e.target.closest?.('a[download], a.baixar-app, [data-lb-original]');
+  if (!a?.href || a.href.startsWith('blob:')) return;
+  e.preventDefault();
+  e.stopPropagation();
+  avisoSemDownload(a.href);
+}, true);
+
 function download(name, text) {
+  if (semDownload()) {
+    if (text instanceof Blob) return avisoSemDownload();
+    return openModal({
+      title: 'Copie e guarde', size: 'sm',
+      body: `<p class="muted">O aplicativo do Android ainda não salva arquivos. Copie o texto e cole nas suas notas.</p><pre data-nt style="white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text">${esc(text)}</pre>`,
+      actions: [{ label: 'Fechar' }, { label: 'Copiar tudo', kind: 'primary', fn: () => { copyText(text, 'Tudo copiado. Cole nas suas notas e guarde.'); return false; } }]
+    });
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(text instanceof Blob ? text : new Blob([text], { type: 'text/plain;charset=utf-8' }));
   a.download = name;
@@ -629,6 +704,7 @@ function lightbox(fotos, atual = 0) {
   });
 }
 async function baixarFoto({ src, nome }) {
+  if (semDownload()) return avisoSemDownload(new URL(src, location.href).href);
   try {
     const r = await fetch(src);
     if (!r.ok) throw new Error(String(r.status));
@@ -644,11 +720,15 @@ async function baixarFoto({ src, nome }) {
 
 // notificações do sistema quando a janela está em segundo plano
 const notifyOn = () => safeGet('dgr_notify') !== '0';
+const avisosNaTela = new Map(); // título -> aviso; várias mensagens da mesma pessoa atualizam um só
+window.addEventListener('focus', () => { for (const n of avisosNaTela.values()) n.close(); avisosNaTela.clear(); });
 function desktopNotify(title, body, onOpen) {
   if (document.hasFocus() || S.me?.status === 'dnd' || !notifyOn()) return;
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   try {
-    const n = new Notification(traduzir(title), { body: traduzir(body || ''), icon: '/icon-192.png', silent: true });
+    const n = new Notification(traduzir(title), { body: traduzir(body || ''), icon: '/icon-192.png', silent: true, tag: title, renotify: true });
+    avisosNaTela.set(title, n);
+    n.onclose = () => { if (avisosNaTela.get(title) === n) avisosNaTela.delete(title); };
     n.onclick = () => { window.focus(); n.close(); onOpen?.(); };
   } catch {} // no Android o navegador só aceita pelo service worker
 }

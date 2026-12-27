@@ -47,8 +47,14 @@
       <feGaussianBlur in="SourceGraphic" stdDeviation="5" result="b"/><feDisplacementMap in="b" in2="m" scale="58" xChannelSelector="R" yChannelSelector="G"/>`;
     svg.appendChild(f);
     prontos.set(chave, f);
-    // tamanhos antigos (janela redimensionada) não ficam ocupando memória
-    if (prontos.size > 14) { const [k, velho] = prontos.entries().next().value; prontos.delete(k); velho.remove(); }
+    // tamanhos antigos não ficam ocupando memória; os que ainda estão numa peça da tela ficam
+    if (prontos.size > 14) {
+      const emUso = [...document.querySelectorAll(ALVOS)].map(e => e.style.backdropFilter).join(' ');
+      for (const [k, velho] of prontos) {
+        if (prontos.size <= 14) break;
+        if (k !== chave && !emUso.includes(`#${velho.id}"`)) { prontos.delete(k); velho.remove(); }
+      }
+    }
     return f.id;
   }
 
@@ -61,7 +67,7 @@
     for (const el of sujos) {
       if (!el.isConnected) { medidor.unobserve(el); continue; }
       const w = Math.round(el.offsetWidth), h = Math.round(el.offsetHeight);
-      const vale = sim && w > 30 && h > 24 && w * h < 420000 && (!el.classList.contains('rail') || FLUTUA.includes(html.dataset.layout)) && !el.matches('.jump.tem-novas');
+      const vale = sim && w > 30 && h > 24 && w * h < 420000 && (!el.classList.contains('rail') || (innerWidth > 960 && FLUTUA.includes(html.dataset.layout))) && !el.matches('.jump.tem-novas');
       const r = Math.min(Math.round(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0), Math.floor(Math.min(w, h) / 2));
       el.style.backdropFilter = vale ? `url(#${filtro(w, h, r)}) saturate(1.75) brightness(1.05)` : '';
     }
@@ -74,7 +80,9 @@
   procurar(document);
   // menus nascem direto no body
   new MutationObserver((l) => { for (const m of l) for (const n of m.addedNodes) if (n.nodeType === 1 && n.matches('.menu')) { procurar(n); sujos.add(n); aplicar(); } }).observe(document.body, { childList: true });
-  new MutationObserver(() => { document.querySelectorAll(ALVOS).forEach(e => sujos.add(e)); setTimeout(aplicar, 320); }).observe(html, { attributes: true, attributeFilter: ['data-vidro', 'data-effects', 'data-layout', 'data-corners'] });
+  const refazer = () => { document.querySelectorAll(ALVOS).forEach(e => sujos.add(e)); setTimeout(aplicar, 320); };
+  matchMedia('(prefers-reduced-transparency: reduce)').addEventListener('change', refazer);
+  new MutationObserver(refazer).observe(html, { attributes: true, attributeFilter: ['data-vidro', 'data-effects', 'data-layout', 'data-corners'] });
 
   // o brilho da borda acompanha o mouse
   let ponto = null;

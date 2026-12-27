@@ -7,10 +7,11 @@
   const ehMusica = (f) => !!EXT[extensao(f.name)];
   const tempo = (s) => (Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '–:––');
   const SOLTAS = 'Minhas músicas';
+  const celular = document.documentElement.classList.contains('iphone'); // iPhone ou Android
 
   const m = {
     lista: [],            // {id, nome, artista, pasta, tamanho, duracao, em}; o arquivo só é lido na hora de tocar
-    carregada: false, fila: [], atual: null, url: '', janela: null, pasta: '', busca: '',
+    carregada: false, fila: [], ordem: [], atual: null, url: '', janela: null, pasta: '', busca: '', // ordem é a fila embaralhada
     aleatorio: safeGet('dgr_musica_aleatorio') === '1',
     repetir: ['nao', 'todas', 'uma'].includes(safeGet('dgr_musica_repetir')) ? safeGet('dgr_musica_repetir') : 'todas',
     volume: Math.min(1, Math.max(0, Number(safeGet('dgr_musica_vol') || 0.7))),
@@ -22,6 +23,9 @@
   const el = new Audio();
   el.preload = 'auto';
   el.volume = m.volume;
+  // a saída de áudio escolhida nas Configurações; depois de entrar no grafo quem manda é o AudioContext
+  const saida = () => { if (!m.noGrafo && el.setSinkId) el.setSinkId(safeGet('dgr_speaker') || '').catch(() => {}); };
+  saida();
 
   // ---------- guardados neste aparelho ----------
   let abrindo = null;
@@ -44,7 +48,17 @@
     try { m.lista = ordenar(await noBanco('readonly', (f) => f.getAll())); } catch (e) { console.warn('[músicas]', e); }
     m.carregada = true;
   }
-  const ordenar = (l) => l.sort((a, b) => a.pasta.localeCompare(b.pasta, LOCAL) || a.nome.localeCompare(b.nome, LOCAL, { numeric: true }));
+  // álbum com o número no nome do arquivo ("01 Nome.mp3") fica na ordem das faixas
+  const numerada = (x) => x.pasta !== SOLTAS && /^\d{1,3}[\s._-]/.test(x.arquivo || '');
+  const ordenar = (l) => l.sort((a, b) => a.pasta.localeCompare(b.pasta, LOCAL) || numerada(b) - numerada(a)
+    || (numerada(a) ? a.arquivo.localeCompare(b.arquivo, LOCAL, { numeric: true }) : 0) || a.nome.localeCompare(b.nome, LOCAL, { numeric: true }));
+  // grava a mudança de uma ficha e só depois mostra
+  async function mudarFicha(x, mudanca) {
+    try { await noBanco('readwrite', (f) => f.put({ ...x, ...mudanca })); }
+    catch (e) { console.warn('[músicas]', e); toast('Não deu para salvar a mudança.', 'error'); return false; }
+    Object.assign(x, mudanca);
+    return true;
+  }
 
   // nome da música e de quem canta, quando o arquivo traz (ID3)
   async function etiqueta(file) {
@@ -66,6 +80,53 @@
     } catch {}
     return out;
   }
+  // a capa que vem dentro do MP3 (ID3 2.3 e 2.4), reduzida; sem capa ou com etiqueta estragada, null
+  async function capaDe(file) {
+    try {
+      const n7 = (b, i) => (b[i] << 21) | (b[i + 1] << 14) | (b[i + 2] << 7) | b[i + 3], n8 = (b, i) => b[i] * 16777216 + (b[i + 1] << 16) + (b[i + 2] << 8) + b[i + 3];
+      // algumas etiquetas põem um zero depois de cada FF
+      const semZeros = (b) => { const out = new Uint8Array(b.length); let n = 0; for (let i = 0; i < b.length; i++) { out[n++] = b[i]; if (b[i] === 0xff && b[i + 1] === 0) i++; } return out.subarray(0, n); };
+      const c = new Uint8Array(await file.slice(0, 10).arrayBuffer()), v = c[3];
+      if (c[0] !== 0x49 || c[1] !== 0x44 || c[2] !== 0x33 || (v !== 3 && v !== 4)) return null;
+      let b = new Uint8Array(await file.slice(10, Math.min(10 + n7(c, 6), 3 * 1048576)).arrayBuffer());
+      if (v === 3 && c[5] & 0x80) b = semZeros(b);
+      let i = c[5] & 0x40 ? (v === 4 ? n7(b, 0) : n8(b, 0) + 4) : 0;
+      while (i + 10 < b.length) {
+        const id = String.fromCharCode(...b.subarray(i, i + 4)), tam = v === 4 ? n7(b, i + 4) : n8(b, i + 4), jeito = b[i + 9];
+        if (!/^[A-Z0-9]{4}$/.test(id) || !tam) return null;
+        i += 10;
+        if (id !== 'APIC') { i += tam; continue; }
+        if (i + tam > b.length) return null;
+        let q = b.subarray(i, i + tam), k = 1;
+        if (v === 4 && jeito & 1) q = q.subarray(4);
+        if (v === 4 && jeito & 2) q = semZeros(q);
+        while (q[k]) k++;
+        const mime = new TextDecoder('iso-8859-1').decode(q.subarray(1, k)).toLowerCase().replace('image/jpg', 'image/jpeg');
+        if (!['image/jpeg', 'image/png'].includes(mime)) return null;
+        k += 2; // o zero do fim e o tipo da figura
+        if (q[0] === 1 || q[0] === 2) { while (k < q.length && (q[k] || q[k + 1])) k += 2; k += 2; } else { while (k < q.length && q[k]) k++; k++; }
+        const img = await createImageBitmap(new Blob([q.subarray(k)], { type: mime })), menor = Math.min(1, 160 / Math.max(img.width, img.height));
+        const tela = document.createElement('canvas');
+        tela.width = Math.max(1, Math.round(img.width * menor));
+        tela.height = Math.max(1, Math.round(img.height * menor));
+        tela.getContext('2d').drawImage(img, 0, 0, tela.width, tela.height);
+        img.close();
+        return await new Promise(ok => tela.toBlob(ok, 'image/jpeg', .85));
+      }
+    } catch {}
+    return null;
+  }
+  const capas = new Map(); // id -> endereço da imagem
+  const urlDaCapa = (x) => { if (x?.capa && !capas.has(x.id)) capas.set(x.id, URL.createObjectURL(x.capa)); return (x && capas.get(x.id)) || ''; };
+  const capaHtml = (x) => { const u = urlDaCapa(x); return u ? `<img src="${u}" alt="" loading="lazy" />` : ''; };
+  // músicas adicionadas antes de existir capa: procura uma vez só, na hora de tocar
+  async function procurarCapa(x, blob) {
+    if (x.capa || x.semCapa) return;
+    const capa = await capaDe(blob);
+    if (!m.lista.includes(x) || !await mudarFicha(x, capa ? { capa } : { semCapa: true }) || !capa) return;
+    document.querySelectorAll(`.mus-linha[data-id="${x.id}"] .mus-disco`).forEach(d => d.insertAdjacentHTML('beforeend', capaHtml(x)));
+    sincronizar(); avisarSistema();
+  }
   const duracaoDe = (file) => new Promise(ok => {
     const a = new Audio(), u = URL.createObjectURL(file), fim = (v) => { clearTimeout(t); a.removeAttribute('src'); URL.revokeObjectURL(u); ok(v); };
     const t = setTimeout(() => fim(0), 6000);
@@ -82,8 +143,8 @@
     if (m.importando) return toast('Espere terminar de adicionar as outras.', 'error');
     await carregar();
     navigator.storage?.persist?.().catch(() => {});
-    const tenho = new Set(m.lista.map(x => `${x.pasta}/${x.arquivo}/${x.tamanho}`));
-    let novas = 0, repetidas = 0, ruins = 0, cheio = false;
+    const tenho = new Set(m.lista.map(x => `${x.veio || x.pasta}/${x.arquivo}/${x.tamanho}`));
+    let novas = 0, repetidas = 0, ruins = 0, cheio = false, primeira = '';
     m.importando = bons.length;
     let feitas = 0;
     const barra = () => { const b = m.janela?.el.querySelector('.mus-andamento'); if (b) { b.classList.toggle('hidden', !m.importando); b.firstElementChild.textContent = `Adicionando ${feitas} de ${bons.length}`; b.lastElementChild.style.setProperty('--p', `${feitas / bons.length * 100}%`); } };
@@ -91,21 +152,27 @@
     for (const { file, pasta } of bons) {
       const chave = `${pasta || SOLTAS}/${file.name}/${file.size}`;
       if (tenho.has(chave)) { repetidas++; feitas++; continue; }
-      const [tag, duracao] = await Promise.all([etiqueta(file), duracaoDe(file)]);
+      const [tag, duracao, capa] = await Promise.all([etiqueta(file), duracaoDe(file), capaDe(file)]);
       if (duracao < 0) { ruins++; feitas++; barra(); continue; }
-      const ficha = { id: `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, arquivo: file.name, nome: tag.nome || file.name.replace(/\.[^.]+$/, '').slice(0, 120), artista: tag.artista || '', pasta: (pasta || SOLTAS).slice(0, 80), tamanho: file.size, duracao, em: Date.now() };
+      const ficha = { id: `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, arquivo: file.name, nome: tag.nome || file.name.replace(/\.[^.]+$/, '').slice(0, 120), artista: tag.artista || '', pasta: (pasta || SOLTAS).slice(0, 80), tamanho: file.size, duracao, em: Date.now(), ...(capa ? { capa } : { semCapa: true }) };
       try {
         const copia = new Blob([file], { type: EXT[extensao(file.name)] });
         await noBanco('readwrite', (f, a) => { f.put(ficha); a.put(copia, ficha.id); });
       } catch (e) { console.warn('[músicas]', e); cheio = e?.name === 'QuotaExceededError'; if (cheio) break; ruins++; feitas++; continue; }
       tenho.add(chave);
       m.lista.push(ficha);
+      primeira ||= ficha.pasta;
       novas++; feitas++;
       barra();
     }
     m.importando = 0;
     ordenar(m.lista);
-    if (novas) m.pasta = bons[0].pasta || SOLTAS;
+    if (novas) {
+      m.pasta = primeira;
+      m.busca = '';
+      const campo = m.janela?.el.querySelector('.mus-busca input');
+      if (campo) campo.value = '';
+    }
     barra();
     desenharLista();
     if (cheio) toast('O espaço deste aparelho acabou. Parte das músicas não entrou.', 'error');
@@ -142,40 +209,70 @@
     await noBanco('readwrite', (f, a) => { for (const id of ids) { f.delete(id); a.delete(id); } });
     m.lista = m.lista.filter(x => !ids.includes(x.id));
     m.fila = m.fila.filter(id => !ids.includes(id));
+    m.ordem = m.ordem.filter(id => !ids.includes(id));
+    for (const id of ids) if (capas.has(id)) { URL.revokeObjectURL(capas.get(id)); capas.delete(id); }
     desenharLista();
   }
 
   // ---------- tocar ----------
-  const daVez = () => (m.busca ? m.lista.filter(x => semAcento(`${x.nome} ${x.artista}`).includes(semAcento(m.busca))) : m.lista.filter(x => !m.pasta || x.pasta === m.pasta));
-  let pedido = 0;
+  const daVez = () => { const q = semAcento(m.busca); return m.lista.filter(x => (!m.pasta || x.pasta === m.pasta) && (!q || semAcento(`${x.nome} ${x.artista} ${x.pasta}`).includes(q))); };
+  // embaralha uma cópia; a música dada fica na frente
+  const embaralhar = (ids, primeiro) => {
+    const l = ids.filter(id => id !== primeiro);
+    for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]]; }
+    return primeiro ? [primeiro, ...l] : l;
+  };
+  let pedido = 0, trocando = false; // trocando: uma acabou e a próxima ainda não começou
+  const mudou = () => { trocando = false; segurar(!el.paused); if (el.paused) guardarOnde(); conferir(); sincronizar(); avisarSistema(); };
+  // de onde continuar depois de fechar ou recarregar o app
+  let guardadoEm = 0;
+  const guardarOnde = () => { guardadoEm = Date.now(); if (m.atual) safeJsonSet('dgr_musica_onde', { id: m.atual.id, t: el.ended ? 0 : Math.floor(el.currentTime) }); };
   async function tocar(id, fila) {
     const ficha = m.lista.find(x => x.id === id);
-    if (!ficha) return;
+    if (!ficha) return mudou();
     const vez = ++pedido;
     if (fila) m.fila = fila;
-    if (!m.fila.includes(id)) m.fila = m.lista.filter(x => x.pasta === ficha.pasta).map(x => x.id);
+    if (!m.fila.includes(id)) { m.fila = m.lista.filter(x => x.pasta === ficha.pasta).map(x => x.id); fila = m.fila; }
+    if (fila || !m.ordem.includes(id)) m.ordem = embaralhar(m.fila, id);
     const blob = await noBanco('readonly', (f, a) => a.get(id)).catch(() => null);
     if (vez !== pedido) return;
-    if (!blob) return toast('Este arquivo não está mais guardado aqui.', 'error');
+    if (!blob) { mudou(); return toast('Este arquivo não está mais guardado aqui.', 'error'); }
     const velha = m.url;
     m.atual = ficha;
     m.url = URL.createObjectURL(blob);
     el.src = m.url;
     if (velha) URL.revokeObjectURL(velha);
     if (m.noGrafo) audioEngine.ensureContext();
-    try { await el.play(); } catch (e) { if (e.name !== 'AbortError') toast('Não foi possível tocar esta música.', 'error'); }
+    try { await el.play(); }
+    catch (e) { if (e.name === 'AbortError' || vez !== pedido) return; mudou(); return toast('Não foi possível tocar esta música.', 'error'); }
+    procurarCapa(ficha, blob);
   }
+  // devolve true quando começa alguma coisa
   const proxima = (passo = 1, sozinha = false) => {
-    if (!m.atual || !m.fila.length) return;
-    if (sozinha && m.repetir === 'uma') { el.currentTime = 0; return void el.play().catch(() => {}); }
-    const i = m.fila.indexOf(m.atual.id);
-    if (m.aleatorio && m.fila.length > 1 && passo > 0) {
-      const outras = m.fila.filter(id => id !== m.atual.id);
-      return void tocar(outras[Math.floor(Math.random() * outras.length)]);
+    if (!m.atual || !m.fila.length) return false;
+    if (sozinha && m.repetir === 'uma') { el.currentTime = 0; el.play().catch(e => { if (e.name !== 'AbortError') mudou(); }); return true; }
+    const f = m.aleatorio ? m.ordem : m.fila, vai = f.indexOf(m.atual.id) + passo;
+    if (sozinha && m.repetir === 'nao' && vai >= f.length) return false;
+    if (m.aleatorio && vai >= f.length && f.length > 1) {
+      // outra volta, em outra ordem, sem repetir logo a que acabou de tocar
+      m.ordem = embaralhar(m.fila);
+      if (m.ordem[0] === m.atual.id) m.ordem.push(m.ordem.shift());
+      tocar(m.ordem[0]);
+      return true;
     }
-    if (sozinha && m.repetir === 'nao' && i + passo >= m.fila.length) return;
-    tocar(m.fila[(i + passo + m.fila.length) % m.fila.length]);
+    tocar(f[(vai + f.length) % f.length]);
+    return true;
   };
+  function tocarEmSeguida(id) {
+    if (!m.atual) return tocar(id);
+    if (m.atual.id === id) return;
+    for (const qual of ['fila', 'ordem']) {
+      const l = m[qual].filter(x => x !== id);
+      l.splice(l.indexOf(m.atual.id) + 1, 0, id);
+      m[qual] = l;
+    }
+    toast('Toca em seguida.');
+  }
   const voltar = () => { if (el.currentTime > 4) el.currentTime = 0; else proxima(-1); };
   function alternar() {
     if (!m.atual) { const l = daVez(); if (l.length) tocar(l[0].id, l.map(x => x.id)); return; }
@@ -190,11 +287,15 @@
     el.load();
     if (m.url) URL.revokeObjectURL(m.url);
     m.url = ''; m.atual = null;
-    conferir(); sincronizar();
+    safeRemove('dgr_musica_onde');
+    mudou(); // load() cancela o aviso de pausa
   }
-  el.onended = () => proxima(1, true);
-  el.onplay = el.onpause = () => { segurar(!el.paused); conferir(); sincronizar(); avisarSistema(); };
-  el.ontimeupdate = () => andar();
+  el.onplay = mudou;
+  // no fim da música o navegador avisa "pausou" antes de "acabou": quem decide é o segundo
+  el.onpause = () => { if (!el.ended) mudou(); };
+  el.onended = () => { trocando = true; if (!proxima(1, true)) mudou(); };
+  el.ontimeupdate = () => { andar(); if (!el.paused && Date.now() - guardadoEm > 10000) guardarOnde(); };
+  window.addEventListener('pagehide', guardarOnde);
   el.onloadedmetadata = () => andar();
 
   // ---------- música na chamada: vai na mesma faixa da voz, então todo aparelho ouve ----------
@@ -224,10 +325,22 @@
     microfone = audioEngine.ctx.createMediaStreamSource(voice.localStream);
     microfone.connect(m.saida);
   }
+  let sala = null, outraVez = 0; // sala: a chamada em que "Tocar para a chamada" vale
   function conferir() {
-    const quero = m.paraTodos && !!voice.channelId && !!m.atual && !el.paused;
-    if (quero === api.naChamada) return;
-    if (quero) {
+    const desliga = () => { if (m.paraTodos) { m.paraTodos = false; sincronizar(); } };
+    const chegou = !sala && !!voice.channelId;
+    let saiu = false;
+    clearTimeout(outraVez);
+    if (voice.channelId) { if (sala && sala !== voice.channelId) desliga(); sala = voice.channelId; }
+    else if (sala && voice.joining) outraVez = setTimeout(conferir, 1000); // se a troca de sala falhar ninguém avisa
+    else if (sala && !voice.voltando) { sala = null; saiu = true; desliga(); }
+    const quero = m.paraTodos && !!voice.channelId && !!m.atual && (!el.paused || trocando);
+    if (quero !== api.naChamada) misturar(quero);
+    if (quero && chegou) toast('A chamada vai ouvir a sua música.');
+    if (saiu) avisarSistema(); // ao sair, a chamada apaga o nome da música dos controles do sistema
+  }
+  function misturar(sim) {
+    if (sim) {
       const antes = minhaVoz();
       entrarNoGrafo();
       const c = audioEngine.ctx;
@@ -266,16 +379,38 @@
   function avisarSistema() {
     const s = navigator.mediaSession;
     if (!s || voice.channelId) return; // na chamada os botões do sistema são os da ligação
-    const por = (a, fn) => { try { s.setActionHandler(a, m.atual ? fn : null); } catch {} };
+    const por = (a, fn) => { try { s.setActionHandler(a, m.atual ? fn : null); } catch {} }, capa = urlDaCapa(m.atual);
     por('play', alternar); por('pause', alternar); por('nexttrack', () => proxima()); por('previoustrack', voltar);
     try {
-      s.metadata = m.atual && window.MediaMetadata ? new MediaMetadata({ title: m.atual.nome, artist: m.atual.artista || 'NiteGR', artwork: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }] }) : null;
+      s.metadata = m.atual && window.MediaMetadata ? new MediaMetadata({ title: m.atual.nome, artist: m.atual.artista || 'NiteGR', artwork: [...(capa ? [{ src: capa, type: 'image/jpeg' }] : []), { src: '/icon-192.png', sizes: '192x192', type: 'image/png' }] }) : null;
       s.playbackState = !m.atual ? 'none' : el.paused ? 'paused' : 'playing';
     } catch {}
   }
 
   // ---------- telas ----------
-  const linha = (x) => `<div class="mus-linha" data-id="${x.id}"><button class="mus-tocar" data-toca="${x.id}"><span class="mus-disco">${icon('music', 16)}<i></i><i></i><i></i></span><span class="mus-nome"><b data-nt>${esc(x.nome)}</b><small data-nt>${esc(x.artista || x.pasta)}</small></span><time>${x.duracao ? tempo(x.duracao) : ''}</time></button><button class="ghost-icon" data-mais="${x.id}" title="Opções" aria-label="Opções">${icon('ellipsis', 17)}</button></div>`;
+  // regras das capas e do tocador no celular, onde ele fica solto em cima das abas
+  const regras = document.createElement('style');
+  regras.id = 'musicas-css';
+  regras.textContent = `
+.mus-disco { position: relative; overflow: hidden; }
+.mus-disco img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.mus-disco i { position: relative; z-index: 1; }
+.tocando .mus-disco:has(img) { color: #fff; }
+.tocando .mus-disco:has(i) img { filter: brightness(.45); }
+.mus-agora { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.mus-agora > div { min-width: 0; }
+@media (max-width: 700px) { .mus-agora { justify-content: center; } }
+html.iphone.com-musica { --barra: 62px; }
+html.iphone.com-musica.em-call { --barra: 124px; }
+html.iphone.com-musica:not(.em-call)[data-tela="conversa"] { --barra: 0px; }
+html.iphone.com-musica.em-call[data-tela="conversa"] { --barra: 62px; }
+html.iphone .tocador { position: absolute; left: 10px; right: 10px; bottom: calc(var(--abas) + 5px); z-index: 6; margin: 0; min-height: 52px; background: var(--bg3); }
+html.iphone.em-call .tocador { bottom: calc(var(--abas) + 67px); }
+html.iphone .tocador .ghost-icon { width: 44px; height: 44px; }
+html.iphone:is([data-tela="conversa"], .teclado) .tocador { display: none; }
+html.iphone .mus-vazio { border: 0; }`;
+  document.head.appendChild(regras);
+  const linha = (x) => `<div class="mus-linha" data-id="${x.id}"><button class="mus-tocar" data-toca="${x.id}"><span class="mus-disco">${icon('music', 16)}<i></i><i></i><i></i>${capaHtml(x)}</span><span class="mus-nome"><b data-nt>${esc(x.nome)}</b><small data-nt>${esc(x.artista || x.pasta)}</small></span><time>${x.duracao ? tempo(x.duracao) : ''}</time></button><button class="ghost-icon" data-mais="${x.id}" title="Opções" aria-label="Opções">${icon('ellipsis', 17)}</button></div>`;
   const controles = () => `<button class="ghost-icon" data-mus="aleatorio" title="Ordem aleatória">${icon('shuffle', 18)}</button>
     <button class="ghost-icon" data-mus="voltar" title="Anterior">${icon('skip-back', 20)}</button>
     <button class="mus-play" data-mus="alternar" title="Tocar">${icon('play', 22)}</button>
@@ -299,7 +434,7 @@
         <div class="mus-pastas chips"></div>
         <div class="mus-lista" role="list"></div>
         <footer class="mus-player">
-          <div class="mus-agora"><b data-nt></b><small data-nt></small></div>
+          <div class="mus-agora"><span class="mus-disco hidden"></span><div><b data-nt></b><small data-nt></small></div></div>
           <div class="mus-controles">${controles()}</div>
           <div class="mus-tempo"><time>0:00</time><input type="range" min="0" max="1000" value="0" data-mus-pos aria-label="Posição da música" /><time>0:00</time></div>
           <div class="mus-volumes">
@@ -314,19 +449,24 @@
       onClose: () => { m.janela = null; }
     });
     const j = m.janela.el;
-    j.querySelector('.mus-busca input').oninput = (e) => { m.busca = e.target.value.trim(); desenharLista(); };
+    j.querySelector('.mus-busca input').oninput = (e) => { const antes = m.busca; m.busca = e.target.value.trim(); if (!antes && m.busca) m.pasta = ''; desenharLista(); }; // a busca começa em todas as listas
     j.querySelector('[data-mus-abaixa]').onchange = (e) => { m.abaixar = e.target.checked; safeSet('dgr_musica_abaixa', m.abaixar ? '1' : '0'); };
     j.querySelector('[data-mus-volc]').oninput = (e) => { m.volumeChamada = e.target.value / 100; safeSet('dgr_musica_vol_call', m.volumeChamada); if (api.naChamada) abaixarParaFalar(); };
     desenharLista();
   }
   function desenharLista() {
     const j = m.janela?.el;
+    if (m.pasta && !m.lista.some(x => x.pasta === m.pasta)) m.pasta = '';
     if (j) {
+      // quem usa o teclado continua no mesmo botão depois do redesenho
+      const foco = j.contains(document.activeElement) && document.activeElement, qual = foco && ['pasta', 'toca', 'mais'].find(k => foco.dataset[k] !== undefined);
       const pastas = [...new Set(m.lista.map(x => x.pasta))];
-      j.querySelector('.mus-pastas').innerHTML = pastas.length > 1 || m.pasta ? `<button class="chip ${m.pasta ? '' : 'active'}" data-pasta="">Todas</button>${pastas.map(p => `<button class="chip ${p === m.pasta ? 'active' : ''}" data-pasta="${esc(p)}" ${p === SOLTAS ? '' : 'data-nt'}>${esc(p)}</button>`).join('')}${m.pasta ? `<button class="ghost-icon" data-mus="tirar-pasta" title="Tirar esta lista">${icon('trash-2', 17)}</button>` : ''}` : '';
+      j.querySelector('.mus-pastas').innerHTML = pastas.length > 1 || m.pasta ? `<button class="chip ${m.pasta ? '' : 'active'}" data-pasta="">Todas</button>${pastas.map(p => `<button class="chip ${p === m.pasta ? 'active' : ''}" data-pasta="${esc(p)}" ${p === SOLTAS ? '' : 'data-nt'}>${esc(p)}</button>`).join('')}${m.pasta && !m.busca ? `<button class="ghost-icon" data-mus="tirar-pasta" title="Tirar esta lista">${icon('trash-2', 17)}</button>` : ''}` : '';
       const l = daVez();
       j.querySelector('.mus-lista').innerHTML = l.map(linha).join('') || (m.lista.length ? '<p class="muted pad">Nada encontrado.</p>'
+        : celular ? `<div class="empty mus-vazio">${icon('music', 40)}<h3>Suas músicas, dentro do app</h3><p>Escolha arquivos de música deste aparelho. Eles ficam guardados só aqui.</p><button class="btn primary" data-mus="arquivos">Escolher músicas</button></div>`
         : `<div class="empty mus-vazio">${icon('music', 40)}<h3>Arraste suas músicas para cá</h3><p>Pode soltar arquivos MP3 ou uma pasta inteira. Elas ficam guardadas só neste aparelho.</p></div>`);
+      if (qual) j.querySelector(`[data-${qual}="${CSS.escape(foco.dataset[qual])}"]`)?.focus({ preventScroll: true });
     }
     if (popEl?.querySelector('.sb-musicas')) desenharNoSoundboard(popEl);
     sincronizar();
@@ -347,10 +487,18 @@
     if (j) {
       j.querySelector('.mus-agora b').textContent = m.atual?.nome || '';
       j.querySelector('.mus-agora small').textContent = m.atual?.artista || m.atual?.pasta || '';
+      porCapa(j.querySelector('.mus-agora .mus-disco'), m.atual);
+      j.querySelector('.mus-agora .mus-disco').classList.toggle('hidden', !m.atual?.capa);
       j.querySelector('.mus-player').classList.toggle('parado', !m.atual);
       j.querySelector('.mus-chamada').classList.toggle('hidden', !m.paraTodos);
     }
     andar();
+  }
+  function porCapa(disco, x) {
+    const u = urlDaCapa(x), img = disco.querySelector('img');
+    if ((img?.src || '') === u) return;
+    img?.remove();
+    disco.insertAdjacentHTML('beforeend', capaHtml(x));
   }
   let mexendo = false;
   function andar() {
@@ -366,6 +514,7 @@
   // o tocador pequeno, no pé da coluna
   function mini() {
     let t = $('#tocador');
+    if (celular) document.documentElement.classList.toggle('com-musica', !!m.atual);
     if (!m.atual) return t?.remove();
     if (!t) {
       t = document.createElement('div');
@@ -373,8 +522,9 @@
       t.className = 'tocador';
       t.innerHTML = `<button class="toc-nome" data-mus="abrir" title="Abrir as músicas"><span class="mus-disco">${icon('music', 15)}<i></i><i></i><i></i></span><span><b data-nt></b><small></small></span></button>
         <button class="ghost-icon" data-mus="alternar">${icon('play', 18)}</button><button class="ghost-icon" data-mus="proxima" title="Próxima">${icon('skip-forward', 17)}</button><button class="ghost-icon" data-mus="parar" title="Fechar">${icon('x', 16)}</button>`;
-      $('#me-bar').before(t);
+      if (celular) $('#app').appendChild(t); else $('#me-bar').before(t); // no celular as abas cobrem o pé da coluna
     }
+    porCapa(t.querySelector('.mus-disco'), m.atual);
     t.classList.toggle('tocando', !el.paused);
     t.querySelector('b').textContent = m.atual.nome;
     t.querySelector('small').textContent = traduzir(api.naChamada ? 'Tocando para a chamada' : el.paused ? 'Pausada' : 'Tocando para você');
@@ -385,17 +535,26 @@
     await carregar();
     const alvo = pop.querySelector('.sb-musicas');
     if (!alvo) return;
-    alvo.innerHTML = `${m.lista.map(linha).join('') || '<p class="muted small">Arraste arquivos MP3 ou uma pasta para cá.</p>'}`;
+    alvo.innerHTML = `${m.lista.map(linha).join('') || `<p class="muted small">${celular ? 'Toque em Adicionar para escolher suas músicas.' : 'Arraste arquivos MP3 ou uma pasta para cá.'}</p>`}`;
     sincronizar();
   }
 
   // ---------- cliques e arrastar ----------
   const FAZER = {
     abrir, alternar, voltar, parar, proxima: () => proxima(), arquivos: () => escolher(false), pasta: () => escolher(true),
-    aleatorio: () => { m.aleatorio = !m.aleatorio; safeSet('dgr_musica_aleatorio', m.aleatorio ? '1' : '0'); sincronizar(); },
+    aleatorio: () => { m.aleatorio = !m.aleatorio; safeSet('dgr_musica_aleatorio', m.aleatorio ? '1' : '0'); if (m.aleatorio && m.atual) m.ordem = embaralhar(m.fila, m.atual.id); sincronizar(); },
     repetir: () => { m.repetir = { nao: 'todas', todas: 'uma', uma: 'nao' }[m.repetir]; safeSet('dgr_musica_repetir', m.repetir); sincronizar(); },
-    'tirar-pasta': async () => { const p = m.pasta, ids = m.lista.filter(x => x.pasta === p).map(x => x.id); if (await confirmDialog('Tirar esta lista', `${ids.length} músicas saem do NiteGR. Os arquivos do seu computador não mudam.`, { ok: 'Tirar', danger: true })) { m.pasta = ''; tirar(ids); } }
+    'tirar-pasta': async () => { const p = m.pasta, ids = m.lista.filter(x => x.pasta === p).map(x => x.id); if (await confirmDialog('Tirar esta lista', `${ids.length === 1 ? `Tirar "${p}" e a música dela?` : `Tirar "${p}" e as ${ids.length} músicas dela?`} Os arquivos originais não mudam.`, { ok: 'Tirar', danger: true })) { m.pasta = ''; tirar(ids); } }
   };
+  function menuDeListas(x, r) {
+    // "veio" guarda a pasta de origem: importar a mesma pasta de novo não duplica a música
+    const levar = async (pasta) => { if (pasta && pasta !== x.pasta && await mudarFicha(x, { pasta, veio: x.veio || x.pasta })) { ordenar(m.lista); desenharLista(); } };
+    const outras = [...new Set(m.lista.map(i => i.pasta))].filter(p => p !== x.pasta);
+    openMenu(r.right - 220, r.bottom + 4, [
+      ...outras.map(p => ({ label: p, icon: 'folder', fn: () => levar(p) })), outras.length && '-',
+      { label: 'Nova lista', icon: 'plus', fn: async () => levar(await promptDialog('Nova lista', { label: 'Nome da lista', maxlength: 80 })) }
+    ]);
+  }
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-mus], [data-toca], [data-mais], [data-pasta]');
     if (!b || !b.closest('.musicas, .sb-pop, #tocador')) return;
@@ -409,6 +568,12 @@
     const x = m.lista.find(i => i.id === b.dataset.mais), r = b.getBoundingClientRect();
     openMenu(r.right - 220, r.bottom + 4, [
       { label: 'Tocar agora', icon: 'play', fn: () => tocar(x.id, daVez().map(i => i.id)) },
+      m.atual?.id !== x.id && { label: 'Tocar em seguida', icon: 'skip-forward', fn: () => tocarEmSeguida(x.id) },
+      { label: 'Mudar de lista', icon: 'folder', fn: () => menuDeListas(x, r) },
+      { label: 'Mudar nome', icon: 'pencil', fn: async () => {
+        const nome = await promptDialog('Mudar nome', { label: 'Nome da música', value: x.nome, maxlength: 120 });
+        if (nome && nome !== x.nome && await mudarFicha(x, { nome })) { ordenar(m.lista); desenharLista(); avisarSistema(); }
+      } },
       x.tamanho <= MAX_SOM_MB * 1048576 && { label: 'Salvar nos meus sons', icon: 'sticker', fn: async () => { const f = await noBanco('readonly', (_, a) => a.get(x.id)); if (f) guardarMeuSom(new File([f], `${x.nome}.${extensao(x.arquivo)}`), r); } },
       '-', { label: 'Tirar da lista', icon: 'trash-2', danger: true, fn: () => tirar([x.id]) }
     ]);
@@ -419,6 +584,7 @@
     if (d?.musVol !== undefined) { m.volume = e.target.value / 100; safeSet('dgr_musica_vol', m.volume); if (m.meu) m.meu.gain.value = m.volume; else el.volume = m.volume; }
   });
   document.addEventListener('change', (e) => {
+    if (e.target.id === 'v-spk') saida(); // o próprio campo já guardou a escolha
     if (e.target.dataset?.musPos !== undefined) mexendo = false;
     if (e.target.dataset?.musTodos !== undefined) mudarParaTodos(e.target.checked);
   });
@@ -446,4 +612,22 @@
 
   const api = window.niteMusica = { mistura: null, naChamada: false, tocando: false, abrir, conferir, noSoundboard: desenharNoSoundboard, importar,
     microfoneMudou: () => { if (api.naChamada) ligarMicrofoneNaMistura(); } };
+
+  // ---------- continuar de onde parou: volta pausada, na mesma posição ----------
+  async function continuar({ id, t }) {
+    const vez = pedido, livre = () => !m.atual && vez === pedido;
+    await carregar();
+    const ficha = m.lista.find(x => x.id === id), blob = ficha && await noBanco('readonly', (f, a) => a.get(id)).catch(() => null);
+    if (!livre()) return;
+    if (!blob) return safeRemove('dgr_musica_onde');
+    m.atual = ficha;
+    m.fila = m.lista.filter(x => x.pasta === ficha.pasta).map(x => x.id);
+    m.ordem = embaralhar(m.fila, id);
+    m.url = URL.createObjectURL(blob);
+    el.addEventListener('loadedmetadata', () => { if (m.atual === ficha && t > 0 && t < el.duration) el.currentTime = t; }, { once: true });
+    el.src = m.url;
+    sincronizar();
+  }
+  const onde = safeJson('dgr_musica_onde', null);
+  if (onde?.id) { const espera = setInterval(() => { if (!S.ready) return; clearInterval(espera); continuar(onde); }, 300); }
 })();

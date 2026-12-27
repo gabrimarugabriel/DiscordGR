@@ -170,7 +170,8 @@ function camerasNaLigacao() {
       v.className = cls; v.autoplay = v.playsInline = v.muted = true;
       v.setAttribute('playsinline', '');
       $('.lig-card', el).prepend(v);
-      if (cls === 'ch-eu') v.onclick = virarCamera;
+      // só o celular tem câmera de trás; no PC o clique só reiniciaria a imagem
+      if (cls === 'ch-eu') { if (aparelhoDeToque()) { v.onclick = virarCamera; v.title = 'Virar câmera'; } else v.style.cursor = 'default'; }
     }
     v.classList.toggle('espelho', espelho);
     tocarNo(v, stream);

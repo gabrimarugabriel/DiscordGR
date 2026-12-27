@@ -13,23 +13,34 @@ const CERTAS = [
   ['meu microfone não funciona', 'Teste do microfone'], ['ninguém me ouve', 'Teste do microfone'], ['não consigo ouvir ninguém', 'Saída de áudio'],
   ['como transmito a tela no iphone?', 'Iniciar Transmissão'], ['como compartilhar a tela', 'som do computador'], ['quanto custa o GR Ultra?', 'PLANOS'],
   ['paguei o pix e nada', 'Já paguei'], ['como mudar o idioma', '25 idiomas'], ['qual o tamanho máximo de arquivo', 'LIMITES'],
-  ['como apagar minha conta', 'Apagar minha conta'], ['como apago uma mensagem', 'três pontinhos'], ['como saio do servidor', 'Sair do servidor'], ['minha conta foi hackeada', 'Aparelhos conectados']
+  ['como apagar minha conta', 'Apagar minha conta'], ['como apago uma mensagem', 'três pontinhos'], ['como saio do servidor', 'Sair do servidor'], ['minha conta foi hackeada', 'Aparelhos conectados'],
+  ['como coloco música na chamada', 'Adicionar músicas'], ['como coloco um bot no servidor', 'Criar bot'], ['onde ficam os temas da comunidade', 'Temas da comunidade'], ['como marco um encontro com hora', 'Combinar dia e hora'],
+  ['como jogo ligue quatro', 'Jogar Ligue Quatro'], ['como instalo no android', 'NiteGR para Android'], ['como atualizo o app', 'Procurar atualização'], ['como bano uma pessoa', 'Banir'], ['como troco a foto do servidor', 'Trocar ícone'],
+  ['como apago o servidor', 'Apagar servidor'], ['como saio da conta', 'Sair da conta'], ['como transmito a tela no android', 'ainda não dá'], ['como troco minha foto', 'Configurações > Perfil'], ['meu irmão não me ouve na chamada', 'Teste do microfone']
 ];
 const erradas = CERTAS.filter(([q, r]) => !fala(q).includes(r));
 if (erradas.length) console.error('  ia: resposta errada para', erradas.map(e => e[0]));
 checks.achaAResposta = !erradas.length;
-checks.naoInventa = ['qual a capital da frança', 'como faço um bolo', 'a economia vai bem?', 'alguém quer jogar?', 'me dá uma ideia de presente', 'qual idioma falam na suíça', 'traduz gato para inglês', 'qual o tema da redação', 'me ajuda no plano de aula'].every(q => !acharTema(q));
+checks.naoInventa = ['qual a capital da frança', 'como faço um bolo', 'a economia vai bem?', 'alguém quer jogar?', 'me dá uma ideia de presente', 'qual idioma falam na suíça', 'traduz gato para inglês', 'qual o tema da redação', 'me ajuda no plano de aula', 'minha mãe não me escuta', 'estou ouvindo música', 'me ligue às quatro', 'bot, faz uma piada'].every(q => !acharTema(q));
 
 // ---------- a IA própria, sem servidor e sem internet ----------
 const papo = criarPapo({ buscar: (q) => (q === 'buraco negro' ? 'Um objeto do espaço.' : null), sorte: () => 0, agora: () => new Date('2026-12-24T17:00:00Z') });
 const dizer = (t, antes = []) => papo([...antes, { role: 'user', content: t }]);
 async function conferirPapo() {
   const certas = [['quanto é 12x7', '84'], ['15% de 80', '12'], ['raiz quadrada de 144', '12'], ['(2+3)*4^2', '80'], ['10/0', 'dividir por zero'], ['5 km em metros', '5.000'], ['que horas são', '14:00'],
-    ['que dia é hoje', '24 de dezembro'], ['quanto falta para o natal', '1 dia'], ['capital da França', 'Paris'], ['o que é buraco negro?', 'objeto do espaço'], ['oi', 'Oi'], ['quero morrer', '188']];
+    ['que dia é hoje', '24 de dezembro'], ['quanto falta para o natal', '1 dia'], ['capital da França', 'Paris'], ['o que é buraco negro?', 'objeto do espaço'], ['oi', 'Oi'], ['quero morrer', '188'],
+    ['200 - 10%', '**180**'], ['100 + 10%', '**110**'], ['200 menos 10 por cento', '**180**'], ['50+50-10%', '**90**'], ['10% + 5%', '**0,15**'], ['não estou feliz', 'sinto muito'], ['não me sinto feliz', 'sinto muito'], ['perdi meu pai', 'sinto muito'],
+    ['não consegui entrar', 'que chato'], ['consegui passar na prova', 'notícia boa'], ['em que ano estamos', '2026'], ['em que dia da semana cai o natal?', 'sexta-feira'], ['que horas são no Japão?', '02:00** no Japão'], ['que horas são no Brasil', '14:00']];
   const ruins = [];
   for (const [q, r] of certas) { const v = await dizer(q); if (!String(v).includes(r)) ruins.push([q, v]); }
   if (ruins.length) console.error('  ia: papo errado', ruins);
   checks.papoCerto = !ruins.length;
+  checks.soDizODiaQuandoPerguntam = !/2026|\*\*\d\d:/.test((await Promise.all(['em que ano o Brasil foi descoberto?', 'que horas são na China?', 'quando morreu Pelé?'].map(q => dizer(q)))).join());
+  // socorro vem antes do limite de mensagens, dos temas e da piada
+  const semCota = criarIA({ cota: () => false, now: Date.now, meta: () => ({}) }), comCota = criarIA({ cota: () => true, now: Date.now, meta: () => ({}) });
+  const pede = (ia, q) => ia.responder('1', [{ role: 'user', content: q }], { particular: true });
+  checks.socorro = (await Promise.all(['meus amigos me xingaram e quero me matar', 'apaguei minha conta e quero me matar', 'não aguento mais viver', 'vou acabar com a minha vida', 'quero sumir', 'vou me jogar da ponte'].map(q => pede(semCota, q)))).every(r => r.includes('188'))
+    && !(await Promise.all(['quero me matricular', 'vou me jogar no sofá', 'quero sumir com essa mensagem'].map(q => pede(comCota, q)))).some(r => r.includes('188'));
   let mudas = 0;
   for (const q of ['a', '?', '...', '🍕', 'banana', 'eu fui na feira ontem', 'por que o céu é azul?', '1', '(((', '9'.repeat(400), 'x'.repeat(3000), '[a](b)', '10-12-2026']) if (!String(await dizer(q) || '').trim()) mudas++;
   checks.sempreResponde = mudas === 0;

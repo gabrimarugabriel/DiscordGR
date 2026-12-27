@@ -325,6 +325,11 @@ button.id-chip:hover { color: var(--text); background: var(--bg4); }
 [dir=rtl] :is(.id-number, .id-chip, .id-input, .fr-id, .tb-id, .secret, kbd, #inv-link, #server-url, code) { direction: ltr; unicode-bidi: isolate; }
 [dir=rtl] :is(.uname, .side-name, .me-name, .rail-name, .side-sub, .msg-content, .ped-titulo, .ped-fala) { unicode-bidi: plaintext; }
 [dir=rtl] :is(.uname, .side-name, .me-name, .rail-name, .side-sub, .ped-titulo) { text-align: right; }
+[dir=rtl] .msg.system .msg-content { unicode-bidi: isolate; direction: rtl; }
+[dir=rtl] .msg.system .msg-content :is(b, strong) { unicode-bidi: isolate; }
+[dir=rtl] .poll-opt span { display: block; }
+[dir=rtl] .poll-opt span .ico { float: right; margin: 3px 0 0 6px; }
+[dir=rtl] :is(.poll-q strong, .poll-opt span, .thread-root > div, .result-text, .msg-ref span) { unicode-bidi: plaintext; }
 [dir=rtl] :is(.i-send, .i-log-out, .i-reply, .i-arrow-right) { transform: scaleX(-1); }
 .auth-form { display: flex; flex-direction: column; }
 .auth-form h1 { margin-bottom: 8px; font-size: 2.9rem; font-weight: 800; letter-spacing: -.02em; }
@@ -522,6 +527,11 @@ button.vp-aviso:hover { background: var(--bg5); }
 .toast { display: flex; align-items: center; gap: 10px; max-width: 380px; padding: 14px 18px; border-radius: var(--r) var(--r) 0 var(--r); background: var(--pick); color: var(--pick-ink); box-shadow: var(--shadow); font-weight: 600; font-size: .96rem; animation: rise .24s var(--ease); }
 /* com uma janela aberta, embaixo à direita ficam os botões dela */
 @media (min-width: 961px) { body:has(.modal-backdrop) .toasts { inset-inline: 0; top: 16px; bottom: auto; align-items: center; } }
+/* numa conversa, o aviso para acima do campo de escrever */
+@media (min-width: 961px) {
+  html:not(.iphone) body:not(:has(.modal-backdrop)):has(#view-chat:not(.hidden)) .toasts { bottom: 98px; }
+  html:not(.iphone)[data-layout="doca"] body:not(:has(.modal-backdrop)):has(#view-chat:not(.hidden)) .toasts { bottom: 176px; }
+}
 .toast .ico { color: inherit; }
 .toast.error { background: var(--solid-danger); color: #fff; }
 
@@ -683,12 +693,10 @@ button.vp-aviso:hover { background: var(--bg5); }
 .tool.recording { background: var(--solid-danger); color: #fff; }
 .tool.recording::after { content: attr(data-time); position: absolute; top: -26px; padding: 1px 7px; border-radius: var(--r-xs); background: var(--solid-danger); color: #fff; font-size: .76rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .composer-lock { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-radius: var(--r-lg); background: var(--bg3); color: var(--text2); font-size: .92rem; }
-.reply-bar, .attach-bar { border-radius: var(--r-lg) var(--r-lg) 0 0; background: var(--bg1); }
+.reply-bar, .attach-bar { margin-bottom: 7px; border-radius: var(--r-lg); background: var(--bg1); }
 .reply-bar { display: flex; align-items: center; gap: 8px; padding: 7px 14px; font-size: .88rem; color: var(--text2); }
 .reply-bar span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attach-bar { display: flex; gap: 10px; padding: 12px 14px; overflow-x: auto; }
-.reply-bar:not(.hidden) + .attach-bar { border-radius: 0; }
-.reply-bar:not(.hidden) ~ .composer, .attach-bar:not(.hidden) ~ .composer { border-top-left-radius: 0; border-top-right-radius: 0; }
 .outbox-bar { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px; padding: 7px 12px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--warn) 12%, var(--bg1)); color: var(--text2); font-size: .84rem; }
 .outbox-bar button { padding: 3px 10px; border-radius: var(--r-pill); background: #ffd676; color: #2a1d00; font-weight: 700; font-size: .8rem; white-space: nowrap; }
 .outbox-bar button.ghost { background: var(--bg4); color: var(--text2); }
@@ -802,8 +810,9 @@ button.vp-aviso:hover { background: var(--bg5); }
 #layer { position: relative; z-index: 100; }
 .modal-backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 20px; background: color-mix(in srgb, var(--bg0) 82%, transparent); animation: fade .15s; }
 [data-claro] .modal-backdrop { background: rgba(16, 39, 74, .55); }
-.modal-backdrop.closing { animation: fade .14s reverse forwards; }
+.modal-backdrop.closing { animation: apaga .14s ease-in forwards; pointer-events: none; }
 .modal { --plano: var(--bg2); display: flex; flex-direction: column; width: min(480px, 100%); max-height: calc(100dvh - 40px); border-radius: var(--r-xl); background: var(--bg2); box-shadow: var(--shadow); animation: pop .18s var(--ease); }
+.modal-backdrop.closing .modal { animation: encolhe .14s ease-in forwards; }
 .modal.sm { width: min(430px, 100%); }
 .modal.md { width: min(640px, 100%); }
 .modal.full { width: min(1080px, 100%); height: min(760px, calc(100dvh - 40px)); }
@@ -1270,7 +1279,7 @@ input[type=color].accent-custom { width: 52px; height: 34px; border-radius: var(
 
 /* ===== 13. Painel ADM ===== */
 .admpage { display: flex; flex-direction: column; min-height: 100%; }
-.adm-tabs { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 4px; padding: 0 20px 10px; overflow-x: auto; scrollbar-width: none; background: var(--bg2); }
+.adm-tabs { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 20px; overflow-x: auto; scrollbar-width: none; background: var(--bg2); }
 .adm-tab { display: flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: var(--r-sm); white-space: nowrap; font-family: var(--display); font-weight: 600; font-size: 1rem; color: var(--text2); }
 .adm-tab:hover { background: var(--bg3); color: var(--text); }
 .adm-tab.active { background: var(--pick); color: var(--pick-ink); }
@@ -1533,6 +1542,8 @@ input[type=color].accent-custom { width: 52px; height: 34px; border-radius: var(
 /* ===== 16. Movimento ===== */
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes fade { from { opacity: 0; } }
+@keyframes apaga { to { opacity: 0; } }
+@keyframes encolhe { to { opacity: 0; transform: scale(.97) translateY(6px); } }
 @keyframes pop { from { opacity: 0; transform: scale(.97) translateY(6px); } }
 @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
 @keyframes blink { 0%, 80%, 100% { opacity: .3; } 40% { opacity: 1; } }

@@ -2,7 +2,7 @@
 // Não há conta aberta, então a conversa com a equipe é encontrada por um código guardado pela pessoa.
 const VISITA_TIPOS = {
   acesso: ['Não consigo entrar', 'key-round'],
-  banimento: ['Fui banido e quero uma revisão', 'gavel']
+  banimento: ['Pedir revisão', 'gavel']
 };
 const codigosDeAjuda = () => { const l = safeJson('dgr_ajuda', []); return Array.isArray(l) ? l.filter(x => x && typeof x.codigo === 'string') : []; };
 const guardarCodigo = (codigo, kind) => safeJsonSet('dgr_ajuda', [{ codigo, kind, em: Date.now() }, ...codigosDeAjuda().filter(x => x.codigo !== codigo)].slice(0, 5));
@@ -53,7 +53,7 @@ async function pedirAjuda({ kind = 'acesso' } = {}) {
       ? await rpc('support:guest', { kind, idConta: form.elements.conta.value, text: form.elements.texto.value, device: aparelhoAtual() }, { silent: true })
       : { error: 'timeout' };
     setBusy(form, false);
-    if (!r.ok) return erroNoForm(form, r.error === 'timeout' ? 'O servidor não respondeu. Tente de novo em alguns segundos.' : r.error);
+    if (!r.ok) return erroNoForm(form, textoDoErro(r));
     guardarCodigo(r.protocolo, kind);
     mostrarAjudaNaEntrada();
     m.el.querySelector('.modal-body').innerHTML = `<p>Seu pedido chegou na equipe.</p>
@@ -82,7 +82,7 @@ function verAjuda() {
   async function abrir(codigo) {
     const r = await conectarParaAjuda() ? await rpc('support:guest-read', { protocolo: codigo }, { silent: true }) : { error: 'timeout' };
     if (!m.el.isConnected) return;
-    if (!r.ok) return escolher(r.error === 'timeout' ? 'O servidor não respondeu. Tente de novo em alguns segundos.' : r.error, codigo);
+    if (!r.ok) return escolher(textoDoErro(r), codigo);
     mostrar(codigo, r.pedido);
   }
 
@@ -102,7 +102,7 @@ function verAjuda() {
       const r = await conectarParaAjuda() ? await rpc('support:guest-reply', { protocolo: codigo, text: campo.value }, { silent: true }) : { error: 'Sem conexão.' };
       b.disabled = false;
       if (r.ok) return mostrar(codigo, r.pedido);
-      toast(r.error === 'timeout' ? 'O servidor não respondeu. Tente de novo em alguns segundos.' : r.error, 'error');
+      toast(textoDoErro(r), 'error');
     };
   }
   escolher();

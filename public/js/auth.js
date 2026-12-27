@@ -1,5 +1,5 @@
 // Tela de entrada: login por ID, criação de conta, recuperação e troca de senha vencida.
-const authState = { regMode: 'fixed', recMode: 'fixed', expMode: 'temp', ticket: null, remember: true };
+const authState = { regMode: 'fixed', recMode: 'fixed', expMode: 'temp', ticket: null, remember: true, guardando: false }; // guardando: número e códigos na tela, ainda não salvos
 
 function showAuthForm(name) {
   ['login', 'register', 'recover', 'expired'].forEach(n => $(`#form-${n}`).classList.toggle('hidden', n !== name));
@@ -8,6 +8,9 @@ function showAuthForm(name) {
   $$('.auth-erro').forEach(e => { e.textContent = ''; });
   const f = $(`#form-${name} input`);
   if (f) setTimeout(() => f.focus(), 20);
+  if (name !== 'recover' || f.value) return;
+  f.value = $('#login-id').value.trim().match(/^#?(\d+)$/)?.[1] || lastUsedId();
+  if (f.value) setTimeout(() => $('#rec-code').focus(), 30);
 }
 
 // O erro aparece junto do botão que a pessoa acabou de apertar, não no canto da tela.
@@ -27,12 +30,13 @@ function showAuth() {
 }
 
 // Quem chega por um convite vê de onde ele veio; sem conta neste aparelho, já cai em Criar conta.
-async function mostrarLinkNaEntrada() {
+// trocar: false só atualiza o convite, sem mexer no formulário que está aberto
+async function mostrarLinkNaEntrada({ trocar = true } = {}) {
   const link = linkRecebido(), box = $('#auth-link');
   if (!link || !box) return;
-  if (!lastUsedId()) showAuthForm('register');
+  if (trocar && !lastUsedId()) showAuthForm('register');
   const r = link.convite ? await rpc('invite:info', { code: link.convite }, { silent: true }) : null;
-  box.innerHTML = r?.ok ? `<p class="small">Você foi convidado para</p>${conviteHtml(r)}` : link.amigo ? `<p>A conta <b data-nt>#${esc(link.amigo)}</b> quer conversar com você. Entre ou crie sua conta para adicionar.</p>` : `<p>${esc(r?.error === 'timeout' ? 'Você tem um convite. Entre ou crie sua conta para usar.' : r?.error)}</p>`;
+  box.innerHTML = r?.ok ? `<p class="small">Convite</p>${conviteHtml(r)}` : link.amigo ? `<p>A conta <b data-nt>#${esc(link.amigo)}</b> quer conversar com você. Entre ou crie sua conta para adicionar.</p>` : `<p>${esc(['timeout', 'Sem conexão.'].includes(r?.error) ? 'Você tem um convite. Entre ou crie sua conta para usar.' : r?.error)}</p>`;
   box.classList.remove('hidden');
 }
 
@@ -64,11 +68,17 @@ function clearToken() {
 // garante conexão com o endereço digitado antes de mandar o formulário
 function ensureConnected() {
   const url = SERVED_BY_SERVER ? location.origin : ($('#server-url').value.trim() || DEFAULT_URL).replace(/\/+$/, '');
+  const mesmo = S.socket && S.serverUrl === url && !S.authTerminated;
+  if (mesmo && S.socket.connected) return Promise.resolve(true);
+  if (!mesmo) connect(url);
+  else if (S.socket.io._readyState !== 'opening') religarAgora(); // uma tentativa em andamento continua
+  const sock = S.socket;
   return new Promise((resolve) => {
-    if (S.socket && S.socket.connected && S.serverUrl === url) return resolve(true);
-    const sock = connect(url);
-    const t = setTimeout(() => { toast(`Não foi possível conectar em ${url}.`, 'error'); resolve(false); }, 6000);
-    sock.once('connect', () => { clearTimeout(t); resolve(true); });
+    const fim = (ligou) => { clearTimeout(t); sock.off('connect', pronto); resolve(ligou); };
+    const pronto = () => fim(true);
+    // o servidor parado pode levar quase um minuto para acordar
+    const t = setTimeout(() => { toast('O servidor não respondeu. Tente de novo em um minuto.', 'error'); fim(false); }, 30000);
+    sock.once('connect', pronto);
   });
 }
 
@@ -97,6 +107,10 @@ function setBusy(form, busy) {
 
 // Exibe ID, senha temporária e códigos de recuperação (uma única vez)
 function showCredentials({ id, tempPassword, passwordExpiresAt, recoveryCodes, title, intro, onContinue }) {
+  // a partir daqui nada recarrega nem troca esta tela: ela aparece uma vez só
+  authState.guardando = true;
+  rememberLastId(id);
+  $('#auth-idioma').classList.add('hidden');
   ['login', 'register', 'recover', 'expired'].forEach(n => $(`#form-${n}`).classList.add('hidden'));
   const box = $('#auth-credentials');
   box.classList.remove('hidden');
@@ -126,10 +140,15 @@ function showCredentials({ id, tempPassword, passwordExpiresAt, recoveryCodes, t
   $('#cred-copy-id').onclick = () => copyText(`#${id}`, 'Número copiado.');
   if (tempPassword) $('#cred-copy-pw').onclick = () => copyText(tempPassword, 'Senha copiada.');
   $('#cred-copy-all').onclick = () => copyText(fileText, 'Tudo copiado. Cole nas suas notas e guarde.');
-  $('#cred-download').onclick = () => download(`nitegr-conta-${id}.txt`, fileText);
+  $('#cred-download').onclick = () => baixarTexto(`nitegr-conta-${id}.txt`, fileText, 'Sua conta está pronta');
   $('#cred-ok').onchange = (e) => { $('#cred-continue').disabled = !e.target.checked; };
-  $('#cred-continue').onclick = onContinue;
+  $('#cred-continue').onclick = () => {
+    authState.guardando = false;
+    $('#auth-idioma').classList.remove('hidden');
+    onContinue();
+  };
 }
+window.addEventListener('beforeunload', (e) => { if (authState.guardando) e.preventDefault(); });
 
 // tela de banimento (o servidor recusa o login enquanto o ban durar)
 function showBanScreen(ban) {
@@ -173,10 +192,18 @@ async function resumeSession() {
     const msg = String(res.error || 'sem resposta');
     if (isSessionError(msg)) {
       clearTimeout(resumeRetry);
-      clearToken(); showAuth(); toast(msg, 'error');
+      clearToken();
+      if (S.ready) {
+        // os dados da conta que saiu não podem continuar atrás da tela de entrada
+        S.authTerminated = true;
+        chat.drafts = {}; saveDrafts();
+        try { sessionStorage.setItem('dgr_saida', msg); } catch {}
+        return location.reload();
+      }
+      showAuth(); toast(msg, 'error');
       return;
     }
-    showConnBanner(`Confirmando a sessão… (${msg}). Tentando de novo.`);
+    showConnBanner('O servidor está demorando para responder. Tentando de novo…');
     clearTimeout(resumeRetry);
     resumeRetry = setTimeout(() => {
       if (S.token && !S.authTerminated && S.socket?.connected) resumeSession();
@@ -233,6 +260,10 @@ function initAuth() {
     $('#reg-hint').textContent = ['Mínimo de 8 caracteres, com letras e números.', 'Fraca', 'Razoável', 'Boa', 'Forte'][sc];
   };
 
+  // estes dois formulários também mostram o erro junto do botão
+  for (const f of [$('#form-recover'), $('#form-expired')]) if (!$('.auth-erro', f)) $('button[type=submit]', f).insertAdjacentHTML('beforebegin', '<p class="auth-erro" role="alert"></p>');
+  $('#rec-id').autocomplete = 'username';
+
   // Entrar
   $('#form-login').onsubmit = async (e) => {
     e.preventDefault();
@@ -253,7 +284,7 @@ function initAuth() {
       $('#login-totp').focus();
       return;
     }
-    if (!res.ok) return erroNoForm(form, res.error === 'timeout' ? 'O servidor não respondeu. Tente de novo em alguns segundos.' : res.error);
+    if (!res.ok) return erroNoForm(form, textoDoErro(res));
     if (res.passwordExpired) { authState.ticket = res.ticket; return showAuthForm('expired'); }
     saveToken(res.token, authState.remember);
     $('#login-password').value = '';
@@ -269,7 +300,8 @@ function initAuth() {
     if (!(await ensureConnected())) return setBusy(form, false);
     const res = await rpc('auth:register', { displayName: $('#reg-name').value, passwordMode: authState.regMode, password: $('#reg-password').value }, { silent: true });
     setBusy(form, false);
-    if (!res.ok) return erroNoForm(form, res.error === 'timeout' ? 'O servidor não respondeu. Tente de novo em alguns segundos.' : res.error);
+    if (res.banned) return showBanScreen(res.banned);
+    if (!res.ok) return erroNoForm(form, textoDoErro(res));
     $('#reg-password').value = '';
     showCredentials({
       ...res,
@@ -282,11 +314,13 @@ function initAuth() {
   $('#form-recover').onsubmit = async (e) => {
     e.preventDefault();
     const form = e.target;
+    $('.auth-erro', form).textContent = '';
     setBusy(form, true);
     if (!(await ensureConnected())) return setBusy(form, false);
-    const res = await rpc('auth:recover', { id: $('#rec-id').value, code: $('#rec-code').value, mode: authState.recMode, newPassword: $('#rec-password').value });
+    const res = await rpc('auth:recover', { id: $('#rec-id').value, code: $('#rec-code').value, mode: authState.recMode, newPassword: $('#rec-password').value }, { silent: true });
     setBusy(form, false);
-    if (!res.ok) return;
+    if (res.banned) return showBanScreen(res.banned);
+    if (!res.ok) return erroNoForm(form, textoDoErro(res));
     $('#rec-password').value = '';
     const go = () => { saveToken(res.token, true); resumeSession(); };
     if (res.tempPassword) showCredentials({ ...res, title: 'Senha trocada', intro: `Você ainda tem ${res.codesLeft} código(s) de recuperação. Todas as outras sessões foram desconectadas.`, onContinue: go });
@@ -297,12 +331,23 @@ function initAuth() {
   $('#form-expired').onsubmit = async (e) => {
     e.preventDefault();
     const form = e.target;
+    $('.auth-erro', form).textContent = '';
     setBusy(form, true);
-    const res = await rpc('auth:change-expired', { ticket: authState.ticket, mode: authState.expMode, newPassword: $('#exp-password').value });
+    if (!(await ensureConnected())) return setBusy(form, false);
+    const res = await rpc('auth:change-expired', { ticket: authState.ticket, mode: authState.expMode, newPassword: $('#exp-password').value }, { silent: true });
     setBusy(form, false);
-    if (!res.ok) { if (/expirou/.test(res.error || '')) showAuthForm('login'); return; }
+    if (res.banned) return showBanScreen(res.banned);
+    if (/expirou/.test(res.error || '')) { showAuthForm('login'); return erroNoForm($('#form-login'), res.error); }
+    if (!res.ok) return erroNoForm(form, textoDoErro(res));
     const go = () => { saveToken(res.token, authState.remember); resumeSession(); };
     if (res.tempPassword) showCredentials({ ...res, title: 'Nova senha temporária', intro: 'Guarde a nova senha. Ela vale por 7 dias.', onContinue: go });
     else go();
   };
+
+  // a sessão acabou com o app aberto e a página recarregou: diz por quê
+  try {
+    const saida = sessionStorage.getItem('dgr_saida');
+    sessionStorage.removeItem('dgr_saida');
+    if (saida) toast(saida, 'error');
+  } catch {}
 }

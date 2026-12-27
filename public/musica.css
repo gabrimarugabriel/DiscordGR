@@ -68,3 +68,15 @@ html.soltando-musica::after { content: ""; position: fixed; inset: 10px; z-index
 }
 html.iphone [data-mus="pasta"] { display: none; }
 html.iphone .musicas .modal-body { height: calc(100dvh - 150px); }
+/* tela baixa: a janela inteira rola, senão a lista fica com duas linhas */
+@media (max-height: 620px) {
+  .musicas .modal-body { display: block; height: auto; max-height: calc(100dvh - 130px); overflow-y: auto; }
+  html.iphone .musicas .modal-body { height: auto; }
+  .musicas .modal-body > * + * { margin-top: 14px; }
+  .mus-lista { overflow: visible; }
+  .mus-player { position: sticky; bottom: 0; z-index: 1; border-radius: 0 0 var(--quina) var(--quina); background: var(--bg2); }
+}
+@media (max-height: 460px) { .mus-player { position: static; } }
+/* buscando com o teclado aberto, o espaço é dos resultados */
+html.iphone.teclado .musicas :is(.mus-player, .mus-pastas, .mus-topo > .btn) { display: none; }
+html.iphone .mus-player input[type=range] { height: 44px; margin-block: -10px; }

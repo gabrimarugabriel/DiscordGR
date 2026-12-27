@@ -157,7 +157,10 @@ async function trazer(database, cfg = configuracao()) {
       const linhas = [];
       for (let i = 0; i < partes.length; i++) {
         if (Number(partes[i].match(/(\d+)\.gz$/)?.[1]) !== i + 1) { console.error(`[cofre] falta a parte ${i + 1} do diário; usando até ali.`); break; }
-        linhas.push(...JSON.parse(zlib.gunzipSync(diario[i])));
+        let parte;
+        try { parte = JSON.parse(zlib.gunzipSync(diario[i])); }
+        catch { console.error(`[cofre] a parte ${i + 1} do diário está ruim; usando até ali.`); break; }
+        for (const l of parte) linhas.push(l);
       }
       const contas = database.aplicarDiario(pronto, linhas);
       fs.renameSync(pronto, database.DB_PATH);

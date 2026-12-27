@@ -144,7 +144,9 @@ function criar(s) {
       if (e.ctx.kind === 'dm' && s.interactError(msg.authorId, e.ctx)) continue; // os dois não se falam mais
       const min = Math.max(1, Math.round(falta / MIN));
       for (const [uid, r] of Object.entries(c.respostas)) if (r !== 'nao' && s.isOnline(uid) && s.canRead(uid, e.ctx)) s.emitToUser(uid, 'app:notify', { text: `${c.titulo} começa em ${min} min.` });
-      s.systemMessage(e.ctx, `O combinado **${emNegrito(c.titulo)}** começa em ${min} min.`);
+      // em servidor, só a menção avisa quem está com o programa minimizado ou fechado
+      const fora = e.ctx.kind !== 'server' ? [] : Object.entries(c.respostas).filter(([uid, r]) => r !== 'nao' && !s.isOnline(uid) && s.canRead(uid, e.ctx)).slice(0, 30).map(([uid]) => ` <@${uid}>`);
+      s.systemMessage(e.ctx, `O combinado **${emNegrito(c.titulo)}** começa em ${min} min.${fora.join('')}`);
     }
   }
 

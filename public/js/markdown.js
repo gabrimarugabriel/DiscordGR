@@ -13,6 +13,26 @@ function safeUrl(url) {
   return /^https?:\/\/[^\s"'<>]+$/i.test(url) ? url : null;
 }
 
+// Tira do fim do link o que é da frase: ponto, aspas, negrito e o ) que não foi aberto dentro dele.
+// "_" e "-" ficam, porque existem no fim de endereços de verdade.
+function fimDoLink(url, sublinhado) {
+  for (;;) {
+    const corte = /&#39;$/.test(url) ? 5 : /~~$/.test(url) || (sublinhado && /__$/.test(url)) ? 2
+      : /[.,:!?*]$/.test(url) || (/;$/.test(url) && !/&amp;$/.test(url)) || (/\)$/.test(url) && url.split(')').length > url.split('(').length) ? 1 : 0;
+    if (!corte) return url;
+    url = url.slice(0, -corte);
+  }
+}
+const enderecoDe = (url) => safeUrl(url.replace(/&#39;/g, '%27').replace(/&quot;/g, '%22').replace(/&amp;/g, '&'));
+// o texto do link mostra um site e o endereço é de outro
+function linkDisfarcado(texto, url) {
+  const visto = /(?:https?:\/\/)?(?:www\.)?((?:[a-z0-9-]+\.)+[a-z]{2,})/i.exec(texto)?.[1].toLowerCase();
+  if (!visto) return false;
+  if (/^https?:\/\/[^\/?#]*[@\\]/i.test(url)) return true;
+  const site = /^https?:\/\/([^\/?#:]+)/i.exec(url)?.[1].toLowerCase().replace(/^www\./, '');
+  return site !== visto && !site?.endsWith('.' + visto);
+}
+
 function renderMarkdown(rawText, ctx = {}) {
   if (!rawText) return '';
   const figurinha = figurinhaDe(rawText);
@@ -31,14 +51,13 @@ function renderMarkdown(rawText, ctx = {}) {
   text = text.replace(/`([^`\n]+)`/g, (_, c) => hold(`<code class="inline-code">${c}</code>`));
 
   // links mascarados e URLs soltas
-  text = text.replace(/\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)/g, (m, label, url) => {
-    const u = safeUrl(url.replace(/&amp;/g, '&'));
-    return u ? hold(`<a href="${escapeHtml(u)}" target="_blank" rel="noopener noreferrer" class="md-link">${label}</a>`) : m;
+  text = text.replace(/\[([^\]\n]{1,200})\]\((https?:\/\/(?:[^\s()\u0000]|\([^\s()\u0000]*\))+)\)/g, (m, label, url) => {
+    const u = enderecoDe(url);
+    return u ? hold(`<a href="${escapeHtml(u)}" title="${escapeHtml(u)}" ${linkDisfarcado(label, u) ? 'data-destino ' : ''}target="_blank" rel="noopener noreferrer" class="md-link">${label}</a>`) : m;
   });
-  text = text.replace(/https?:\/\/[^\s<\u0000]+[^\s<.,;:!?)\u0000]/g, (url) => {
-    const raw = url.replace(/&amp;/g, '&').replace(/&#39;|&quot;/g, '');
-    const u = safeUrl(raw);
-    return u ? hold(`<a href="${escapeHtml(u)}" target="_blank" rel="noopener noreferrer" class="md-link">${url}</a>`) : url;
+  text = text.replace(/https?:\/\/(?:(?!&quot;|&lt;|&gt;|\|\|)[^\s<\u0000])+/g, (tudo, pos, texto) => {
+    const url = fimDoLink(tudo, texto.slice(Math.max(0, pos - 2), pos) === '__'), u = enderecoDe(url);
+    return u ? hold(`<a href="${escapeHtml(u)}" target="_blank" rel="noopener noreferrer" class="md-link">${url}</a>`) + tudo.slice(url.length) : tudo;
   });
 
   // menções <@ID>, @everyone/@here e canais <#id>
@@ -66,7 +85,13 @@ function renderMarkdown(rawText, ctx = {}) {
   text = text.replace(/__(.+?)__/g, '<u>$1</u>');
   text = text.replace(/(^|[^*\w])\*(?!\s)([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
   text = text.replace(/~~(.+?)~~/g, '<del>$1</del>');
-  text = text.replace(/\|\|(.+?)\|\|/g, '<span class="spoiler" data-spoiler>$1</span>');
+  text = text.replace(/\|\|(.+?)\|\|/g, (_, dentro) => {
+    // links e menções têm cor própria: aqui dentro usam a do spoiler, que é transparente até abrir
+    for (const [, n] of dentro.matchAll(/\u0000(\d+)\u0000/g)) {
+      placeholders[n] = placeholders[n].replace(/^<(a|span)\b/, (_, tag) => `<${tag} style="color:inherit;background:none${tag === 'a' ? ';text-decoration:underline' : ''}"`);
+    }
+    return `<span class="spoiler" data-spoiler>${dentro}</span>`;
+  });
 
   text = text.replace(/\n/g, '<br>');
   // restaura (aninhado: placeholders podem conter placeholders)
@@ -98,10 +123,14 @@ function botaoDeFora(url, texto) {
 function extractEmbeds(rawText) {
   if (!rawText) return '';
   let html = '';
-  const yt = rawText.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+  const texto = String(rawText).replace(/```[\s\S]*?```|`[^`\n]+`/g, ' ');
+  // o que está em spoiler também só carrega quando a pessoa toca
+  const tapado = Array.from(texto.matchAll(/\|\|([\s\S]+?)\|\|/g), m => m[1]).join('\n');
+  const segura = (url, achado) => seguraDeFora(url) || (tapado.includes(achado) && !deForaLiberados.has(url));
+  const yt = texto.match(/(?:youtube\.com\/(?:watch\?(?:[^\s#]*&)?v=|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/);
   const video = yt && `https://www.youtube.com/embed/${yt[1]}`;
-  if (yt) html += seguraDeFora(video) ? botaoDeFora(video, 'Toque para carregar o vídeo') : `<div class="embed"><iframe src="${video}" title="YouTube" loading="lazy" frameborder="0" allow="encrypted-media; picture-in-picture" allowfullscreen></iframe></div>`;
-  const img = rawText.match(/https?:\/\/[^\s"'<>]+\.(?:png|jpe?g|gif|webp)(?:\?[^\s"'<>]*)?/i);
-  if (img && safeUrl(img[0])) html += seguraDeFora(img[0]) ? botaoDeFora(img[0], 'Toque para carregar a imagem') : `<div class="embed"><img src="${escapeHtml(img[0])}" class="embed-img" alt="" loading="lazy" decoding="async" data-zoom /></div>`;
+  if (yt) html += segura(video, yt[0]) ? botaoDeFora(video, 'Toque para carregar o vídeo') : `<div class="embed"><iframe src="${video}" title="YouTube" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" frameborder="0" allow="encrypted-media; picture-in-picture" allowfullscreen></iframe></div>`;
+  const img = texto.match(/https?:\/\/(?:(?!\|\|)[^\s"'<>])+\.(?:png|jpe?g|gif|webp)(?:\?(?:(?!\|\|)[^\s"'<>])*)?/i);
+  if (img && safeUrl(img[0])) html += segura(img[0], img[0]) ? botaoDeFora(img[0], 'Toque para carregar a imagem') : `<div class="embed"><img src="${escapeHtml(img[0])}" class="embed-img" alt="" loading="lazy" decoding="async" data-zoom /></div>`;
   return html;
 }

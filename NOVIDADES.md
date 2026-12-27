@@ -40,7 +40,7 @@ A numeração recomeçou em 1.0 na primeira versão aberta para todo mundo. Por 
 - **Voz:** mais qualidade, correção de falhas da internet e um ajuste que deixa todo mundo em volume parecido.
 - **Modo Estúdio:** microfone em estéreo e sem filtros, para tocar ou cantar.
 - **Transmissão de tela:** a imagem começa nítida mais rápido, o limite de qualidade subiu e o app escolhe o formato de vídeo que a sua placa faz melhor. Cada tela mostra tamanho, quadros por segundo e formato.
-- **Menos memória no Windows:** @@MEMORIA@@
+- **Menos memória no Windows:** minimizado por um minuto, o programa usa cerca de 3 MB e continua avisando quando chega mensagem ou ligação. Não vale durante chamadas, músicas e envios. Com a janela aberta, o uso continua em torno de 100 MB. Dá para desligar em Configurações → Aparência.
 
 ---
 

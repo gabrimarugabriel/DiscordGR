@@ -3,7 +3,9 @@
 const chamada = {
   atual: null,   // {id, uid, canal, fase: 'chamando' | 'tocando' | 'entrando' | 'ativa', aberta}
   toque: null,   // repetição do toque
-  limite: null   // segurança caso o aviso do servidor não chegue
+  limite: null,  // segurança caso o aviso do servidor não chegue
+  espera: null,  // ligação que chegou enquanto eu ainda abria o microfone para ligar: {l, ate}
+  focoAntes: null // onde o teclado estava antes de a tela da ligação cobrir tudo
 };
 
 function pararToque() {
@@ -12,7 +14,20 @@ function pararToque() {
   chamada.toque = chamada.limite = null;
   navigator.vibrate?.(0);
 }
-function fecharTelaDaChamada() { $('#chamada')?.remove(); }
+// o que fica atrás da ligação não recebe teclado nem leitor de tela
+const prenderFundo = (sim) => { for (const id of ['#app', '#layer']) $(id).inert = sim; };
+// trocar = só vai redesenhar: o fundo segue preso e o foco não volta ainda
+function fecharTelaDaChamada(trocar = false) {
+  const el = $('#chamada');
+  if (!el) return;
+  el.remove();
+  if (trocar) return;
+  prenderFundo(false);
+  const antes = chamada.focoAntes;
+  chamada.focoAntes = null;
+  // no celular devolver o foco abriria o teclado
+  if (!aparelhoDeToque() && antes?.isConnected && antes !== document.body) antes.focus({ preventScroll: true });
+}
 
 // Some com tudo da ligação neste aparelho. O microfone só fecha se não estiver em uso numa sala.
 function fimDaChamada() {
@@ -20,6 +35,10 @@ function fimDaChamada() {
   chamada.atual = null;
   fecharTelaDaChamada();
   if (!voice.channelId && !voice.joining && !voice.voltando) stopLocalMic();
+  // alguém ligou enquanto eu começava a minha: agora toca
+  const e = chamada.espera;
+  chamada.espera = null;
+  if (e && e.ate > Date.now()) chegouLigacao({ ...e.l, restam: e.ate - Date.now() });
 }
 
 async function ligarPara(uid) {
@@ -42,6 +61,7 @@ async function ligarPara(uid) {
     return toast(res.motivo === 'ocupado' ? 'Essa pessoa está em outra ligação. Deixamos um aviso na conversa.' : 'Essa pessoa pediu para não ser perturbada. Deixamos um aviso na conversa.', 'error');
   }
   c.id = res.ligacao.id;
+  chamada.espera = null;
   if (res.atendida) return entrarNaLigacao(c); // a pessoa estava me ligando na mesma hora
   audioEngine.playTone('chamando');
   chamada.toque = setInterval(() => audioEngine.playTone('chamando'), 4000);
@@ -50,7 +70,10 @@ async function ligarPara(uid) {
 
 function chegouLigacao(l, tentativa = 0) {
   if (!S.ready) { if (tentativa < 12) setTimeout(() => chegouLigacao(l, tentativa + 1), 400); return; }
-  if (chamada.atual) return;
+  if (chamada.atual) {
+    if (!chamada.atual.id) chamada.espera = { l, ate: Date.now() + l.restam };
+    return;
+  }
   const c = chamada.atual = { id: l.id, uid: l.de, canal: l.canal, fase: 'tocando', aberta: true };
   desenharChamada();
   const toca = () => { audioEngine.playTone('ligacao'); navigator.vibrate?.([350, 150, 350]); };
@@ -68,7 +91,7 @@ async function atenderChamada() {
   audioEngine.ensureContext();
   desenharChamada();
   await abrirMicrofone();
-  if (chamada.atual !== c) return;
+  if (chamada.atual !== c) { if (!chamada.atual) fimDaChamada(); return; } // acabou enquanto o microfone abria: fecha de novo
   const res = await rpc('call:accept', { id: c.id });
   if (chamada.atual !== c) return;
   if (!res.ok) return fimDaChamada();
@@ -99,6 +122,7 @@ function desligarChamada() {
 }
 
 function acabouLigacao({ id, motivo }) {
+  if (chamada.espera?.l.id === id) chamada.espera = null;
   const c = chamada.atual;
   if (!c || c.id !== id) return;
   const euLiguei = c.fase === 'chamando';
@@ -120,6 +144,7 @@ function bindChamadaEvents(sock) {
   sock.on('call:accepted', ({ id }) => { const c = chamada.atual; if (c?.id === id && c.fase === 'chamando') entrarNaLigacao(c); });
   sock.on('call:end', acabouLigacao);
   sock.on('disconnect', () => {
+    chamada.espera = null;
     // tocando: se ainda estiver valendo, o servidor manda de novo quando a conexão voltar
     const c = chamada.atual;
     if (!c || c.fase === 'ativa') return;
@@ -133,8 +158,10 @@ function abrirChamada() { if (chamada.atual) { chamada.atual.aberta = true; dese
 function minimizarChamada() { if (chamada.atual?.fase === 'ativa') { chamada.atual.aberta = false; fecharTelaDaChamada(); } }
 
 function desenharChamada() {
-  const c = chamada.atual;
-  fecharTelaDaChamada();
+  const c = chamada.atual, antiga = $('#chamada');
+  const botaoFocado = antiga?.contains(document.activeElement) ? document.activeElement.dataset.ch : null;
+  if (!antiga && c?.aberta) chamada.focoAntes = document.activeElement;
+  fecharTelaDaChamada(!!c?.aberta);
   if (!c || !c.aberta) return;
   const nome = prof(c.uid).displayName;
   const ativa = c.fase === 'ativa';
@@ -142,7 +169,11 @@ function desenharChamada() {
   el.id = 'chamada';
   el.className = `ligacao chamada ${c.fase === 'tocando' ? 'tocando' : ''} ${ativa ? 'ativa' : ''}`;
   el.setAttribute('role', ativa ? 'dialog' : 'alertdialog');
+  el.setAttribute('aria-modal', 'true');
   el.setAttribute('aria-label', 'Ligação');
+  el.setAttribute('aria-labelledby', 'chamada ch-nome');
+  el.tabIndex = -1;
+  el.style.outline = 'none';
   const botao = (acao, ic, titulo, cls = '') => `<div class="ch-botao"><button class="round-btn ${cls}" data-ch="${acao}" aria-label="${titulo}">${icon(ic, 24)}</button><small>${titulo}</small></div>`;
   let botoes = '';
   if (c.fase === 'tocando') botoes = botao('recusar', 'phone-off', 'Recusar', 'lig-nao') + botao('atender', 'phone', 'Atender', 'lig-sim');
@@ -153,13 +184,16 @@ function desenharChamada() {
   el.innerHTML = `<div class="lig-card">
     ${ativa ? `<button class="ghost-icon ch-minimizar" data-ch="minimizar" title="Minimizar">${icon('chevron-down', 22)}</button>` : ''}
     <div class="lig-foto" data-voice-user="${esc(c.uid)}">${avatarHtml(c.uid, 112)}</div>
-    <h2 data-nt>${esc(nome)}</h2>
+    <h2 id="ch-nome" data-nt>${esc(nome)}</h2>
     <p class="lig-estado">${c.fase === 'tocando' ? 'está te ligando…' : c.fase === 'chamando' ? 'Chamando…' : 'Conectando…'}</p>
     ${c.fase === 'chamando' && prof(c.uid).status === 'offline' ? '<p class="muted small ch-dica">Essa pessoa aparece offline. Se ela abrir o app agora, vai tocar.</p>' : ''}
     <div class="ch-avisos"></div>
     ${ativa ? `<label class="ch-volume">${icon('volume-2', 18)}<input type="range" min="0" max="200" value="${vol}" aria-label="Volume da pessoa" /><span>${vol}%</span></label>` : ''}
     <div class="lig-acoes">${botoes}</div></div>`;
   document.body.appendChild(el);
+  prenderFundo(true);
+  // o foco vai para a tela, nunca direto para Atender ou Recusar: quem estava digitando não age sem querer
+  ((botaoFocado && el.querySelector(`[data-ch="${botaoFocado}"]`)) || el).focus({ preventScroll: true });
   const acoes = {
     recusar: desligarChamada, desligar: desligarChamada, atender: atenderChamada, minimizar: minimizarChamada,
     mudo: toggleMute, ouvir: toggleDeafen, camera: alternarCamera, tela: () => { const r = el.querySelector('[data-ch="tela"]').getBoundingClientRect(); if (!transmitindo()) minimizarChamada(); alternarTela(r); }
@@ -201,3 +235,10 @@ function atualizarChamada() {
   marcar('camera', !!camera.minha, camera.minha ? 'video-off' : 'video', camera.minha ? 'Desligar câmera' : 'Ligar câmera');
   marcar('tela', transmitindo(), transmitindo() ? 'monitor-off' : 'monitor-up', transmitindo() ? 'Parar transmissão' : 'Transmitir tela');
 }
+
+// Esc com a ligação na tela só minimiza (se já atendida); nunca recusa nem fecha o que está atrás
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.cancelBubble || !$('#chamada') || $('#tela-cheia') || openMenuEl || popEl) return;
+  e.stopPropagation();
+  minimizarChamada();
+}, true);

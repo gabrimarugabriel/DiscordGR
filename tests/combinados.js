@@ -16,7 +16,7 @@ function comRelogio() {
   let t = Date.UTC(2030, 0, 10, 12);
   const db = { messages: {} }, avisos = [], sistema = [], salvos = [];
   const m = criar({
-    db, agora: () => t, resolveChannel: (id) => (db.messages[id] ? { kind: 'group', id, members: ['1', '2', '3', '4'] } : null), canRead: (uid, ctx) => !!ctx && uid !== '9',
+    db, agora: () => t, resolveChannel: (id) => (db.messages[id] ? { kind: id === 's' ? 'server' : 'group', id, members: ['1', '2', '3', '4'] } : null), canRead: (uid, ctx) => !!ctx && uid !== '9',
     canViewChannel: () => true, hasPerm: () => false, interactError: () => null, findMessage: (c, id) => db.messages[c]?.find(x => x.id === id) || null,
     cleanName: (v, n) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, n), systemMessage: (ctx, x) => sistema.push(x), emitToUser: (uid, ev, d) => avisos.push([uid, d.text]),
     isOnline: (uid) => uid !== '3', mudou: (ctx, msg) => salvos.push(msg.id)
@@ -43,6 +43,15 @@ function comRelogio() {
   m.avisar(); m.avisar(); t += MIN; m.avisar();
   checks.avisaUmaVezSo = sistema.length === 1 && /começa em 10 min/.test(sistema[0]) && !/@everyone/.test(sistema[0]) && c.combinado.avisado && salvos.includes(c.id);
   checks.avisaSoQuemVaiEEstaOnline = avisos.map(a => a[0]).join() === '1,2';
+  // em servidor, quem respondeu e está fora é marcado: a menção conta como aviso ao voltar
+  const noServidor = { ...marcar({ inicio: t + 5 * MIN }) };
+  db.messages.c.pop();
+  db.messages.s = [noServidor];
+  noServidor.combinado = { ...noServidor.combinado, chave: 'c'.repeat(24), respostas: { 1: 'vou', 3: 'talvez', 9: 'vou' } };
+  m.registrar('s', noServidor);
+  m.avisar(); m.avisar();
+  checks.marcaQuemEstaFora = sistema.length === 2 && sistema.pop().endsWith('começa em 5 min. <@3>');
+  delete db.messages.s;
   const antigo = marcar({ inicio: t + 5 * MIN });
   t += 6 * MIN;
   m.refazer(); m.avisar();

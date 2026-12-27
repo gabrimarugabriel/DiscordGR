@@ -34,9 +34,15 @@ function temasHtml(a) {
       <div class="segmented">${VIDROS.map(([k, l, d]) => `<button class="seg ${a.vidro === k ? 'active' : ''}" data-ap="vidro" data-v="${k}" aria-pressed="${a.vidro === k}"><strong>${l}</strong><small>${d}</small></button>`).join('')}</div></section>`;
 }
 const CORES_DO_TEMA = [['fundo', 'Fundo'], ['destaque', 'Destaque'], ['segunda', 'Segunda cor'], ['aviso', 'Avisos']];
+// quem nunca criou um tema começa pelas cores que já estão na tela
+function coresDeAgora() {
+  const css = getComputedStyle(document.documentElement), cor = (n) => css.getPropertyValue(n).trim();
+  const c = { fundo: cor('--bg0'), destaque: cor('--accent'), segunda: cor('--accent-3'), aviso: cor('--punch') };
+  return Object.values(c).every(x => /^#[0-9a-f]{6}$/i.test(x)) ? { ...c, claro: document.documentElement.hasAttribute('data-claro') } : {};
+}
 function meuTemaHtml(a) {
-  const t = niteAparencia.meuTema(), usando = a.theme === 'meu';
-  return `<div class="meu-tema"><header><h4>Meu tema</h4><button class="btn sm ${usando ? '' : 'primary'}" id="tm-usar">${usando ? 'Em uso' : 'Usar o meu tema'}</button></header>
+  const t = { ...niteAparencia.meuTema(), ...(safeGet('dgr_meu_tema') ? {} : coresDeAgora()) }, usando = a.theme === 'meu';
+  return `<div class="meu-tema"><header><h4>Meu tema</h4><div class="row gap">${safeGet('dgr_meu_tema_antes') ? '<button class="btn sm" id="tm-voltar">Restaurar</button>' : ''}<button class="btn sm ${usando ? '' : 'primary'}" id="tm-usar">${usando ? 'Em uso' : 'Usar o meu tema'}</button></div></header>
     ${CORES_DO_TEMA.map(([k, l]) => `<label class="cor-campo"><input type="color" value="${t[k]}" data-minha-cor="${k}" /> ${l}</label>`).join('')}
     <label class="switch-row inline"><span>Tema claro</span><input type="checkbox" class="switch" id="tm-claro" ${t.claro ? 'checked' : ''} /></label>
     <div class="row gap wrap"><button class="btn sm" id="tm-publicar">${icon('upload', 15)} Publicar na comunidade</button><button class="btn sm" id="tm-copiar">${icon('copy', 15)} Copiar código</button><button class="btn sm" id="tm-colar">${icon('download', 15)} Usar um código</button></div></div>`;
@@ -59,7 +65,10 @@ function lerCodigoDoTema(txt) {
   } catch { return null; }
 }
 function usarTemaDeFora(t) {
-  guardarMeuTema({ nome: String(t.nome || 'Meu tema').slice(0, 30), claro: !!t.claro, ...Object.fromEntries(CORES_DO_TEMA.map(([k]) => [k, t[k]])) });
+  // o tema criado pela pessoa fica guardado; o que veio de fora leva a marca para não tomar o lugar dele
+  const antes = safeJson('dgr_meu_tema', null);
+  if (antes && !antes.deFora) safeJsonSet('dgr_meu_tema_antes', antes);
+  guardarMeuTema({ deFora: true, nome: String(t.nome || 'Meu tema').slice(0, 30), claro: !!t.claro, ...Object.fromEntries(CORES_DO_TEMA.map(([k]) => [k, t[k]])) });
   for (const p of PARTES_DO_ESTILO.slice(1)) if (niteAparencia.OPCOES[p].includes(t[p])) niteAparencia.mudar(p, t[p]);
   niteAparencia.mudar('accent', null);
   applyAppearance();
@@ -69,8 +78,10 @@ function ligarTemas(box, change) {
   box.querySelectorAll('[data-estilo]').forEach(b => b.onclick = () => { const e = ESTILOS.find(x => x.id === b.dataset.estilo); usarEstilo(e); change('theme', e.theme); });
   box.querySelectorAll('[data-layout-opt]').forEach(b => b.onclick = () => change('layout', b.dataset.layoutOpt));
   const meu = () => ({ ...niteAparencia.meuTema(), claro: box.querySelector('#tm-claro').checked, ...Object.fromEntries([...box.querySelectorAll('[data-minha-cor]')].map(i => [i.dataset.minhaCor, i.value])) });
-  const usar = () => { niteAparencia.mudar('accent', null); guardarMeuTema(meu()); };
-  box.querySelectorAll('[data-minha-cor]').forEach(i => { i.oninput = usar; i.onchange = () => { usar(); change('theme', 'meu'); }; });
+  // a "Cor de destaque" escolhida por cima do tema vai junto: é ela que está na tela
+  const paraMandar = () => { const a = niteAparencia.atual(); return { ...meu(), ...(a.theme === 'meu' && a.accent ? { destaque: a.accent } : {}) }; };
+  const usar = (mais = {}) => { niteAparencia.mudar('accent', null); guardarMeuTema({ ...meu(), ...mais }); };
+  box.querySelectorAll('[data-minha-cor]').forEach(i => { i.oninput = () => usar(); i.onchange = () => { usar(); change('theme', 'meu'); }; });
   box.querySelector('#tm-claro').onchange = (e) => {
     // trocar de claro para escuro com o mesmo fundo deixaria tudo ilegível: o fundo vai junto
     const f = box.querySelector('[data-minha-cor="fundo"]'), n = parseInt(f.value.slice(1), 16), brilho = ((n >> 16) * .3 + (n >> 8 & 255) * .59 + (n & 255) * .11);
@@ -78,8 +89,15 @@ function ligarTemas(box, change) {
     if (!e.target.checked && brilho > 90) f.value = '#101426';
     usar(); change('theme', 'meu');
   };
-  box.querySelector('#tm-usar').onclick = () => { usar(); change('theme', 'meu'); };
-  box.querySelector('#tm-copiar').onclick = () => copyText(codigoDoTema(meu()), 'Código copiado. Quem colar em Aparência usa o mesmo tema.');
+  // só voltar a usar não transforma o tema de fora em tema da pessoa
+  box.querySelector('#tm-usar').onclick = () => { usar({ deFora: safeJson('dgr_meu_tema', {}).deFora }); change('theme', 'meu'); };
+  box.querySelector('#tm-voltar')?.addEventListener('click', () => {
+    const copia = safeJson('dgr_meu_tema_antes', null);
+    if (copia) { niteAparencia.mudar('accent', null); guardarMeuTema(copia); }
+    safeRemove('dgr_meu_tema_antes');
+    change('theme', 'meu');
+  });
+  box.querySelector('#tm-copiar').onclick = () => copyText(codigoDoTema(paraMandar()), 'Código copiado. Quem colar em Aparência usa o mesmo tema.');
   box.querySelector('#tm-colar').onclick = async () => {
     const txt = await promptDialog('Usar um código', { label: 'Código do tema', placeholder: 'NITE1.…', ok: 'Usar', maxlength: 1300 });
     if (!txt) return;
@@ -88,11 +106,12 @@ function ligarTemas(box, change) {
     usarTemaDeFora(t); change('theme', 'meu');
   };
   box.querySelector('#tm-publicar').onclick = async () => {
-    const t = meu(), nome = await promptDialog('Publicar na comunidade', { label: 'Nome do tema', value: t.nome === 'Meu tema' ? '' : t.nome, ok: 'Publicar', maxlength: 30 });
+    const t = paraMandar(), nome = await promptDialog('Publicar na comunidade', { label: 'Nome do tema', value: t.nome === 'Meu tema' ? '' : t.nome, ok: 'Publicar', maxlength: 30 });
     if (!nome) return;
     const a = niteAparencia.atual();
     const res = await rpc('temas:publicar', { ...t, ...Object.fromEntries(PARTES_DO_ESTILO.slice(1).map(p => [p, a[p]])), nome });
     if (!res.ok) return;
+    niteAparencia.mudar('accent', null);
     guardarMeuTema({ ...t, nome });
     change('theme', 'meu');
     toast('Tema publicado. Todo mundo pode usar.', 'success');

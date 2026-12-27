@@ -9,7 +9,7 @@ const store = require('./store');
 
 const GERAL = 'srv-geral', FESTA = '🎉';
 const SEG = 1000, MIN = 60 * SEG, HORA = 60 * MIN, DIA = 24 * HORA;
-const MAX = { lembretesPorPessoa: 10, lembretesPorServidor: 500, sorteios: 5, meus: 5, comandos: 25, palavras: 100 };
+const MAX = { lembretesPorPessoa: 10, lembretesPorServidor: 500, sorteios: 5, ultimos: 20, meus: 5, comandos: 25, palavras: 100 };
 // cargo automático só pode dar o que qualquer pessoa comum teria
 const PERMISSOES_LEVES = ['SEND_MESSAGES', 'CONNECT_VOICE', 'STREAM_SCREEN', 'CREATE_INVITE'];
 const EQUIPE = ['ADMINISTRATOR', 'MANAGE_SERVER', 'MANAGE_CHANNELS', 'MANAGE_ROLES', 'MANAGE_MESSAGES', 'KICK_MEMBERS', 'BAN_MEMBERS', 'TIMEOUT_MEMBERS'];
@@ -37,7 +37,8 @@ const COMANDOS = {
   nivel: ['niveis', '[@alguém]', 'Mostra o nível e os pontos', ['xp', 'rank']],
   ranking: ['niveis', '', 'As dez pessoas com mais pontos', ['top']],
   sortear: ['sorteio', '10m prêmio', 'Abre um sorteio no canal', ['sorteio']],
-  encerrar: ['sorteio', '', 'Encerra agora o sorteio do canal', []]
+  encerrar: ['sorteio', '', 'Encerra agora o sorteio do canal', []],
+  resortear: ['sorteio', '', 'Tira outro nome no último sorteio do canal', []]
 };
 const APELIDOS = new Map(Object.entries(COMANDOS).flatMap(([c, v]) => [[c, c], ...v[3].map(a => [a, c])]));
 
@@ -90,11 +91,14 @@ const FICHAS = {
   sorteio: (b) => ({
     ligado: sim(b.ligado, false), minutos: inteiro(b.minutos, 1, 10080, 60), ganhadores: inteiro(b.ganhadores, 1, 10, 1), todos: sim(b.todos, false),
     abertos: lista(b.abertos).filter(a => objeto(a) && id(a.canal) && id(a.msg) && quando(a.fim) && uid(a.por))
-      .slice(0, MAX.sorteios).map(a => ({ canal: a.canal, msg: a.msg, fim: a.fim, por: a.por, premio: linha(a.premio, 120) || 'Sorteio', ganhadores: inteiro(a.ganhadores, 1, 10, 1) }))
+      .slice(0, MAX.sorteios).map(a => ({ canal: a.canal, msg: a.msg, fim: a.fim, por: a.por, premio: linha(a.premio, 120) || 'Sorteio', ganhadores: inteiro(a.ganhadores, 1, 10, 1) })),
+    // o último encerrado de cada canal, para tirar outro nome se quem ganhou não aparecer
+    ultimos: lista(b.ultimos).filter(a => objeto(a) && id(a.canal) && id(a.msg) && quando(a.fim) && uid(a.por))
+      .slice(-MAX.ultimos).map(a => ({ canal: a.canal, msg: a.msg, fim: a.fim, por: a.por, premio: linha(a.premio, 120) || 'Sorteio', sairam: lista(a.sairam).filter(uid).slice(-100) }))
   }),
   programador: (b) => {
     const hash = typeof b.hash === 'string' && /^[0-9a-f]{64}$/.test(b.hash) ? b.hash : '';
-    return { ligado: !!hash && sim(b.ligado, false), hash, criadoEm: hash && quando(b.criadoEm) ? b.criadoEm : 0 };
+    return { ligado: !!hash && sim(b.ligado, false), hash, criadoEm: hash && quando(b.criadoEm) ? b.criadoEm : 0, por: hash && uid(b.por) ? b.por : '' };
   }
 };
 // o que a tela pode mudar; listas, pontos e o hash do token só o servidor escreve
@@ -130,6 +134,27 @@ function tempo(t) {
   for (const [, n, u] of t.toLowerCase().matchAll(/(\d+)(seg|min|s|m|h|d)/g)) ms += n * (u[0] === 's' ? SEG : u[0] === 'm' ? MIN : u === 'h' ? HORA : DIA);
   return ms;
 }
+// Lê o tempo no começo do texto: "10m x", "1h30m x", "10 minutos x", "em 1 hora e 30 minutos x". Devolve { ms, sobra }.
+const PARTE = /^(\d{1,4})(\s*)(segundos?|seg|s|minutos?|min|m|horas?|h|dias?|d)(?!\p{L})/iu;
+function lerTempo(resto) {
+  const nada = { ms: 0, sobra: resto };
+  let t = resto.replace(/^(?:em|daqui a)\s+(?=\d)/i, ''), ms = 0;
+  for (let ligacao = ''; ;) {
+    const m = PARTE.exec(t);
+    if (!m) { t = ligacao + t; break; }
+    const depois = t.slice(m[0].length);
+    if (m[2] && /^\s+de\s/i.test(depois)) { // "3 dias de spa" é o prêmio
+      if (!ms || ligacao.trim()) return nada;
+      t = ligacao + t;
+      break;
+    }
+    const u = m[3][0].toLowerCase();
+    ms += m[1] * (u === 's' ? SEG : u === 'm' ? MIN : u === 'h' ? HORA : DIA);
+    ligacao = /^(?:\s+e)?\s+(?=\d)/i.exec(depois)?.[0] || '';
+    t = depois.slice(ligacao.length);
+  }
+  return ms ? { ms, sobra: t.replace(/^[\s,:]+/, '') } : nada;
+}
 function porExtenso(ms) {
   const partes = [];
   let resto = Math.max(1, Math.round(ms / SEG));
@@ -147,7 +172,8 @@ const pontosDo = (nivel) => 50 * nivel * (nivel + 1);
 const nivelDe = (xp) => Math.floor((Math.sqrt(1 + xp / 12.5) - 1) / 2 + 1e-9);
 
 // ---------- o que o Xerife procura ----------
-const LINK = /(?:https?:\/\/|www\.)\S|(?:^|[^\w@.-])[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|br|gg|io|xyz|ly)(?![\w-])/i;
+// .me, .be e outros que são palavras comuns só contam com caminho depois: "oi.me chama" não é link
+const LINK = /(?:https?:\/\/|www\.)\S|(?:^|[^\w@.-])[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:(?:com|net|org|br|gg|io|xyz|ly|tv|app|dev|shop|info)(?![\w-])|[a-z]{2,}\/\S)/i;
 const CONVITE = /\/convite\/[\w-]|[?&]convite=[\w-]|discord(?:\.gg|(?:app)?\.com\/invite)\/\S|chat\.whatsapp\.com\/\S|\bt\.me\/\S/i;
 function gritando(t) {
   const letras = t.replace(/https?:\/\/\S+|<[@#][^>]*>|\[figurinha:[^\]]*\]/g, '').match(/\p{L}/gu) || [];
@@ -258,8 +284,8 @@ function criar(s) {
   // ---------- lembretes ----------
   const lembretesDe = (srv, u) => srv.bots.lembretes.lista.filter(l => l.uid === u).sort((a, b) => a.quando - b.quando);
   const LEMBRETES = {
-    lembrar({ srv, ctx, me, args, resto }) {
-      const ms = tempo(args[0]), t = texto(resto.slice((args[0] || '').length), 300), l = srv.bots.lembretes.lista;
+    lembrar({ srv, ctx, me, resto }) {
+      const { ms, sobra } = lerTempo(resto), t = texto(sobra, 300), l = srv.bots.lembretes.lista;
       if (!ms || !t) return `Escreva o tempo e o lembrete. Exemplo: ${srv.bots.prefixo}lembrar 10m tirar o bolo do forno. Vale s, m, h e d.`;
       if (ms < 5 * SEG || ms > 365 * DIA) return 'O tempo vai de 5 segundos até 365 dias.';
       if (lembretesDe(srv, me.id).length >= MAX.lembretesPorPessoa) return `Você já tem ${MAX.lembretesPorPessoa} lembretes. Cancele um para marcar outro.`;
@@ -285,7 +311,7 @@ function criar(s) {
       if (l.quando > t) return true;
       const ctx = noCanal(srv, l.canal);
       if (!aberta(ctx) || !s.canRead(l.uid, ctx)) return false; // saiu do servidor ou o canal fechou
-      return !dizer(ctx, dono('lembretes'), `<@${l.uid}>, lembrete: ${citar(l.texto)}`); // canal no limite: tenta de novo daqui a pouco
+      return !dizer(ctx, dono('lembretes'), `<@${l.uid}>, lembrete: ${citar(l.texto)}${t - l.quando > 2 * MIN ? ` (era para ${DATA.format(l.quando)})` : ''}`); // canal no limite: tenta de novo daqui a pouco
     });
     s.salvar();
   }
@@ -318,10 +344,10 @@ function criar(s) {
   // ---------- sorteio ----------
   const podeSortear = (srv, u) => srv.bots.sorteio.todos || daEquipe(srv, u);
   const SORTEIO = {
-    sortear({ srv, ctx, me, args, resto, responder }) {
+    sortear({ srv, ctx, me, resto, responder }) {
       const b = srv.bots.sorteio;
       if (!podeSortear(srv, me.id)) return 'Só a moderação deste servidor pode abrir sorteios.';
-      const ms = tempo(args[0]), premio = linha(ms ? resto.slice(args[0].length) : resto, 120), dura = ms || b.minutos * MIN;
+      const { ms, sobra } = lerTempo(resto), premio = linha(sobra, 120), dura = ms || b.minutos * MIN;
       if (!premio) return `Escreva o tempo e o prêmio. Exemplo: ${srv.bots.prefixo}sortear 10m um cartão de presente`;
       if (dura < 5 * SEG || dura > 30 * DIA) return 'O sorteio dura de 5 segundos até 30 dias.';
       if (b.abertos.length >= MAX.sorteios) return `Já há ${MAX.sorteios} sorteios abertos neste servidor. Espere um acabar.`;
@@ -338,17 +364,34 @@ function criar(s) {
       if (!apurar(srv, a)) srv.bots.sorteio.abertos = srv.bots.sorteio.abertos.filter(x => x !== a);
       else a.fim = agora(); // canal no limite: sai na próxima volta do relógio
       return null;
+    },
+    resortear({ srv, ctx, me, responder }) {
+      if (!podeSortear(srv, me.id)) return 'Só a moderação deste servidor pode abrir sorteios.';
+      const u = srv.bots.sorteio.ultimos.find(x => x.canal === ctx.id && agora() - x.fim < 7 * DIA && (x.por === me.id || daEquipe(srv, me.id)));
+      const msg = u && s.findMessage(ctx.id, u.msg);
+      if (!msg) return 'Não há sorteio encerrado neste canal.';
+      const dentro = participantes(ctx, msg).filter(p => !u.sairam.includes(p));
+      if (!dentro.length) return 'Não sobrou ninguém para sortear.';
+      const novo = tirar(dentro);
+      if (!responder(`${FESTA} Novo resultado: <@${novo}> ganhou **${citar(u.premio)}**!`)) return null;
+      u.sairam.push(novo);
+      // com mais de um ganhador não dá para saber quem faltou: o nome novo entra na lista
+      msg.content = msg.content.replace(/(Quem ganhou: )(.*)$/, (_, r, quem) => r + (quem.includes(',') ? `${quem}, ` : '') + `<@${novo}>`);
+      s.mudou(ctx, msg);
+      return null;
     }
   };
+  const participantes = (ctx, msg) => lista(msg.reactions?.[FESTA]).filter(u => uid(u) && u !== '0' && s.canRead(u, ctx));
   // devolve true se ainda precisa tentar de novo
   function apurar(srv, a) {
     const ctx = noCanal(srv, a.canal), msg = ctx && s.findMessage(ctx.id, a.msg);
     if (!msg || !aberta(ctx)) return false;
-    const dentro = lista(msg.reactions?.[FESTA]).filter(u => uid(u) && u !== '0' && s.canRead(u, ctx)), venceu = [];
+    const dentro = participantes(ctx, msg), venceu = [], b = srv.bots.sorteio;
     while (dentro.length && venceu.length < a.ganhadores) venceu.push(dentro.splice(sorte(dentro.length), 1)[0]);
     const quem = venceu.map(u => `<@${u}>`).join(', '), premio = citar(a.premio);
     if (!dizer(ctx, dono('sorteio'), venceu.length ? `${FESTA} ${quem} ${venceu.length > 1 ? 'ganharam' : 'ganhou'} **${premio}**!` : `O sorteio de **${premio}** acabou sem participantes.`)) return true;
     msg.content = `**Sorteio encerrado: ${premio}**\n${venceu.length ? `Quem ganhou: ${quem}` : 'Ninguém participou.'}`;
+    b.ultimos = [...b.ultimos.filter(x => x.canal !== a.canal), ...(venceu.length ? [{ canal: a.canal, msg: a.msg, fim: agora(), por: a.por, premio: a.premio, sairam: venceu }] : [])].slice(-MAX.ultimos);
     s.mudou(ctx, msg);
     return false;
   }
@@ -395,6 +438,13 @@ function criar(s) {
     for (const srv of s.db.servers) {
       if (!srv.bots) continue;
       try {
+        const p = srv.bots.programador;
+        if (p.hash && !chaveVale(srv)) {
+          srv.bots.programador = { ligado: false, hash: '', criadoEm: 0, por: '' };
+          s.derrubar(srv.id);
+          s.registrar(srv, '0', 'Desligou a chave do bot de programador: quem criou não gerencia mais o servidor');
+          s.salvar();
+        }
         entregarLembretes(srv, t);
         const b = srv.bots.sorteio, vencidos = b.ligado ? b.abertos.filter(a => a.fim <= t) : [];
         if (vencidos.length) { const ficam = vencidos.filter(a => apurar(srv, a)); b.abertos = b.abertos.filter(a => !vencidos.includes(a) || ficam.includes(a)); s.salvar(); }
@@ -421,16 +471,19 @@ function criar(s) {
   }
 
   // ---------- bot de programador ----------
+  const gere = (srv, u) => Object.hasOwn(srv.members, u) && !!(srv.id === GERAL ? s.ehAdm(u) : s.hasPerm(srv, u, 'MANAGE_SERVER'));
+  // a chave vale enquanto quem a criou gerencia o servidor (as antigas não dizem quem foi e continuam valendo)
+  const chaveVale = (srv) => !srv.bots.programador.por || gere(srv, srv.bots.programador.por);
   const resumo = (t) => crypto.createHash('sha256').update(t).digest();
   function servidorDoToken(token) {
     if (typeof token !== 'string' || !/^ngbot_[0-9a-f]{48}$/.test(token)) return null;
     const h = resumo(token);
-    return s.db.servers.find(x => x.bots?.programador.ligado && crypto.timingSafeEqual(Buffer.from(x.bots.programador.hash, 'hex'), h)) || null;
+    return s.db.servers.find(x => x.bots?.programador.ligado && crypto.timingSafeEqual(Buffer.from(x.bots.programador.hash, 'hex'), h) && chaveVale(x)) || null;
   }
   // o que o programador mandou: só canal aberto do servidor do token
   function falarPeloToken(serverId, botName, payload) {
     const srv = s.findServer(serverId), ctx = objeto(payload) ? s.resolveChannel(payload.channelId) : null, content = semChamar(texto(payload?.content, 1900)).slice(0, 2000);
-    if (!srv?.bots?.programador.ligado) return falha('Este bot foi desligado.');
+    if (!srv?.bots?.programador.ligado || !chaveVale(srv)) return falha('Este bot foi desligado.');
     if (ctx?.srv !== srv || !aberta(ctx)) return falha('Canal não encontrado neste servidor.');
     if (!content) return falha('Mensagem vazia.');
     const nomeDoBot = linha(botName, 24);
@@ -442,13 +495,13 @@ function criar(s) {
   function servidor(data, me, gerir = true) {
     const srv = typeof data.serverId === 'string' && s.findServer(data.serverId);
     if (!srv || !Object.hasOwn(srv.members, me.id)) return { error: 'Servidor não encontrado.' };
-    if (gerir && !(srv.id === GERAL ? s.ehAdm(me.id) : s.hasPerm(srv, me.id, 'MANAGE_SERVER'))) return { error: 'Você não tem permissão para isso.' };
+    if (gerir && !gere(srv, me.id)) return { error: 'Você não tem permissão para isso.' };
     return { srv };
   }
-  // tudo o que a tela mostra; o hash do token não sai do servidor
+  // tudo o que a tela mostra; o hash do token e quem criou a chave não saem do servidor
   function ver(srv, extra = {}) {
     const b = srv.bots || conferir();
-    const { hash, ...programador } = b.programador;
+    const { hash, por, ...programador } = b.programador;
     return {
       ok: true, prefixo: b.prefixo, icones: ICONES, limites: { meus: MAX.meus, comandos: MAX.comandos, palavras: MAX.palavras }, meus: b.meus,
       bots: { ...Object.fromEntries(Object.keys(CAMPOS).map(k => [k, Object.fromEntries(['ligado', ...CAMPOS[k]].map(c => [c, b[k][c]]))])), programador: { ...programador, temToken: !!hash, conectados: s.conectados(srv.id) } },
@@ -467,6 +520,15 @@ function criar(s) {
       s.salvar();
       return ver(srv, r?.extra);
     };
+  }
+  // palavras que o Xerife não saberia usar são recusadas com o motivo, em vez de sumirem da lista
+  function lerPalavras(l) {
+    const palavras = [...new Set(l.filter(p => typeof p === 'string').map(p => linha(p, 200)).filter(Boolean))];
+    if (palavras.length > MAX.palavras) return { error: `São no máximo ${MAX.palavras} palavras. Você colocou ${palavras.length}.` };
+    const grande = palavras.find(p => p.length > 40), curta = palavras.find(p => palavrasDe(p).length < 2);
+    if (grande) return { error: `"${grande.slice(0, 20).toWellFormed()}..." é grande demais: use até 40 letras.` };
+    if (curta) return { error: `"${curta}" não serve: use pelo menos 2 letras ou números.` };
+    return { palavras };
   }
   const chaveDo = (data) => (typeof data.bot === 'string' && Object.hasOwn(CAMPOS, data.bot) ? data.bot : null);
   const pedidos = {
@@ -489,8 +551,14 @@ function criar(s) {
       return { registro: `${data.ligado ? 'Ligou' : 'Desligou'} o bot ${BOTS[k].nome}` };
     }),
     'bots:configurar': mudar((srv, b, data, me) => {
-      const k = chaveDo(data), cfg = data.config;
+      const k = chaveDo(data);
+      let cfg = data.config;
       if (!k || !CAMPOS[k].length || !objeto(cfg)) return { error: 'Bot não encontrado.' };
+      if (k === 'xerife' && Array.isArray(cfg.palavras)) {
+        const { palavras, error } = lerPalavras(cfg.palavras);
+        if (error) return { error };
+        cfg = { ...cfg, palavras };
+      }
       const novo = FICHAS[k]({ ...b[k], ...Object.fromEntries(CAMPOS[k].filter(c => Object.hasOwn(cfg, c)).map(c => [c, cfg[c]])) });
       if (k === 'recepcao') {
         if ((Object.hasOwn(cfg, 'canal') || novo.ligado) && !canalServe(srv, novo.canal)) return { error: 'Escolha um canal de texto aberto deste servidor.' };
@@ -536,9 +604,9 @@ function criar(s) {
     }),
     'bots:zerar-niveis': mudar((srv, b) => { b.niveis.xp = {}; return { registro: 'Zerou os pontos dos níveis' }; }),
     // cria ou troca: a chave antiga para de valer e quem estava ligado com ela cai
-    'bots:chave': mudar((srv, b) => {
+    'bots:chave': mudar((srv, b, data, me) => {
       const token = 'ngbot_' + crypto.randomBytes(24).toString('hex');
-      b.programador = { ligado: true, hash: resumo(token).toString('hex'), criadoEm: agora() };
+      b.programador = { ligado: true, hash: resumo(token).toString('hex'), criadoEm: agora(), por: me.id };
       s.derrubar(srv.id);
       return { registro: 'Criou uma chave para o bot de programador', extra: { token } };
     })
@@ -548,4 +616,4 @@ function criar(s) {
   return { darCargo, entrou, saiu, barrar, mensagem, relogio, refazer, servidorDoToken, falarPeloToken, pedidos };
 }
 
-module.exports = { criar, conferir, tempo, nivelDe, proibido };
+module.exports = { criar, conferir, tempo, lerTempo, nivelDe, proibido };

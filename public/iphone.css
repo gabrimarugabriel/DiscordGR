@@ -344,7 +344,12 @@ html.iphone .ch-minimizar { top: calc(var(--cima) + 6px); }
 html.iphone .ch-volume input { height: 44px; }
 
 /* ----- avisos ----- */
-html.iphone .toasts { top: calc(var(--cima) + 8px); bottom: auto; left: 12px; right: 12px; }
+/* abaixo do título, de Voltar e de Fechar; nas folhas que não cobrem a tela o alto está livre */
+html.iphone .toasts { top: calc(var(--cima) + 62px); bottom: auto; left: 12px; right: 12px; }
+html.iphone[data-tela="conversa"] .toasts { top: calc(var(--cima) + 62px + var(--barra)); }
+html.iphone[data-tela="conversa"] body:has(.conn-banner) .toasts { top: calc(var(--cima) + 108px + var(--barra)); }
+html.iphone[data-tela] body:has(.modal-backdrop) .toasts { top: calc(var(--cima) + 8px); }
+html.iphone[data-tela] body:has(.modal.full) .toasts { top: calc(var(--cima) + 82px); }
 html.iphone .toast.out { transform: translateY(-6px); }
 /* abaixo da barra de cima: ali ficam voltar, buscar e ligar. Nas listas, logo acima das abas */
 html.iphone .conn-banner { top: calc(var(--topo) + var(--cima) + 60px + var(--barra)); width: max-content; border-radius: var(--r-pill); }

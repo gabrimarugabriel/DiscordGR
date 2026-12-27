@@ -3,6 +3,8 @@ const A = {
   tab: 'hoje',
   query: '',
   users: [],
+  avisoUsers: 'Carregando…',
+  vezUsers: 0,
   inspectId: null,
   inspect: null,
   overview: null,
@@ -63,8 +65,23 @@ const verdictLabel = (v) => (v === 'sexual' ? 'Conteúdo sexual' : v === 'gore' 
 
 // ======================= USUÁRIOS =======================
 async function admLoadUsers() {
+  const vez = ++A.vezUsers;
   const res = await rpc('admin:users', { query: A.query }, { silent: true });
-  if (res.ok) { A.users = res.users; await Promise.all(A.users.map(u => comPerfil(u.id))); }
+  if (res.ok) await Promise.all(res.users.map(u => comPerfil(u.id)));
+  if (vez !== A.vezUsers) return; // já pediram outra busca
+  if (res.ok) A.users = res.users;
+  A.avisoUsers = res.ok ? 'Nenhum resultado.' : res.error === 'timeout' ? 'O servidor demorou para responder. Tente de novo.' : res.error;
+}
+const admListaHtml = () => A.users.map(x => `<button class="adm-user ${x.id === A.inspectId ? 'active' : ''}" data-insp="${esc(x.id)}">
+          ${avatarHtml(x.id, 28, { status: true })}<span>${esc(x.displayName)}</span><small>#${esc(x.id)}</small>
+          ${x.banned ? `<i class="pill red" title="Banido">${icon('gavel', 11)}</i>` : ''}${x.isAdmin ? `<i class="pill adm" title="ADM">${icon('diamond', 11)}</i>` : ''}</button>`).join('') || `<p class="muted small pad">${esc(A.avisoUsers)}</p>`;
+// Só a lista muda: a busca e o que está sendo escrito nos cartões ficam como estão.
+function desenharAdmLista() {
+  const lista = $('.adm-user-list');
+  if (!lista) return;
+  lista.innerHTML = admListaHtml();
+  hydrateIcons(lista);
+  lista.querySelectorAll('[data-insp]').forEach(b => b.onclick = () => admInspect(b.dataset.insp));
 }
 
 async function admInspect(id) {
@@ -176,9 +193,7 @@ function admUsers(body) {
       <button class="btn primary wide" id="adm-inspect">${icon('user-search', 16)} Ver conta</button>
       <div class="adm-sub">
         <input id="adm-q" placeholder="Ou procure pelo nome" value="${esc(A.query)}" />
-        <div class="adm-user-list">${A.users.map(x => `<button class="adm-user ${x.id === A.inspectId ? 'active' : ''}" data-insp="${esc(x.id)}">
-          ${avatarHtml(x.id, 28, { status: true })}<span>${esc(x.displayName)}</span><small>#${esc(x.id)}</small>
-          ${x.banned ? `<i class="pill red" title="Banido">${icon('gavel', 11)}</i>` : ''}${x.isAdmin ? `<i class="pill adm" title="ADM">${icon('diamond', 11)}</i>` : ''}</button>`).join('') || '<p class="muted small pad">Nenhum resultado.</p>'}</div>
+        <div class="adm-user-list"></div>
       </div>
     </aside>
     <section class="adm-col adm-actions">${u ? admActionsHtml(u) : emptyState('user-search', 'Escolha uma conta', 'Digite o número ou procure pelo nome. O que dá para fazer com ela aparece aqui.')}</section>
@@ -188,9 +203,9 @@ function admUsers(body) {
   $('#adm-inspect').onclick = () => admInspect($('#adm-id').value);
   $('#adm-id').oninput = (e) => { e.target.value = e.target.value.replace(/[^\d]/g, ''); };
   let t = null;
-  $('#adm-q').oninput = (e) => { A.query = e.target.value; clearTimeout(t); t = setTimeout(async () => { await admLoadUsers(); renderAdmin(); const q = $('#adm-q'); q.focus(); q.selectionStart = q.selectionEnd = q.value.length; }, 300); };
-  body.querySelectorAll('[data-insp]').forEach(b => b.onclick = () => admInspect(b.dataset.insp));
-  if (!A.users.length && !A.query) admLoadUsers().then(() => { if (A.tab === 'users' && A.users.length) renderAdmin(); });
+  $('#adm-q').oninput = (e) => { A.query = e.target.value; clearTimeout(t); t = setTimeout(() => admLoadUsers().then(desenharAdmLista), 300); };
+  desenharAdmLista();
+  admLoadUsers().then(() => { if (body.isConnected) desenharAdmLista(); });
   if (u) bindAdmActions(body, u);
 }
 
@@ -399,8 +414,9 @@ async function admBans(body) {
     if (r.ok) renderAdmin();
   };
   const res = await rpc('admin:bans', { filter: A.banFilter }, { silent: true });
+  if (res.ok) await Promise.all([...new Set(res.bans.map(b => b.uid).filter(Boolean))].map(comPerfil)); // as fotos, antes de desenhar
   const box = $('#ban-list');
-  if (!box) return;
+  if (!box || A.tab !== 'bans' || !body.isConnected) return;
   if (!res.ok || !res.bans.length) { box.innerHTML = emptyState('gavel', 'Nenhum banimento aqui', 'Banimentos aparecem nesta lista.'); return; }
   box.innerHTML = res.bans.map(b => `<article class="ban-row ${b.activeNow ? '' : 'over'}">
       <div class="ban-who">${b.uid ? `${avatarHtml(b.uid, 34)}<div><b>${esc(b.userName || '—')}</b><small>#${esc(b.uid)}</small></div>` : `<div class="avatar" style="--s:34px">${icon('server', 16)}</div><div><b>${esc(b.ip || 'Serial')}</b><small>${esc(b.device ? b.device.slice(0, 18) + '…' : '')}</small></div>`}</div>
@@ -612,6 +628,7 @@ async function admPlatform(body) {
           <span>Arquivo</span><code class="path">${esc(res.database.path)}</code>
           ${res.database.counts ? `<span>Guardado</span><b>${fmtNum(res.database.counts.usuarios)} contas · ${fmtNum(res.database.counts.mensagens)} mensagens · ${fmtNum(res.database.counts.sessoes)} sessões</b>` : ''}
           <span>Backups</span><b>${res.database.backups} ${res.database.lastBackup ? `· último: ${esc(res.database.lastBackup)}` : ''}</b>
+          ${res.database.cofre ? `<span>Cofre</span><b>${res.database.cofre.guardadoEm ? `última cópia: ${esc(fmtStamp(res.database.cofre.guardadoEm))}` : 'fazendo a primeira cópia'}${res.database.cofre.pendente ? ' · guardando as últimas mudanças' : ''}</b>` : ''}
         </div>
         ${res.database.driver === 'json' ? '<p class="muted small err-text">O Node.js do servidor é antigo e não tem SQLite. Instale o Node 22 ou mais novo (ou rode "npm install") e reinicie o servidor.</p>' : `<p class="muted small">Backup automático ao ligar o servidor e a cada ${res.database.backupHours || 2} horas (guarda os ${res.database.keepBackups || 48} mais recentes). Cada backup passa por checagem de integridade antes de ser aceito.${res.database.backupMirror ? ` Espelho em <code>${esc(res.database.backupMirror)}</code>.` : ''}</p>`}
         ${avisoDeBackup(res.database)}

@@ -5,7 +5,7 @@ const FUSO = 'America/Sao_Paulo';
 
 // ---------- contas ----------
 const EXTENSO = [[/\bmultiplicado por\b|\bvezes\b/g, '*'], [/\bdividido (por|para)\b/g, '/'], [/\bmais\b/g, '+'], [/\bmenos\b/g, '-'], [/\belevado a\b/g, '^'], [/\bao quadrado\b/g, '^2'], [/\bao cubo\b/g, '^3'],
-  [/\b(?:a )?raiz (?:quadrada )?de (\d+(?:[.,]\d+)?)/g, '($1)^0.5'], [/(\d+(?:[.,]\d+)?) ?(?:%|por cento) (?:de|do|da) /g, '($1/100)*'], [/(\d+(?:[.,]\d+)?) ?%/g, '($1/100)'], [/(\d)\s*x\s*(?=\d)/g, '$1*'], [/[÷:]/g, '/'], [/×/g, '*']];
+  [/\b(?:a )?raiz (?:quadrada )?de (\d+(?:[.,]\d+)?)/g, '($1)^0.5'], [/(\d+(?:[.,]\d+)?) ?(?:%|por cento) (?:de|do|da) /g, '($1/100)*'], [/^(.*\d\)?)\s*([+-])\s*(\d+(?:[.,]\d+)?) ?(?:%|por cento)\s*$/, '($1)*(1$2$3/100)'], [/(\d+(?:[.,]\d+)?) ?(?:%|por cento)/g, '($1/100)'], [/(\d)\s*x\s*(?=\d)/g, '$1*'], [/[÷:]/g, '/'], [/×/g, '*']];
 function calcular(texto) {
   let t = fold(texto).replace(/^(quanto|qual) (e|da|eh|vale|fica|seria|o resultado de)\b|^(calcul\w*|some|resolv\w*|me diz|me diga|quanto)\b/g, '').replace(/[?=!]+\s*$/, '');
   for (const [a, b] of EXTENSO) t = t.replace(a, b);
@@ -54,15 +54,25 @@ function converter(t) {
 const FESTAS = { natal: [12, 25], 'ano novo': [1, 1], reveillon: [12, 31], 'dia das criancas': [10, 12], halloween: [10, 31], 'dia dos namorados': [6, 12], 'sao joao': [6, 24], tiradentes: [4, 21], independencia: [9, 7] };
 const hojeEm = (agora) => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: FUSO, year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(agora).map(x => [x.type, Number(x.value)])); return Date.UTC(p.year, p.month - 1, p.day); };
 const porExtenso = (d, o) => new Intl.DateTimeFormat('pt-BR', { timeZone: FUSO, ...o }).format(d);
+// lugar -> [fuso, como se diz]
+const LUGARES = { japao: ['Asia/Tokyo', 'no Japão'], portugal: ['Europe/Lisbon', 'em Portugal'], londres: ['Europe/London', 'em Londres'], inglaterra: ['Europe/London', 'na Inglaterra'], 'nova york': ['America/New_York', 'em Nova York'],
+  manaus: ['America/Manaus', 'em Manaus'], acre: ['America/Rio_Branco', 'no Acre'], brasil: [], brasilia: [], 'sao paulo': [] };
+// "que dia é hoje" só tem estas palavras; com qualquer outra ("que ano o Brasil foi descoberto") a pergunta não é sobre hoje
+const DE_HOJE = new Set('em que qual e eh a o de do dia data mes ano da semana foi vai ser sera estamos estou hoje hj amanha ontem agora mesmo oi me diz diga fala por favor voce vc sabe'.split(' '));
 function datas(t, agora) {
-  if (/\bque horas?\b|\bhora certa\b|\bhoras sao\b/.test(t)) return `São **${porExtenso(agora, { hour: '2-digit', minute: '2-digit' })}**, no horário de Brasília.`;
-  for (const [nome, [mes, dia]] of Object.entries(FESTAS)) if (t.includes(nome) && /falta|quando|quantos dias|dia e/.test(t)) {
+  if (/\bque horas?\b|\bhora certa\b|\bhoras sao\b/.test(t)) {
+    const onde = t.match(/\bhoras?(?: sao| e| eh)?(?: agora)? (?:no|na|em|nos|nas) (.+?)(?: agora)?[?!.\s]*$/)?.[1];
+    if (onde && !Object.hasOwn(LUGARES, onde)) return null;
+    const [fuso, dito] = LUGARES[onde] || [], hora = { hour: '2-digit', minute: '2-digit' };
+    return fuso ? `São **${porExtenso(agora, { ...hora, timeZone: fuso })}** ${dito}.` : `São **${porExtenso(agora, hora)}**, no horário de Brasília.`;
+  }
+  for (const [nome, [mes, dia]] of Object.entries(FESTAS)) if (t.includes(nome) && /falta|quando|quantos dias|dia e|\bcai\b/.test(t)) {
     const h = hojeEm(agora), ano = new Date(h).getUTCFullYear(); let alvo = Date.UTC(ano, mes - 1, dia); if (alvo < h) alvo = Date.UTC(ano + 1, mes - 1, dia);
-    const n = Math.round((alvo - h) / 86400000);
-    return n ? `${n === 1 ? 'Falta **1 dia**' : `Faltam **${n} dias**`}. Cai em ${dia}/${String(mes).padStart(2, '0')}.` : 'É hoje!';
+    const n = Math.round((alvo - h) / 86400000), semana = /\bdia da semana\b/.test(t) ? `, ${porExtenso(alvo, { timeZone: 'UTC', weekday: 'long' })}` : '';
+    return n ? `${n === 1 ? 'Falta **1 dia**' : `Faltam **${n} dias**`}. Cai em ${dia}/${String(mes).padStart(2, '0')}${semana}.` : `É hoje${semana}!`;
   }
   const quando = /\bamanha\b/.test(t) ? 1 : /\bontem\b/.test(t) ? -1 : 0;
-  if (/\bque dia\b|\bqual (e )?a? ?data\b|\bdia (da semana|e hoje)\b|\bem que (mes|ano)\b|\bque (mes|ano)\b/.test(t)) return `${quando === 1 ? 'Amanhã é' : quando ? 'Ontem foi' : 'Hoje é'} **${porExtenso(new Date(+agora + quando * 86400000), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}**.`;
+  if (/\bque dia\b|\bqual (e )?a? ?data\b|\bdia (da semana|e hoje)\b|\bem que (mes|ano)\b|\bque (mes|ano)\b/.test(t) && t.match(/[a-z0-9]+/g).every(w => DE_HOJE.has(w))) return `${quando === 1 ? 'Amanhã é' : quando ? 'Ontem foi' : 'Hoje é'} **${porExtenso(new Date(+agora + quando * 86400000), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}**.`;
   return null;
 }
 
@@ -74,8 +84,9 @@ const FATOS = ['O mel quase não estraga: já acharam potes com milhares de anos
 const FAZER = ['chamar alguém para uma partida de **Ligue Quatro**: é só tocar no **+** da conversa', 'entrar em uma sala de voz e tocar um som para zoar a galera', 'marcar um **combinado** com dia e hora para o fim de semana', 'responder à **pergunta do dia** na tela **Amigos**', 'me pedir uma charada. Duvido você acertar!'];
 
 // [o que a pessoa disse, respostas]. Vale a primeira que bater.
+const TRISTE = ['Poxa, sinto muito. Quer me contar o que aconteceu? Às vezes escrever já alivia um pouco.', 'Que dia difícil, hein. Estou aqui para ouvir. E se tiver alguém de confiança por perto, vale conversar também.'];
 const CONVERSA = [
-  [/\b(me matar|suicid\w*|quero morrer|vou me matar|me cortar|nao quero mais viver|tirar (a )?minha (propria )?vida)\b/, ['Sinto muito que você esteja passando por isso, e fico feliz que tenha falado. Ligue agora para o **CVV, no 188**: é de graça, a qualquer hora, e tem gente de verdade para ouvir. Se o perigo é agora, ligue **192**. Tem alguém de confiança perto de você?']],
+  [/\b(me matar|suicid\w*|quero morrer|(nao (quero|aguento) mais|nao quero|cansei de) viver|nao vejo sentido em viver|(acabar com|tirar|dar fim (a|na)) (a )?minha (propria )?vida|(quero|queria) estar mort[oa]|me (machucar|cortar|mutilar)|me jogar d[aeo] (ponte|predio|janela)|(quero|queria|vou) (sumir|desaparecer)(?= *([.!]*$|de vez|para sempre|pra sempre|do mundo)))\b/, ['Sinto muito que você esteja passando por isso, e fico feliz que tenha falado. Ligue agora para o **CVV, no 188**: é de graça, a qualquer hora, e tem gente de verdade para ouvir. Se o perigo é agora, ligue **192**. Tem alguém de confiança perto de você?']],
   [/\b(seu nome|quem (e|eh) (voce|vc|tu)|o que (e|eh) (voce|vc)|voce (e|eh) (um|uma) (robo|bot|ia|humano|pessoa)|(e|eh) um robo)\b/, ['Eu sou o **Assistente**, a IA do NiteGR. Não sou uma pessoa, mas estou aqui a qualquer hora.']],
   [/\b(quem (te )?(criou|fez|inventou)( voce| vc)?|seu (criador|dono))\b/, ['Fui feito junto com o NiteGR, especialmente para ele.']],
   [/\b(o que (voce|vc) (faz|sabe|consegue)|(voce|vc) (faz|sabe fazer) o que|como (voce|vc) funciona|me ajuda com o que)\b/, ['Eu posso:\n- tirar dúvidas do NiteGR\n- fazer contas e converter medidas\n- dizer a data, a hora e quanto falta para o Natal\n- pesquisar assuntos: tente **o que é buraco negro**\n- sortear, contar piada e fazer charada\n- bater papo']],
@@ -84,7 +95,12 @@ const CONVERSA = [
   [/\b(piada|me faz rir|algo engracado)\b/, PIADAS],
   [/\b(curiosidade|fato (curioso|interessante)|me conta (algo|uma coisa))\b/, FATOS],
   [/\b(tedio|entediad\w+|nada (pra|para) fazer|sem nada (pra|para) fazer|o que (eu )?(faco|posso fazer) (agora|hoje))\b/, FAZER.map(x => `Que tal ${x}`)],
-  [/\b(triste|deprimid\w+|mal hoje|chorando|chorei|sozinh[oa]|sofrendo|magoad\w+|desanimad\w+|ansios\w+|estressad\w+)\b/, ['Poxa, sinto muito. Quer me contar o que aconteceu? Às vezes escrever já alivia um pouco.', 'Que dia difícil, hein. Estou aqui para ouvir. E se tiver alguém de confiança por perto, vale conversar também.']],
+  [/\b(triste|deprimid\w+|mal hoje|chorando|chorei|sozinh[oa]|sofrendo|magoad\w+|desanimad\w+|ansios\w+|estressad\w+)\b/, TRISTE],
+  // perdas, mas não perguntas como "quando morreu Pelé"
+  [/^(?!(quando|como|quem|onde|qual|em que|que|por ?que|pq)\b)(?!.*\?).*\b(perdi (o |a )?(meu|minha) (pai|mae|vo|avo|irma|irmao|amigo|amiga|cachorro|gato|cachorra|gata)|morreu|faleceu|(de|em) luto)\b/, TRISTE],
+  // antes da alegria: "não estou feliz" e "não consegui" não são notícia boa
+  [/\b(nao|nunca|nem) (?!(eu |me )?(sei|entend\w*|lembro|conheco|tudo)\b)(\w+ ){0,2}(feliz|animad\w+|bem)\b/, TRISTE],
+  [/\b((nao|nunca|nem) (consegui|passei|ganhei|deu certo)|deu errado|consegui nao)\b/, ['Poxa, que chato. Me conta o que aconteceu, passo a passo, que eu tento ajudar.']],
   [/\b(feliz|animad\w+|consegui|passei (na|no|de)|ganhei|deu certo|melhor dia)\b/, ['Que notícia boa! Conta mais, como foi?', 'Aí sim! Comemorou com a galera?']],
   [/\b(cansad\w+|com sono|exaust\w+)\b/, ['Então descansa um pouco. A conversa espera, e eu não saio daqui.']],
   [/\b(com fome|o que (eu )?(como|comer)|to com fome)\b/, ['Ovo mexido com pão sai em cinco minutos. Tem ovo aí?', 'Um misto quente nunca decepciona.']],
@@ -101,6 +117,9 @@ const CONVERSA = [
   [/\b(futebol|flamengo|corinthians|palmeiras|cruzeiro|atletico|sao paulo fc|vasco|gremio|santos)\b(?!.*\?)/, ['Não vejo os jogos ao vivo, então não sei os resultados. Você torce para quem?']],
   [/\b(musica|cantor\w*|banda|rap|funk|sertanejo|rock|trap)\b(?!.*\?)/, ['Música boa salva o dia. O que você anda ouvindo?']]
 ];
+
+// pedido de socorro: esta resposta vem antes de qualquer outra
+const urgente = (texto) => (CONVERSA[0][0].test(fold(texto)) ? CONVERSA[0][1][0] : null);
 
 // o que procurar quando a pessoa pergunta por um assunto
 const ASSUNTO = /^(?:(?:me )?(?:explica|explique|fala|fale|conta|conte|diz|diga|pesquis\w+|procur\w+|busc\w+)(?: pra mim| para mim)?(?: sobre| o que (?:e|sao|foi)| quem (?:e|foi))?|voce sabe o que (?:e|sao)|sabe o que (?:e|sao)|(?:o )?que (?:e|eh|sao|foi|significa)|qual (?:e )?o significado de|qual (?:e )?(?=[oa] )|quem (?:e|eh|foi|sao|era)|onde fica|sobre)\s+(?:(?:o|a|os|as|um|uma)\s+)?(.{2,80}?)[?!.\s]*$/;
@@ -132,8 +151,8 @@ module.exports = function criarPapo({ agora = () => new Date(), sorte = Math.ran
     const antes = historico.slice(0, -1).filter(m => m.role === 'assistant').map(m => m.content), ultima = antes.at(-1) || '';
     if (!t) return sempre && !exato ? 'Oi! Pode falar.' : null;
 
-    const urgente = CONVERSA[0];
-    if (urgente[0].test(t)) return urgente[1][0];
+    const socorro = urgente(t);
+    if (socorro) return socorro;
     const conta = calcular(dito);
     if (conta !== null) return conta === 'infinito' ? 'Essa conta não tem resultado: não dá para dividir por zero.' : `**${numero(conta)}**`;
     const medida = converter(t) || datas(t, agora());
@@ -176,3 +195,4 @@ module.exports = function criarPapo({ agora = () => new Date(), sorte = Math.ran
   };
 };
 module.exports.calcular = calcular;
+module.exports.urgente = urgente;

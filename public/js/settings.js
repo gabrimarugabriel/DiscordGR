@@ -1,6 +1,7 @@
 // Configurações do usuário: perfil, segurança, voz, aparência e notificações.
 let settingsModal = null;
-const settingsDraft = { avatar: undefined, banner: undefined };
+// O que foi mudado no perfil e ainda não foi salvo. Fica guardado ao trocar de aba e ao fechar a janela.
+const settingsDraft = { avatar: undefined, banner: undefined, texto: null };
 
 const SETTINGS_TABS = [
   ['profile', 'Perfil', 'user'],
@@ -15,19 +16,25 @@ const SETTINGS_TABS = [
 
 // O que cada aba tem dentro, para a busca. O texto é o mesmo que aparece na tela.
 const AJUSTES = [
-  ['profile', 'Trocar avatar', 'foto imagem'], ['profile', 'Trocar banner', 'capa'], ['profile', 'Nome de exibição', 'apelido'], ['profile', 'Sobre mim', 'bio'], ['profile', 'Status personalizado', ''], ['profile', 'Cores do cartão', ''],
-  ['security', 'Senha', 'trocar password'], ['security', 'Códigos de recuperação', 'esqueci'], ['security', 'Verificação em duas etapas', '2fa totp'], ['security', 'Aparelhos conectados', 'sessões sair'], ['security', 'Levar meus dados', 'baixar exportar cópia lgpd'], ['security', 'Apagar minha conta', 'excluir deletar encerrar lgpd'],
+  ['profile', 'Trocar avatar', 'foto imagem'], ['profile', 'Trocar banner', 'capa'], ['profile', 'Nome de exibição', 'apelido'], ['profile', 'Sobre mim', 'bio'], ['profile', 'Status personalizado', ''], ['profile', 'Cores do cartão', ''], ['profile', 'Jogando', 'jogo'],
+  ['security', 'Senha', 'trocar mudar alterar password'], ['security', 'Códigos de recuperação', 'esqueci'], ['security', 'Verificação em duas etapas', '2fa totp'], ['security', 'Aparelhos conectados', 'sessões sair'], ['security', 'Levar meus dados', 'baixar exportar cópia lgpd'], ['security', 'Apagar minha conta', 'excluir deletar encerrar lgpd'],
   ['privacy', 'Quem pode te mandar mensagem', 'estranho conversa particular dm'], ['privacy', 'Quem pode te mandar pedido de amizade', ''], ['privacy', 'Imagens de outros sites', 'carregar link ip vídeo'], ['privacy', 'Bloqueados', ''],
-  ['voice', 'Microfone', 'mic'], ['voice', 'Saída de áudio', 'fone caixa som'], ['voice', 'Teste do microfone', ''], ['voice', 'Supressão de ruído', 'barulho'], ['voice', 'Apertar para falar', 'ptt'], ['voice', 'Volume geral', ''], ['voice', 'Equalizador', ''], ['voice', 'Radar de áudio 3D', ''],
-  ['appearance', 'Idioma', 'language lingua inglês espanhol'], ['appearance', 'Estilos prontos', 'tema visual design layout'], ['appearance', 'Lugar dos botões', 'layout posição doca lateral'], ['appearance', 'Vidro das barras', 'transparente'], ['appearance', 'Cores', 'tema claro escuro cor modo'], ['voice', 'Qualidade do som', 'estúdio estéreo áudio microfone'], ['appearance', 'Cor de destaque', ''], ['appearance', 'Fonte', 'letra'], ['appearance', 'Tamanho do texto', 'letra grande zoom'], ['appearance', 'Fundo do chat', 'papel de parede'], ['appearance', 'Densidade das mensagens', 'compacto'], ['appearance', 'Estilo das mensagens', 'balões lista'], ['appearance', 'Cantos', ''], ['appearance', 'Efeitos', 'animação movimento'], ['appearance', 'Modo leve', 'lento travando pc fraco'],
+  ['voice', 'Microfone', 'mic'], ['voice', 'Saída de áudio', 'fone caixa som'], ['voice', 'Teste do microfone', ''], ['voice', 'Supressão de ruído', 'barulho'], ['voice', 'Apertar para falar', 'ptt'], ['voice', 'Volume geral', ''], ['voice', 'Equalizador', ''], ['voice', 'Radar de áudio 3D', ''], ['voice', 'Nivelar as vozes', 'volume igual'],
+  ['appearance', 'Idioma', 'language lingua inglês espanhol'], ['appearance', 'Estilos prontos', 'tema visual design layout mudar trocar'], ['appearance', 'Lugar dos botões', 'layout posição doca lateral'], ['appearance', 'Vidro das barras', 'transparente'], ['appearance', 'Cores', 'tema claro escuro cor modo mudar trocar'], ['voice', 'Qualidade do som', 'estúdio estéreo áudio microfone'], ['appearance', 'Cor de destaque', ''], ['appearance', 'Fonte', 'letra'], ['appearance', 'Tamanho do texto', 'letra grande zoom'], ['appearance', 'Fundo do chat', 'papel de parede'], ['appearance', 'Densidade das mensagens', 'compacto'], ['appearance', 'Estilo das mensagens', 'balões lista'], ['appearance', 'Cantos', ''], ['appearance', 'Efeitos', 'animação movimento'], ['appearance', 'Modo leve', 'lento travando pc fraco'],
   ['notifications', 'Avisos na área de trabalho', ''], ['notifications', 'Som de menção e mensagem direta', 'barulho'], ['notifications', 'Sons da chamada', 'call'], ['notifications', 'Volume dos avisos', ''],
-  ['keys', 'Atalhos', 'teclado tecla'], ['about', 'Sobre', 'versão baixar aplicativo windows celular']
+  ['keys', 'Atalhos', 'teclado tecla'], ['about', 'Sobre', 'versão baixar aplicativo windows celular'], ['about', 'Atualizações', 'atualizar versão nova']
 ];
+const LIGACOES = 'de do da dos das o a os as meu minha'.split(' ');
 function buscarAjustes(texto) {
   const q = semAcento(texto.trim());
   if (!q) return [];
+  const todas = q.split(/\s+/), uteis = todas.filter(p => !LIGACOES.includes(p)), palavras = uteis.length ? uteis : todas;
+  const comeca = ([, nome]) => semAcento(nome).startsWith(q) || semAcento(traduzir(nome)).startsWith(q);
   const nomes = Object.fromEntries(SETTINGS_TABS.map(([k, l]) => [k, l]));
-  return AJUSTES.filter(([aba, nome, extra]) => semAcento(`${nome} ${extra} ${traduzir(nome)} ${nomes[aba]} ${traduzir(nomes[aba])}`).includes(q)).slice(0, 9);
+  return AJUSTES.filter(([aba, nome, extra]) => {
+    const tudo = semAcento(`${nome} ${extra} ${traduzir(nome)} ${nomes[aba]} ${traduzir(nomes[aba])}`);
+    return palavras.every(p => tudo.includes(p));
+  }).sort((x, y) => comeca(y) - comeca(x)).slice(0, 16);
 }
 // abre a aba e leva até o ajuste, com um destaque rápido para achar com os olhos
 function irParaAjuste(aba, nome) {
@@ -43,15 +50,19 @@ function irParaAjuste(aba, nome) {
   (bloco.matches('button') ? bloco : bloco.querySelector('input, select, textarea, button'))?.focus({ preventScroll: true });
 }
 
+const quemSouEu = () => `${avatarHtml(S.me.id, 36)}<div><b>${esc(S.me.displayName)}</b><small>#${esc(S.me.id)}</small></div>`;
+// nome ou foto mudou com a janela aberta
+function topoAjustes() {
+  const topo = settingsModal?.el.querySelector('.settings-user');
+  if (topo) topo.innerHTML = quemSouEu();
+}
 function openSettings(tab = 'profile') {
-  settingsDraft.avatar = undefined;
-  settingsDraft.banner = undefined;
   settingsModal?.close();
   settingsModal = openModal({
     size: 'full', cls: 'settings', label: 'Configurações',
     body: `<div class="settings-layout">
       <nav class="settings-nav">
-        <div class="settings-user">${avatarHtml(S.me.id, 36)}<div><b>${esc(S.me.displayName)}</b><small>#${esc(S.me.id)}</small></div></div>
+        <div class="settings-user">${quemSouEu()}</div>
         <label class="set-busca">${icon('search', 15)}<input id="st-busca" type="search" placeholder="Buscar ajuste" aria-label="Buscar ajuste" autocomplete="off" /></label>
         <div id="st-achados" class="set-achados hidden" aria-live="polite"></div>
         ${SETTINGS_TABS.map(([k, l, ic]) => `<button class="settings-tab" data-stab="${k}">${icon(ic, 17)}<span>${l}</span></button>`).join('')}
@@ -96,7 +107,11 @@ function showSettingsTab(tab) {
   if (!settingsModal) return;
   stopMicTest();
   stopKeyCapture();
-  settingsModal.el.querySelectorAll('[data-stab]').forEach(b => { b.classList.toggle('active', b.dataset.stab === tab); b.toggleAttribute('aria-current', b.dataset.stab === tab); });
+  settingsModal.el.querySelectorAll('[data-stab]').forEach(b => {
+    const ativa = b.dataset.stab === tab;
+    b.classList.toggle('active', ativa);
+    if (ativa) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
   settingsModal.el.querySelector('[data-stab].active')?.scrollIntoView({ block: 'nearest', inline: 'center' }); // em tela estreita as abas rolam de lado
   const box = settingsModal.el.querySelector('#settings-content');
   box.scrollTop = 0;
@@ -110,7 +125,13 @@ function showSettingsTab(tab) {
 function settingsProfile(box) {
   const me = S.me;
   const isPlus = !!(S.shop?.grTiers?.[me.grInfo.tier]?.customTheme ?? (me.limits?.customTheme || me.grInfo.tier === 'plus'));
-  const colors = me.profileColors || ['#8b7cf6', '#ff9f7a'];
+  // os campos como estão salvos; settingsDraft.texto guarda só os que a pessoa mudou
+  const salvo = () => ({
+    nome: S.me.displayName, sobre: (S.me.about || '').replace(/\r\n?/g, '\n'), status: S.me.status, jogando: S.me.richPresence?.game || '',
+    personalizado: S.me.customStatus || '', cores: isPlus && S.me.profileColors ? S.me.profileColors.map(c => c.toLowerCase()) : null
+  });
+  const v = { ...salvo(), ...settingsDraft.texto };
+  const colors = v.cores || me.profileColors || ['#8b7cf6', '#ff9f7a'];
   box.innerHTML = `<h2>Perfil</h2>
     <div class="profile-editor">
       <div class="pe-form">
@@ -120,29 +141,49 @@ function settingsProfile(box) {
           <button class="link small" id="pe-clear">Remover imagens</button>
         </div>
         <p class="muted small">${me.limits.animatedAvatar ? 'Com GR você pode usar GIF animado (até 2,5 MB).' : 'GIF animado é um benefício do GR.'}</p>
-        <label class="field"><span>Nome de exibição</span><input id="pe-name" maxlength="32" value="${esc(me.displayName)}" /></label>
-        <label class="field"><span>Sobre mim</span><textarea id="pe-about" rows="3" maxlength="190">${esc(me.about || '')}</textarea><small class="muted" id="pe-about-count">${(me.about || '').length}/190</small></label>
+        <label class="field"><span>Nome de exibição</span><input id="pe-name" maxlength="32" value="${esc(v.nome)}" /></label>
+        <label class="field"><span>Sobre mim</span><textarea id="pe-about" rows="3" maxlength="190">${esc(v.sobre)}</textarea><small class="muted" id="pe-about-count">${v.sobre.length}/190</small></label>
         <div class="row gap wrap">
-          <label class="field grow"><span>Status</span><select id="pe-status">${['online', 'idle', 'dnd', 'invisible'].map(s => `<option value="${s}" ${me.status === s ? 'selected' : ''}>${STATUS_LABEL[s]}</option>`).join('')}</select></label>
-          <label class="field grow"><span>Jogando</span><input id="pe-game" list="pe-games" maxlength="40" value="${esc(me.richPresence?.game || '')}" placeholder="Nenhum" /><datalist id="pe-games">${S.games.map(g => `<option value="${esc(g)}">`).join('')}</datalist></label>
+          <label class="field grow"><span>Status</span><select id="pe-status">${['online', 'idle', 'dnd', 'invisible'].map(s => `<option value="${s}" ${v.status === s ? 'selected' : ''}>${STATUS_LABEL[s]}</option>`).join('')}</select></label>
+          <label class="field grow"><span>Jogando</span><input id="pe-game" list="pe-games" maxlength="40" value="${esc(v.jogando)}" placeholder="Nenhum" /><datalist id="pe-games">${S.games.map(g => `<option value="${esc(g)}">`).join('')}</datalist></label>
         </div>
-        <label class="field"><span>Status personalizado</span><input id="pe-custom" maxlength="60" value="${esc(me.customStatus || '')}" placeholder="O que você está fazendo?" /></label>
+        <label class="field"><span>Status personalizado</span><input id="pe-custom" maxlength="60" value="${esc(v.personalizado)}" placeholder="O que você está fazendo?" /></label>
         <div class="field ${isPlus ? '' : 'locked'}"><span>Cores do cartão ${isPlus ? '' : '<em class="gr-chip">GR</em>'}</span>
           <div class="row gap"><input type="color" id="pe-c1" value="${esc(colors[0])}" ${isPlus ? '' : 'disabled'} /><input type="color" id="pe-c2" value="${esc(colors[1])}" ${isPlus ? '' : 'disabled'} />
-          ${isPlus ? `<label class="check"><input type="checkbox" id="pe-colors-on" ${me.profileColors ? 'checked' : ''} /> Usar cores próprias</label>` : '<button class="link small" data-act="gr">Conhecer o GR</button>'}</div></div>
-        <div class="row gap end"><button class="btn primary" id="pe-save">Salvar alterações</button></div>
+          ${isPlus ? `<label class="check"><input type="checkbox" id="pe-colors-on" ${v.cores ? 'checked' : ''} /> Usar cores próprias</label>` : '<button class="link small" data-act="gr">Conhecer o GR</button>'}</div></div>
+        <div class="row gap end wrap"><span class="row gap hidden" id="pe-aviso"><span class="muted small">Você tem alterações não salvas</span><button class="link small" id="pe-descartar">Descartar</button></span><button class="btn primary" id="pe-save">Salvar alterações</button></div>
       </div>
       <div class="pe-preview"><span class="muted small">Prévia</span><div id="pe-card"></div>
         <button class="link small" data-act="shop">${icon('shopping-bag', 14)} Molduras, temas e efeitos na Loja</button></div>
     </div>`;
+  const campos = () => ({
+    nome: $('#pe-name').value, sobre: $('#pe-about').value, status: $('#pe-status').value, jogando: $('#pe-game').value,
+    personalizado: $('#pe-custom').value, cores: $('#pe-colors-on')?.checked ? [$('#pe-c1').value, $('#pe-c2').value] : null
+  });
+  const marcar = () => {
+    const antes = salvo(), novos = Object.entries(campos()).filter(([k, x]) => JSON.stringify(x) !== JSON.stringify(antes[k]));
+    settingsDraft.texto = novos.length ? Object.fromEntries(novos) : null;
+    for (const k of ['avatar', 'banner']) if (settingsDraft[k] === '' && !S.me[k]) settingsDraft[k] = undefined; // já estava sem imagem
+    const mudou = novos.length > 0 || settingsDraft.avatar !== undefined || settingsDraft.banner !== undefined;
+    $('#pe-save').disabled = !mudou;
+    $('#pe-aviso').classList.toggle('hidden', !mudou);
+  };
   const draw = () => {
-    const p = { ...S.me, displayName: $('#pe-name').value || S.me.displayName, about: $('#pe-about').value, customStatus: $('#pe-custom').value, richPresence: $('#pe-game').value ? { game: $('#pe-game').value } : null };
+    if (!$('#pe-card')) return; // a imagem ficou pronta depois de trocar de aba: ela continua guardada
+    const c = campos();
+    const p = { ...S.me, displayName: c.nome || S.me.displayName, about: c.sobre, customStatus: c.personalizado, richPresence: c.jogando ? { game: c.jogando } : null };
     if (settingsDraft.avatar !== undefined) p.avatar = settingsDraft.avatar;
     if (settingsDraft.banner !== undefined) p.banner = settingsDraft.banner;
-    if (isPlus) p.profileColors = $('#pe-colors-on')?.checked ? [$('#pe-c1').value, $('#pe-c2').value] : null;
+    if (isPlus) p.profileColors = c.cores;
     $('#pe-card').innerHTML = profileCardHtml(p, { preview: true });
+    marcar();
   };
-  ['pe-name', 'pe-about', 'pe-custom', 'pe-game', 'pe-c1', 'pe-c2', 'pe-colors-on'].forEach(id => { const el = $('#' + id); if (el) el.oninput = el.onchange = () => { draw(); if (id === 'pe-about') $('#pe-about-count').textContent = `${el.value.length}/190`; }; });
+  const recomecar = () => {
+    settingsDraft.avatar = settingsDraft.banner = undefined;
+    settingsDraft.texto = null;
+    if ($('#pe-card')) settingsProfile(box);
+  };
+  ['pe-name', 'pe-about', 'pe-status', 'pe-custom', 'pe-game', 'pe-c1', 'pe-c2', 'pe-colors-on'].forEach(id => { const el = $('#' + id); if (el) el.oninput = el.onchange = () => { draw(); if (id === 'pe-about') $('#pe-about-count').textContent = `${el.value.length}/190`; }; });
   $('#pe-avatar').onclick = async () => {
     const f = await pickFile('image/*');
     if (!f) return;
@@ -154,16 +195,17 @@ function settingsProfile(box) {
     try { settingsDraft.banner = await readImage(f, { maxW: 680, maxH: 240, keepGif: me.limits.animatedAvatar }); draw(); } catch (e) { toast(e.message, 'error'); }
   };
   $('#pe-clear').onclick = () => { settingsDraft.avatar = ''; settingsDraft.banner = ''; draw(); };
+  $('#pe-descartar').onclick = recomecar;
   $('#pe-save').onclick = async () => {
-    const payload = {
-      displayName: $('#pe-name').value, about: $('#pe-about').value, status: $('#pe-status').value,
-      customStatus: $('#pe-custom').value, richPresence: { game: $('#pe-game').value }
-    };
+    const c = campos(), botao = $('#pe-save');
+    const payload = { displayName: c.nome, about: c.sobre, status: c.status, customStatus: c.personalizado, richPresence: { game: c.jogando } };
     if (settingsDraft.avatar !== undefined) payload.avatar = settingsDraft.avatar;
     if (settingsDraft.banner !== undefined) payload.banner = settingsDraft.banner;
-    if (isPlus) payload.profileColors = $('#pe-colors-on').checked ? [$('#pe-c1').value, $('#pe-c2').value] : null;
+    if (isPlus) payload.profileColors = c.cores;
+    botao.disabled = true;
     const res = await rpc('profile:update', payload);
-    if (res.ok) { toast('Perfil salvo.'); settingsDraft.avatar = undefined; settingsDraft.banner = undefined; }
+    botao.disabled = false;
+    if (res.ok) { toast('Perfil salvo.'); recomecar(); }
   };
   draw();
 }
@@ -259,11 +301,15 @@ function settingsSecurity(box) {
     if (!res.ok) return;
     openModal({
       title: 'Ativar verificação em duas etapas', size: 'sm', dismissable: false,
-      body: `<p class="muted">Escaneie o código com o app de autenticação, ou digite a chave manualmente.</p>
-        <div class="secret-row"><code class="secret">${esc(res.secret)}</code><button class="btn sm" id="totp-copy">${icon('copy', 15)}</button></div>
-        <p class="muted small">Link para apps que importam: <code>${esc(res.uri)}</code></p>
-        <label class="field"><span>Código de 6 dígitos do app</span><input id="totp-verify" inputmode="numeric" maxlength="6" placeholder="000000" /></label>`,
-      onMount: (m) => { m.el.querySelector('#totp-copy').onclick = () => copyText(res.secret, 'Chave copiada.'); },
+      body: `<p class="muted">${res.svg ? 'Escaneie o código com o app de autenticação, ou digite a chave manualmente.' : 'Abra o app de autenticação, escolha digitar a chave e copie a chave abaixo.'}</p>
+        ${res.svg ? `<div class="pix-qr">${res.svg}</div>` : ''}
+        <div class="secret-row"><code class="secret">${esc(res.secret.match(/.{1,4}/g).join(' '))}</code><button class="btn sm" id="totp-copy" title="Copiar" aria-label="Copiar">${icon('copy', 15)}</button></div>
+        <p class="small"><a href="${esc(res.uri)}">Abrir no app de códigos</a></p>
+        <label class="field"><span>Código de 6 dígitos do app</span><input id="totp-verify" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" /></label>`,
+      onMount: (m) => {
+        m.el.querySelector('#totp-copy').onclick = () => copyText(res.secret, 'Chave copiada.');
+        m.el.querySelector('#totp-verify').onkeydown = (e) => { if (e.key === 'Enter') m.el.querySelector('[data-modal-action="1"]').click(); };
+      },
       actions: [
         { label: 'Cancelar' },
         { label: 'Ativar', kind: 'primary', fn: async (m) => {
@@ -285,7 +331,7 @@ function settingsSecurity(box) {
 const guardarCodigosHtml = () => `<div class="row gap wrap"><button class="btn sm" data-codigos="copiar">${icon('copy', 15)} Copiar tudo</button><button class="btn sm" data-codigos="baixar">${icon('download', 15)} Baixar .txt</button></div>`;
 function ligarGuardarCodigos(raiz, arquivo, texto) {
   $('[data-codigos="copiar"]', raiz).onclick = () => copyText(texto, 'Tudo copiado. Cole nas suas notas e guarde.');
-  $('[data-codigos="baixar"]', raiz).onclick = () => download(arquivo, texto);
+  $('[data-codigos="baixar"]', raiz).onclick = () => baixarTexto(arquivo, texto, 'Códigos de recuperação');
 }
 
 function showTotpCodes(codes) {
@@ -299,21 +345,33 @@ function showTotpCodes(codes) {
   });
 }
 
+// "Safari no iPhone", "App NiteGR no Windows"
+function nomeDoAparelho(s) {
+  const d = String(s.device || ''), achar = (lista) => lista.find(([re]) => re.test(d))?.[1] || '';
+  // a janela nova se identifica como Edge; o app antigo, como Electron
+  const app = !!s.app || /Electron|NiteGR/i.test(d) || (s.current && !!appShell);
+  const nome = app ? 'App NiteGR' : achar([[/Edg(A|iOS)?\//, 'Edge'], [/OPR\//, 'Opera'], [/Firefox|FxiOS/, 'Firefox'], [/Chrome|CriOS/, 'Chrome'], [/Safari/, 'Safari']]) || traduzir('Navegador');
+  const sistema = achar([[/iPhone/, 'iPhone'], [/iPad/, 'iPad'], [/Android/, 'Android'], [/Windows/, 'Windows'], [/Mac OS X/, 'Mac'], [/Linux/, 'Linux']]);
+  return !sistema ? nome : IDIOMA === 'pt' ? `${nome} no ${sistema}` : `${nome} · ${sistema}`;
+}
 async function loadSessions() {
   const res = await rpc('security:sessions', {}, { silent: true });
   const box = $('#sec-sessions');
   if (!box || !res.ok) return;
   box.innerHTML = res.sessions.map(s => {
-    // a janela nova se identifica como Edge; o app antigo, como Electron
-    const desktop = /Electron|NiteGR/i.test(s.device) || (s.current && !!appShell);
     const mobile = /Mobile|Android|iPhone/i.test(s.device);
-    const name = desktop ? 'App NiteGR' : /Edg\//.test(s.device) ? 'Edge' : /Chrome/.test(s.device) ? 'Chrome' : /Firefox/.test(s.device) ? 'Firefox' : 'Navegador';
-    return `<div class="session">${icon(mobile ? 'smartphone' : 'laptop', 22)}<div><b>${esc(name)}${s.current ? ' <span class="gr-chip">este aparelho</span>' : ''}</b><small class="muted">Último acesso ${esc(fmtStamp(s.lastSeen))} · ${esc(String(s.ip || '').replace('::ffff:', ''))}</small></div>${s.current ? '' : `<button class="ghost-icon" data-revoke="${esc(s.id)}" title="Desconectar">${icon('x', 18)}</button>`}</div>`;
+    const name = nomeDoAparelho(s), ip = String(s.ip || '').replace('::ffff:', '');
+    return `<div class="session">${icon(mobile ? 'smartphone' : 'laptop', 22)}<div><b>${esc(name)}${s.current ? ' <span class="gr-chip">este aparelho</span>' : ''}</b><small class="muted">Último acesso ${esc(fmtStamp(s.lastSeen))} · entrou em ${esc(fmtStamp(s.createdAt))} · ${esc(ip)}</small></div>${s.current ? '' : `<button class="ghost-icon" data-revoke="${esc(s.id)}" data-nome="${esc(name)}" title="Desconectar" aria-label="${esc(`${traduzir('Desconectar')}: ${name}`)}">${icon('x', 18)}</button>`}</div>`;
   }).join('');
-  box.querySelectorAll('[data-revoke]').forEach(b => b.onclick = async () => { await rpc('security:revoke', { id: b.dataset.revoke }); loadSessions(); });
+  box.querySelectorAll('[data-revoke]').forEach(b => b.onclick = async () => {
+    if (!await confirmDialog('Desconectar aparelho', `${b.dataset.nome} vai precisar entrar de novo.`, { ok: 'Desconectar', danger: true })) return;
+    await rpc('security:revoke', { id: b.dataset.revoke });
+    loadSessions();
+  });
 }
 
 async function baixarMeusDados(botao) {
+  if (semDownload()) return avisoSemDownload(S.serverUrl);
   botao.disabled = true;
   try {
     const r = await fetch(`${S.serverUrl}/api/minha-conta`, { headers: { Authorization: `Bearer ${S.token}` }, cache: 'no-store' });
@@ -391,6 +449,7 @@ let micTest = null, micTestRun = 0;
 function stopMicTest() {
   micTestRun++; // um pedido de microfone ainda aberto é descartado ao chegar
   if (!micTest) return;
+  micTest.parar?.();
   cancelAnimationFrame(micTest.raf);
   if (micTest.an) { try { micTest.source?.disconnect(); micTest.an.disconnect(); micTest.silent.disconnect(); } catch {} }
   micTest.stream.getTracks().forEach(t => t.stop());
@@ -398,7 +457,8 @@ function stopMicTest() {
   audioEngine.release();
 }
 
-async function settingsVoice(box) {
+const DICA_DO_RUIDO = 'Reduz teclado, ventilador e barulho de fundo.';
+function settingsVoice(box) {
   const eqOn = safeGet('dgr_eq_on') === '1';
   const bands = safeArray('dgr_eq', [0, 0, 0, 0, 0]);
   box.innerHTML = `<h2>Voz e vídeo</h2>
@@ -406,15 +466,16 @@ async function settingsVoice(box) {
       <label class="field"><span>Microfone</span><select id="v-mic"><option>Carregando…</option></select></label>
       <label class="field"><span>Saída de áudio</span><select id="v-spk"><option>Carregando…</option></select></label>
     </div>
+    <div class="row end" style="margin-bottom:12px"><button class="btn sm" id="v-som">${icon('volume-2', 15)} Ouvir um som</button></div>
     <section class="set-sec"><h3>Teste do microfone</h3>
-      <div class="row gap"><button class="btn" id="v-test">${icon('mic', 16)} Testar</button><div class="meter big"><i id="v-level"></i></div></div>
-      <p class="muted small">Fale normalmente. A barra deve se mexer; o som não volta para você.</p>
+      <div class="row gap wrap"><button class="btn" id="v-test">${icon('mic', 16)} Testar</button>${window.MediaRecorder ? `<button class="btn" id="v-ouvir" ${voice.channelId ? 'disabled title="Saia da chamada para usar"' : ''}>Gravar e ouvir</button>` : ''}<div class="meter big"><i id="v-level"></i></div></div>
+      <p class="muted small">${window.MediaRecorder ? 'Fale normalmente e veja a barra se mexer, ou grave 5 segundos e ouça como os outros ouvem você. A gravação fica só neste aparelho e some depois.' : 'Fale normalmente. A barra deve se mexer; o som não volta para você.'}</p>
       <div id="v-mic-diag" class="muted small">Clique em Testar para ver o diagnóstico do microfone.</div></section>
     <section class="set-sec"><h3>Qualidade do som</h3>
       <div class="segmented">${[['voz', 'Voz limpa', 'Tira eco e barulho. Melhor para conversar'], ['estudio', 'Estúdio', 'Som puro em estéreo, para música. Use fones']].map(([k, l, d]) => `<button class="seg ${(somDeEstudio() ? 'estudio' : 'voz') === k ? 'active' : ''}" data-mic-modo="${k}" aria-pressed="${(somDeEstudio() ? 'estudio' : 'voz') === k}"><strong>${l}</strong><small>${d}</small></button>`).join('')}</div>
       <label class="switch-row"><span><b>Nivelar as vozes</b><small class="muted">Quem fala baixo fica mais alto e quem grita fica mais baixo.</small></span><input type="checkbox" class="switch" id="v-nivelar" ${safeGet('dgr_nivelar') !== '0' ? 'checked' : ''} /></label></section>
     <section class="set-sec">
-      <label class="switch-row"><span><b>Supressão de ruído</b><small class="muted">Reduz teclado, ventilador e barulho de fundo.</small></span><input type="checkbox" class="switch" id="v-ns" ${voice.noiseSuppression ? 'checked' : ''} /></label>
+      <label class="switch-row"><span><b>Supressão de ruído</b><small class="muted" id="v-ns-dica">${DICA_DO_RUIDO}</small></span><input type="checkbox" class="switch" id="v-ns" ${voice.noiseSuppression ? 'checked' : ''} /></label>
       <label class="switch-row"><span><b>Apertar para falar</b><small class="muted">Seu microfone só abre enquanto você segura a tecla (${esc(keyLabel(voice.keys.ptt))}).</small></span><input type="checkbox" class="switch" id="v-ptt" ${voice.ptt ? 'checked' : ''} /></label>
     </section>
     <section class="set-sec"><h3>Volume geral <b id="v-master-lbl">${Math.round(audioEngine.masterVolume * 100)}%</b></h3><input type="range" id="v-master" aria-label="Volume geral" min="0" max="200" value="${Math.round(audioEngine.masterVolume * 100)}" /></section>
@@ -422,30 +483,89 @@ async function settingsVoice(box) {
       <div class="chips">${[['flat', 'Padrão'], ['bass', 'Graves'], ['voice', 'Voz clara'], ['fps', 'Passos (FPS)']].map(([k, l]) => `<button class="chip" data-eq="${k}">${l}</button>`).join('')}</div>
       <div class="eq">${['60 Hz', '230 Hz', '910 Hz', '3,6 kHz', '14 kHz'].map((l, i) => `<label><input type="range" class="eq-band" min="-12" max="12" value="${bands[i]}" orient="vertical" /><span>${l}</span></label>`).join('')}</div></section>
     <section class="set-sec"><h3>Radar de áudio 3D</h3><p class="muted small">No modo 3D, arraste as pessoas para escolher de onde a voz delas vem.</p><canvas id="v-radar" width="260" height="260" class="radar"></canvas></section>`;
-  box.querySelectorAll('[data-mic-modo]').forEach(b => b.onclick = () => {
-    box.querySelectorAll('[data-mic-modo]').forEach(x => { x.classList.toggle('active', x === b); x.setAttribute('aria-pressed', x === b); });
-    mudarModoDoMicrofone(b.dataset.micModo);
-  });
-  $('#v-nivelar').onchange = (e) => audioEngine.setNivelar(e.target.checked);
-  // dispositivos
-  try {
-    // os nomes dos aparelhos só aparecem com a permissão dada; se já foi, não liga o microfone à toa
-    const known = (await navigator.mediaDevices.enumerateDevices()).some(d => d.kind === 'audioinput' && d.label);
-    if (!voice.localStream && !known) { const tmp = await navigator.mediaDevices.getUserMedia({ audio: true }); tmp.getTracks().forEach(t => t.stop()); }
-  } catch {}
-  const devs = await navigator.mediaDevices?.enumerateDevices().catch(() => []) || [];
-  const fill = (sel, kind, saved, fallback) => {
-    const list = devs.filter(d => d.kind === kind);
-    sel.innerHTML = list.map((d, i) => `<option value="${esc(d.deviceId)}" ${d.deviceId === saved ? 'selected' : ''}>${esc(d.label || `${fallback} ${i + 1}`)}</option>`).join('') || `<option value="">Padrão do sistema</option>`;
+  const mic = $('#v-mic', box), spk = $('#v-spk', box), ns = $('#v-ns', box), btnTeste = $('#v-test', box), btnOuvir = $('#v-ouvir', box), nivel = $('#v-level', box);
+  let devs = [];
+  const micDiag = (text) => { const d = $('#v-mic-diag', box); if (d && d._texto !== text) { d._texto = text; d.textContent = text; } };
+
+  // Estúdio desliga o filtro de ruído sem apagar a escolha da pessoa: a chave mostra o que vale agora
+  const mostrarModo = () => {
+    if (!box.contains(ns)) return;
+    const estudio = somDeEstudio();
+    box.querySelectorAll('[data-mic-modo]').forEach(x => { const ativo = (x.dataset.micModo === 'estudio') === estudio; x.classList.toggle('active', ativo); x.setAttribute('aria-pressed', ativo); });
+    ns.checked = voice.noiseSuppression && !estudio;
+    $('#v-ns-dica', box).textContent = estudio ? 'Desligada no modo Estúdio. Ligar volta para Voz limpa.' : DICA_DO_RUIDO;
   };
-  if (!$('#v-mic')) return;
-  fill($('#v-mic'), 'audioinput', safeGet('dgr_mic'), 'Microfone');
-  fill($('#v-spk'), 'audiooutput', safeGet('dgr_speaker'), 'Saída');
+  box.querySelectorAll('[data-mic-modo]').forEach(b => b.onclick = async () => {
+    const mudando = mudarModoDoMicrofone(b.dataset.micModo);
+    mostrarModo();
+    await mudando;
+    mostrarModo();
+    refazerTeste();
+  });
+  ns.onchange = async () => {
+    const mudando = setNoiseSuppression(ns.checked);
+    mostrarModo();
+    await mudando;
+    mostrarModo();
+    renderVoicePanel();
+    refazerTeste();
+  };
+  $('#v-nivelar').onchange = (e) => audioEngine.setNivelar(e.target.checked);
+
+  // ---------- aparelhos ----------
+  const encher = (sel, kind, salvo, reserva) => {
+    const list = devs.filter(d => d.kind === kind);
+    sel.innerHTML = list.map((d, i) => `<option value="${esc(d.deviceId)}" ${d.deviceId === salvo ? 'selected' : ''}>${esc(d.label || `${reserva} ${i + 1}`)}</option>`).join('') || `<option value="">Padrão do sistema</option>`;
+  };
   // no iPhone quem escolhe a saída é o sistema
-  if (!('setSinkId' in (window.AudioContext || window.webkitAudioContext || {}).prototype)) { $('#v-spk').innerHTML = '<option>Escolhida pelo sistema</option>'; $('#v-spk').disabled = true; }
-  $('#v-mic').onchange = (e) => { switchMic(e.target.value); toast('Microfone trocado.'); };
-  $('#v-spk').onchange = (e) => { safeSet('dgr_speaker', e.target.value); audioEngine.setOutputDevice(e.target.value); toast('Saída de áudio trocada.'); };
-  $('#v-ns').onchange = (e) => { setNoiseSuppression(e.target.checked); renderVoicePanel(); };
+  const escolheSaida = 'setSinkId' in (window.AudioContext || window.webkitAudioContext || {}).prototype;
+  const listarAparelhos = async () => {
+    devs = await navigator.mediaDevices?.enumerateDevices?.().catch(() => []) || [];
+    if (!mic.isConnected) return;
+    encher(mic, 'audioinput', safeGet('dgr_mic'), 'Microfone');
+    encher(spk, 'audiooutput', safeGet('dgr_speaker'), 'Saída');
+    if (!escolheSaida) { spk.innerHTML = '<option>Escolhida pelo sistema</option>'; spk.disabled = true; }
+    // o navegador só conta os nomes depois da permissão, e ela só é pedida quando a pessoa testa
+    if (!micTest && devs.length && !devs.some(d => d.label)) micDiag('Toque em Testar e permita o microfone para ver o nome dos aparelhos.');
+  };
+  const mudouAparelho = () => { if (mic.isConnected) listarAparelhos(); else navigator.mediaDevices.removeEventListener('devicechange', mudouAparelho); };
+  navigator.mediaDevices?.addEventListener?.('devicechange', mudouAparelho);
+  mic.onchange = async () => {
+    const antes = voice.localStream;
+    await switchMic(mic.value);
+    if (!antes || voice.localStream !== antes) toast('Microfone trocado.');
+    refazerTeste();
+  };
+  spk.onchange = async () => {
+    const v = spk.value;
+    audioEngine.ensureContext();
+    try { await audioEngine.ctx.setSinkId(v === 'default' ? '' : v); }
+    catch {
+      spk.value = safeGet('dgr_speaker');
+      if (spk.selectedIndex < 0) spk.selectedIndex = 0;
+      return toast('Não foi possível usar esta saída.', 'error');
+    }
+    safeSet('dgr_speaker', v);
+    audioEngine.setOutputDevice(v === 'default' ? '' : v);
+    toast('Saída de áudio trocada.');
+  };
+  // duas notas curtas no volume e na saída escolhidos; não depende de os sons do app estarem ligados
+  $('#v-som').onclick = () => {
+    if (audioEngine.deafened || !audioEngine.masterVolume) return toast('O som está desligado.', 'error');
+    audioEngine.hold();
+    const c = audioEngine.ctx;
+    [523, 784].forEach((f, i) => {
+      const o = c.createOscillator(), g = c.createGain(), t = c.currentTime + 0.06 + i * 0.22;
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.2, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
+      o.connect(g).connect(audioEngine.masterGain);
+      o.start(t);
+      o.stop(t + 0.42);
+    });
+    setTimeout(() => audioEngine.release(), 1200);
+  };
   $('#v-ptt').onchange = (e) => { voice.ptt = e.target.checked; safeSet('dgr_ptt', voice.ptt ? '1' : '0'); applyMicEnabled(); };
   $('#v-master').oninput = (e) => { $('#v-master-lbl').textContent = e.target.value + '%'; audioEngine.setMasterVolume(e.target.value / 100); };
   const syncEq = () => {
@@ -459,19 +579,14 @@ async function settingsVoice(box) {
   $$('.eq-band').forEach(i => i.oninput = syncEq);
   const presets = { flat: [0, 0, 0, 0, 0], bass: [9, 6, 0, -2, 1], voice: [-4, 2, 7, 5, 2], fps: [-3, 1, 4, 8, 6] };
   $$('[data-eq]').forEach(b => b.onclick = () => { $$('.eq-band').forEach((inp, i) => { inp.value = presets[b.dataset.eq][i]; }); $('#v-eq').checked = true; syncEq(); });
-  const micDiag = (text) => { const d = $('#v-mic-diag'); if (d) d.textContent = text; };
-  $('#v-test').onclick = async () => {
-    if (micTest) {
-      stopMicTest();
-      $('#v-test').innerHTML = `${icon('mic', 16)} Testar`;
-      $('#v-level').style.width = '0';
-      micDiag('Teste encerrado.');
-      return;
-    }
+
+  // ---------- teste do microfone: a barra ----------
+  const comecarTeste = async () => {
     micDiag('Pedindo acesso ao microfone…');
     const run = ++micTestRun;
+    let stream = null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia(micConstraints());
+      stream = await navigator.mediaDevices.getUserMedia(micConstraints());
       if (run !== micTestRun) return stream.getTracks().forEach(t => t.stop());
       audioEngine.hold();
       const an = audioEngine.ctx.createAnalyser();
@@ -485,38 +600,94 @@ async function settingsVoice(box) {
       silent.connect(audioEngine.ctx.destination);
       const buf = new Float32Array(512);
       const track = stream.getAudioTracks()[0];
+      const parar = () => { btnTeste.innerHTML = `${icon('mic', 16)} Testar`; nivel.style.width = '0'; };
+      micTest = { barra: true, stream, an, silent, source, raf: 0, parar };
+      btnTeste.innerHTML = `${icon('square', 16)} Parar`;
+      if (!devs.some(d => d.label)) await listarAparelhos(); // com a permissão dada, os nomes aparecem
+      if (run !== micTestRun) return;
       const wanted = micConstraints().audio.deviceId?.ideal;
       const dev = devs.find(d => d.kind === 'audioinput' && d.deviceId === (track.getSettings().deviceId || wanted));
-      const label = dev?.label || track.label || 'microfone padrão';
-      micTest = { stream, an, silent, source, raf: 0, label, track, start: Date.now(), peak: 0, warned: false };
+      const label = dev?.label || track.label || traduzir('microfone padrão');
+      const inicio = Date.now();
+      let pico = 0;
       const loop = () => {
-        if (!micTest) return;
+        if (run !== micTestRun) return;
         const lv = audioEngine.level(an, buf);
-        micTest.peak = Math.max(micTest.peak, lv);
-        const el = $('#v-level');
-        if (el) el.style.width = Math.min(100, Math.sqrt(lv) * 180) + '%';
-        const secs = Math.floor((Date.now() - micTest.start) / 1000);
-        const flags = [];
-        if (!track.enabled) flags.push('FAIXA DESATIVADA');
-        if (track.muted) flags.push('FAIXA SILENCIADA');
-        if (audioEngine.ctx.state !== 'running') flags.push('ÁUDIO ' + audioEngine.ctx.state.toUpperCase());
-        let text = `${label} · ${track.enabled ? 'ativo' : 'desativado'} · nível ${(lv * 100).toFixed(1)}% · pico ${(micTest.peak * 100).toFixed(1)}% · ${secs}s`;
-        if (flags.length) text += ' · ' + flags.join(' · ');
-        if (micTest.peak < 0.005 && secs >= 3 && !micTest.warned) {
-          micTest.warned = true;
-          text += ' — sem captura: confira o volume do microfone no Windows e se outro app está usando-o.';
-        }
-        micDiag(text);
+        pico = Math.max(pico, lv);
+        nivel.style.width = Math.min(100, Math.sqrt(lv) * 180) + '%';
+        const mudo = pico < 0.005 && Date.now() - inicio >= 3000;
+        micDiag(mudo ? `${label} sem captura: veja se ele está mudo, se o volume está baixo ou se outro app está usando.`
+          : pico >= 0.02 ? `Está funcionando: ${label}.` : `Ouvindo ${label}. Fale alguma coisa.`);
         micTest.raf = requestAnimationFrame(loop);
       };
       loop();
-      $('#v-test').innerHTML = `${icon('square', 16)} Parar`;
     } catch (e) {
-      micDiag('Falha ao abrir: ' + (e?.name || 'erro') + (e?.message ? ' — ' + e.message : '') + '.');
-      toast(micErrorText(e), 'error');
+      falhouMicrofone(e, stream, run);
     }
   };
+  function falhouMicrofone(e, stream, run) {
+    if (run === micTestRun) stopMicTest();
+    stream?.getTracks().forEach(t => t.stop());
+    micDiag(micErrorText(e));
+    toast(micErrorText(e), 'error');
+  }
+  const refazerTeste = () => { if (micTest?.barra) { stopMicTest(); comecarTeste(); } };
+  btnTeste.onclick = () => {
+    const testando = micTest?.barra;
+    stopMicTest();
+    if (testando) micDiag('Teste encerrado.'); else comecarTeste();
+  };
+
+  // ---------- gravar 5 segundos e ouvir como os outros ouvem ----------
+  const gravarEOuvir = async () => {
+    const run = ++micTestRun;
+    let stream = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(micConstraints());
+      if (run !== micTestRun) return stream.getTracks().forEach(t => t.stop());
+      audioEngine.hold();
+      const rec = new MediaRecorder(stream), partes = [];
+      let falta = 5, som = null;
+      const conta = setInterval(() => {
+        if (--falta) btnOuvir.textContent = `Fale… ${falta}`;
+        else { clearInterval(conta); rec.stop(); }
+      }, 1000);
+      micTest = { stream, parar: () => {
+        clearInterval(conta);
+        if (rec.state !== 'inactive') rec.stop();
+        try { som?.stop(); } catch {}
+        btnOuvir.textContent = 'Gravar e ouvir';
+      } };
+      btnOuvir.textContent = `Fale… ${falta}`;
+      const gravou = new Promise(ok => { rec.onstop = ok; });
+      rec.ondataavailable = (e) => partes.push(e.data);
+      rec.start();
+      if (!devs.some(d => d.label)) listarAparelhos();
+      await gravou;
+      clearInterval(conta); // o microfone pode ter sido desligado antes da hora
+      if (run !== micTestRun) return;
+      stream.getTracks().forEach(t => t.stop());
+      const dados = await audioEngine.ctx.decodeAudioData(await new Blob(partes, { type: rec.mimeType }).arrayBuffer());
+      if (run !== micTestRun) return;
+      som = audioEngine.ctx.createBufferSource();
+      som.buffer = dados;
+      som.connect(audioEngine.masterGain);
+      som.onended = () => { if (run === micTestRun) stopMicTest(); };
+      btnOuvir.textContent = 'Tocando…';
+      som.start();
+    } catch (e) {
+      falhouMicrofone(e, stream, run);
+    }
+  };
+  if (btnOuvir) btnOuvir.onclick = () => {
+    if (voice.channelId) return toast('Saia da chamada para usar', 'error');
+    const gravando = micTest && !micTest.barra;
+    stopMicTest();
+    if (!gravando) gravarEOuvir();
+  };
+  mostrarModo();
   drawRadar();
+  listarAparelhos();
 }
 
 function drawRadar() {
@@ -543,17 +714,23 @@ function drawRadar() {
   };
   let dragging = null;
   const pos = (e) => { const r = c.getBoundingClientRect(); return { x: (e.clientX - r.left) * (W / r.width), y: (e.clientY - r.top) * (W / r.height) }; };
-  c.onmousedown = (e) => {
+  const quemEsta = (e, raio) => {
     const m = pos(e);
-    for (const n of peers) { const p = audioEngine.radarPositions.get(n.uid) || { x: 0, y: -0.5 }; if (Math.hypot(m.x - (mid + p.x * R), m.y - (mid + p.y * R)) < 16) dragging = n.uid; }
+    return peers.findLast(n => { const p = audioEngine.radarPositions.get(n.uid) || { x: 0, y: -0.5 }; return Math.hypot(m.x - (mid + p.x * R), m.y - (mid + p.y * R)) < raio; })?.uid || null;
   };
-  c.onmousemove = (e) => {
+  // no celular a página só deixa de rolar quando o dedo pousa numa pessoa
+  c.addEventListener('touchstart', (e) => { if (quemEsta(e.touches[0], 26)) e.preventDefault(); }, { passive: false });
+  c.onpointerdown = (e) => {
+    dragging = quemEsta(e, e.pointerType === 'touch' ? 26 : 16);
+    if (dragging) c.setPointerCapture(e.pointerId);
+  };
+  c.onpointermove = (e) => {
     if (!dragging) return;
     const m = pos(e);
     audioEngine.setRadarPosition(dragging, Math.max(-1, Math.min(1, (m.x - mid) / R)), Math.max(-1, Math.min(1, (m.y - mid) / R)));
     draw();
   };
-  c.onmouseup = c.onmouseleave = () => { dragging = null; };
+  c.onpointerup = c.onpointercancel = () => { dragging = null; };
   draw();
 }
 
@@ -706,15 +883,15 @@ function stopKeyCapture() {
   keyCapture = null;
 }
 function settingsKeys(box) {
+  const fixos = [
+    ['Buscar conversa, servidor ou ação', 'Ctrl + K'], ['Buscar nesta conversa', 'Ctrl + F'], ['Conversa anterior ou próxima', 'Alt + ↑ ↓'],
+    ['Conversa com mensagem nova', 'Alt + Shift + ↑ ↓'], ['Ver os atalhos', 'Ctrl + /'], ['Editar sua última mensagem', '↑'], ['Nova linha na mensagem', 'Shift + Enter'], ['Apagar sem confirmar', 'Shift + clique em Apagar'], ['Fechar o que está aberto', 'Esc']
+  ];
   box.innerHTML = `<h2>Atalhos</h2>
-    <div class="keys">
+    <section class="set-sec"><h3>Você pode mudar</h3><p class="muted small">Clique em um atalho e aperte a nova tecla.</p><div class="keys">
       ${[['ptt', 'Apertar para falar', ''], ['mute', 'Silenciar microfone', 'Ctrl + '], ['deafen', 'Desativar áudio', 'Ctrl + ']].map(([k, l, pre]) => `<div class="key-row"><span>${l}</span><button class="kbd-btn" data-key="${k}">${pre}${esc(keyLabel(voice.keys[k]))}</button></div>`).join('')}
-      <div class="key-row"><span>Buscar conversa, servidor ou ação</span><kbd>Ctrl + K</kbd></div>
-      <div class="key-row"><span>Editar sua última mensagem</span><kbd>↑</kbd></div>
-      <div class="key-row"><span>Nova linha na mensagem</span><kbd>Shift + Enter</kbd></div>
-      <div class="key-row"><span>Apagar sem confirmar</span><kbd>Shift + clique em Apagar</kbd></div>
-    </div>
-    <p class="muted small">Clique em um atalho e aperte a nova tecla.</p>`;
+    </div></section>
+    <section class="set-sec"><h3>Sempre iguais</h3><div class="keys">${fixos.map(([l, k]) => `<div class="key-row"><span>${l}</span><kbd>${k}</kbd></div>`).join('')}</div></section>`;
   $$('[data-key]').forEach(b => b.onclick = () => {
     stopKeyCapture();
     $$('[data-key]').forEach(x => { x.textContent = `${x.dataset.key === 'ptt' ? '' : 'Ctrl + '}${keyLabel(voice.keys[x.dataset.key])}`; });

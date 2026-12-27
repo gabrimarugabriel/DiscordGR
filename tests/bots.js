@@ -1,17 +1,20 @@
 // Bots dos servidores: permissão, cada bot, limites, reinício, backup, chave de programador e dados maliciosos.
 const { io } = require('socket.io-client');
 const { bancada, espera } = require('./cartoes-base');
-const { criar, conferir, tempo, nivelDe, proibido } = require('../server/bots');
+const { criar, conferir, tempo, lerTempo, nivelDe, proibido } = require('../server/bots');
 const { checks, ligar, parar, conta, voltar, copiarPara, rodar } = bancada('bots');
 
 // ---------- sem servidor, com o relógio na mão ----------
 function semServidor() {
   checks.tempo = tempo('10m') === 600000 && tempo('1h30m') === 5400000 && tempo('2d') === 172800000 && !tempo('') && !tempo('10') && !tempo('m') && !tempo('-5m') && !tempo(undefined);
+  checks.lerTempo = [['10 minutos x', 600000, 'x'], ['1 hora e 30 minutos x', 5400000, 'x'], ['1h30m x', 5400000, 'x'], ['10m x', 600000, 'x'], ['em 10 min x', 600000, 'x'], ['daqui a 2 dias x y', 172800000, 'x y'], ['1 hora 30 minutos x', 5400000, 'x'],
+    ['2 mochilas', 0, '2 mochilas'], ['3 dias de spa', 0, '3 dias de spa'], ['1 hora e 10 minutos de massagem', 0, '1 hora e 10 minutos de massagem'], ['10m 5 dias de spa', 600000, '5 dias de spa'], ['10m 2 mochilas', 600000, '2 mochilas'], ['5 mês', 0, '5 mês'], ['em casa', 0, 'em casa'], ['', 0, '']]
+    .every(([t, ms, sobra]) => { const r = lerTempo(t); return r.ms === ms && r.sobra === sobra; });
   checks.niveis = [0, 99, 100, 299, 300, 600].map(nivelDe).join() === '0,0,1,1,2,3';
   const x = { links: true, convites: true, maiusculas: true, palavras: ['bobão', 'cara chato'] };
-  checks.xerifeAcha = ['veja https://a.b/c', 'entra em jogo.com.br', 'discord.gg/abc', 'site.com/convite/abcd', 'QUE COISA MAIS CHATA GENTE', 'seu BOBAO!', 'que cara   chato', 'bo\u200bbão']
+  checks.xerifeAcha = ['veja https://a.b/c', 'entra em jogo.com.br', 'discord.gg/abc', 'site.com/convite/abcd', 'QUE COISA MAIS CHATA GENTE', 'seu BOBAO!', 'que cara   chato', 'bo\u200bbão', 'youtu.be/dQw4', 'twitch.tv/fulano', 'bit.do/abc', 'meusite.app', 'loja.shop/promo']
     .every(t => proibido(x, t));
-  checks.xerifeDeixa = ['oi, tudo bem?', 'KKKKKK', 'nota 8.5', 'bobãozinho', 'fui.voltei já', '<@123456789> OI', 'ana@casa'].every(t => !proibido(x, t));
+  checks.xerifeDeixa = ['oi, tudo bem?', 'KKKKKK', 'nota 8.5', 'bobãozinho', 'fui.voltei já', '<@123456789> OI', 'ana@casa', 'e/ou', 'sim.não', 'oi.me chama'].every(t => !proibido(x, t));
 
   const lixo = conferir(JSON.parse('{"__proto__":{"x":1},"prefixo":"<b>","recepcao":"oi","niveis":{"xp":{"__proto__":{"a":1},"5":10,"6":"9","7":-1},"intervalo":1e99},"xerife":{"palavras":[1,{},"a","boa"]},"lembretes":{"lista":[null,{"id":"a"}]},"sorteio":{"abertos":{}},"meus":[{"id":"b","nome":"Oi","icone":"<x>","comandos":[{"gatilho":"dado","resposta":"x"},{"gatilho":"oi","resposta":"x"}]},5],"programador":{"ligado":true,"hash":"zz"}}'));
   checks.confere = lixo.prefixo === '!' && Object.keys(lixo.niveis.xp).join() === '5' && lixo.niveis.intervalo === 60 + 3540 && lixo.xerife.palavras.join() === 'boa' && !lixo.lembretes.lista.length
@@ -53,10 +56,30 @@ function semServidor() {
   cartaz.reactions['🎉'].push('3', '2', '999');
   t += 700000; b.relogio();
   checks.sorteioPorTempo = ditas.at(-1).content === '🎉 <@3> ganhou **Pizza**!' && /encerrado/.test(cartaz.content) && !srv.bots.sorteio.abertos.length;
+  const sobrou = falar('1', '!resortear').fala;
+  srv.members[2] = [];
+  checks.resorteia = sobrou === 'Não sobrou ninguém para sortear.' && /moderação/.test(falar('3', '!resortear').fala) && falar('1', '!resortear').fala === '🎉 Novo resultado: <@2> ganhou **Pizza**!'
+    && /Quem ganhou: <@2>$/.test(cartaz.content) && conferir(srv.bots).sorteio.ultimos[0].sairam.join() === '3,2' && /sobrou/.test(falar('1', '!resortear').fala);
+  t += 7 * 86400000;
+  checks.resorteioTemPrazo = /Não há sorteio encerrado/.test(falar('1', '!resortear').fala);
+  falar('1', '!lembrar 10 minutos sair');
+  const hora = srv.bots.lembretes.lista[0].quando;
+  t = hora + 3600000; b.relogio();
+  checks.lembreteAtrasado = /^<@1>, lembrete: sair \(era para \d\d\/\d\d,? \d\d:\d\d\)$/.test(ditas.at(-1).content);
+  delete srv.members[2];
   checks.sorteioSoDaEquipe = /moderação/.test(falar('3', '!sortear 10m Nada').fala);
   db.users[3].apagada = true;
   for (let i = 0; i < 30; i++) b.relogio();
   checks.contaApagadaSome = srv.bots.niveis.xp[3] === undefined;
+
+  srv.bots.xerife = { ligado: true, palavras: ['segredo'], repeticao: true, aviso: 'canal' };
+  const mudas = ditas.length, aviso = b.barrar(ctx('c'), { id: '2' }, 'contei o segredo', { nova: true });
+  checks.avisoNoCanalNaoRepeteAMensagem = aviso === 'Xerife: essa mensagem tem uma palavra proibida.' && ditas.length === mudas + 1
+    && ditas.at(-1).content === '**@\u200beveryone {servidor}**, essa mensagem tem uma palavra proibida.' && b.barrar(ctx('c'), { id: '1' }, 'segredo', { nova: true }) === null;
+  t += 31000;
+  const vez = (o) => !!b.barrar(ctx('c'), { id: '2' }, 'compre', o);
+  // editar não conta como repetir, e depois de 30 s a pessoa volta a escrever
+  checks.repeticaoPassa = [vez({ nova: true }), vez(), vez(), vez({ nova: true }), vez({ nova: true }), vez(), vez({ nova: true })].join() === 'false,false,false,false,false,false,true' && !(t += 31000, vez({ nova: true }));
 }
 
 rodar('bots', async () => {
@@ -161,6 +184,7 @@ rodar('bots', async () => {
   await parar(s);
   s = await ligar('a');
   dona = await voltar(s, dona); ana = await voltar(s, ana); rui = await voltar(s, rui);
+  const bia2 = await voltar(s, bia);
   const depois = await P(dona, 'ver');
   checks.reinicio = depois.ok && depois.bots.recepcao.cargo === bom && depois.meus[0].nome === 'Garçom' && depois.bots.diversao.ligado && depois.bots.programador.temToken && depois.numeros.pessoas > 0;
   checks.hashNaoSai = !/hash|ngbot/.test(JSON.stringify([depois, dona.c.vistos]));
@@ -196,11 +220,22 @@ rodar('bots', async () => {
   await P(dona, 'ligar', { bot: 'programador', ligado: false });
   await espera(200);
   checks.desligarDerruba = !!robo2 && !robo2.connected && !(await ligarBot(chave2));
+  // quem criou a chave sai do servidor: ela para de valer
+  const gerente = (await dona.pedir('role:create', { serverId: srv, name: 'Gerente' })).roleId;
+  await dona.pedir('role:update', { serverId: srv, roleId: gerente, permissions: ['MANAGE_SERVER'] });
+  await dona.pedir('member:toggle-role', { serverId: srv, targetId: bia2.id, roleId: gerente });
+  const daBia = await P(bia2, 'chave'), robo3 = await ligarBot(daBia.token);
+  await dona.pedir('member:kick', { serverId: srv, targetId: bia2.id });
+  await espera(2500);
+  checks.chaveDeQuemSaiu = daBia.ok && !('por' in daBia.bots.programador) && !!robo3 && !robo3.connected && !(await ligarBot(daBia.token)) && !(await P(dona, 'ver')).bots.programador.temToken;
+  await P(dona, 'chave');
 
   checks.ritmoDoCanal = await (async () => { const falas = async () => (await historico(sala3)).filter(m => m.isBot).length, antes = await falas(); for (const q of [dona, ana, rui]) for (let i = 0; i < 7; i++) await mandar(q, '!moeda', sala3); const n = await falas() - antes; return n > 0 && n <= 8; })();
 
   // ---------- xerife ----------
-  await P(dona, 'configurar', { bot: 'xerife', config: { links: true, palavras: ['bobão', 5, '', 'x'.repeat(90)] } });
+  await P(dona, 'configurar', { bot: 'xerife', config: { links: true, palavras: ['bobão', 5, ''] } });
+  const semServir = await Promise.all([['x'.repeat(90)], Array.from({ length: 101 }, (_, i) => 'palavra' + i), ['boa', '🍕']].map(palavras => P(dona, 'configurar', { bot: 'xerife', config: { palavras } })));
+  checks.palavraRuimERecusada = semServir.every(r => !r.ok) && /use até 40 letras/.test(semServir[0].error) && /Você colocou 101/.test(semServir[1].error) && /não serve/.test(semServir[2].error) && (await P(dona, 'ver')).bots.xerife.palavras.join() === 'bobão';
   await P(dona, 'ligar', { bot: 'xerife', ligado: true });
   const total = (await historico()).length;
   const barradas = [];
