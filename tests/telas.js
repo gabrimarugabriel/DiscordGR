@@ -41,7 +41,7 @@ async function ligarServidor() {
   });
   for (const s of [servidor.stdout, servidor.stderr]) s.on('data', c => { saida = (saida + c).slice(-4000); });
   servidor.stderr.on('data', c => { if (/\[socket:|\[http\]|Error/.test(c)) anotar('servidor', String(c).slice(0, 400)); });
-  for (let i = 0; i < 80; i++) {
+  for (let i = 0; i < 250; i++) {
     try { if ((await fetch(`${URL_APP}/api/health`)).ok) return; } catch {}
     await sleep(100);
   }

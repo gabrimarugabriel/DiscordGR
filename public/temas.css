@@ -1,0 +1,220 @@
+/* Temas novos, posição dos botões e o vidro líquido. Carrega por último, por cima de visual.css.
+   Ordem: 1 cores · 2 tema feito pela pessoa · 3 vidro · 4 posição dos botões · 5 galeria de temas */
+
+/* ===== 1. Cores ===== */
+[data-claro] {
+  color-scheme: light;
+  --mint: #226b2c; --cyan: #17597f; --danger: #ab2a15; --warn: #7a5000; --solid-danger: #ab2a15;
+  --shadow: 0 12px 32px color-mix(in srgb, var(--text) 22%, transparent);
+  --rar-mix: 40%; --gr-ink: var(--accent); --on-accent: #fff;
+  --luz: var(--accent); --varre: color-mix(in srgb, var(--accent) 20%, var(--bg4)); --varre-forte: color-mix(in srgb, var(--accent) 76%, #000);
+}
+/* cristal: painéis de vidro sobre uma luz colorida */
+[data-theme="cristal"] {
+  --bg0: #0a0d1c; --bg1: #171b30; --bg2: #1b2038; --bg3: #282e4b; --bg4: #363d5f; --bg5: #56608b;
+  --text: #f5f7ff; --text2: #cdd3ea; --text3: #a9b1cf;
+  --accent: #8fd3ff; --accent-2: #e3c9ff; --accent-3: #ff9fd0; --punch: #ff5f7e; --ink: #0b1424;
+}
+[data-theme="galaxia"] {
+  --bg0: #0c0720; --bg1: #1b1238; --bg2: #160e2f; --bg3: #2b1f52; --bg4: #3b2c6b; --bg5: #5c4a96;
+  --text: #f6f1ff; --text2: #d0c5ea; --text3: #ac9fce;
+  --accent: #c9a6ff; --accent-2: #ffd2f2; --accent-3: #6fd6ff; --punch: #ff4f8b; --ink: #1a0f36;
+}
+[data-theme="neon"] {
+  --bg0: #050507; --bg1: #0e0e14; --bg2: #0a0a0f; --bg3: #1a1a24; --bg4: #272735; --bg5: #424258;
+  --text: #f4fffd; --text2: #bfd0d2; --text3: #94a6aa;
+  --accent: #3dffcf; --accent-2: #f5ff6b; --accent-3: #ff3fb4; --punch: #ff2f76; --ink: #04130f;
+}
+[data-theme="grafite"] {
+  --bg0: #101112; --bg1: #1a1b1d; --bg2: #1f2022; --bg3: #2a2c2f; --bg4: #383a3e; --bg5: #5a5d63;
+  --text: #f4f4f5; --text2: #c8c9cc; --text3: #a0a2a7;
+  --accent: #e9e9ec; --accent-2: #ffffff; --accent-3: #9aa0ab; --punch: #e5533d; --ink: #17181a;
+}
+[data-theme="cafe"] {
+  --bg0: #1c120c; --bg1: #2f2018; --bg2: #271a13; --bg3: #3f2c21; --bg4: #533b2d; --bg5: #785a47;
+  --text: #fdf3e7; --text2: #dcc8b5; --text3: #bda590;
+  --accent: #e9b17a; --accent-2: #ffe1b8; --accent-3: #9fc7a4; --punch: #dc5a35; --ink: #23150c;
+}
+[data-theme="cereja"] {
+  --bg0: #17060b; --bg1: #2c0f18; --bg2: #220b12; --bg3: #3f1824; --bg4: #572433; --bg5: #7e3d50;
+  --text: #fff1f3; --text2: #e6c3ca; --text3: #c79ba5;
+  --accent: #ff6f86; --accent-2: #ffc6b8; --accent-3: #ffb35c; --punch: #ff4a3d; --ink: #28070f;
+}
+[data-theme="gelo"] {
+  --bg0: #c9d9ee; --bg1: #eef4fc; --bg2: #f8fbff; --bg3: #e2ebf7; --bg4: #cfdcee; --bg5: #a5bad8;
+  --text: #12213d; --text2: #3a4c6d; --text3: #4b5d7e;
+  --accent: #2b62e0; --accent-2: #9fd8ff; --accent-3: #d7a4ff; --punch: #d63a5a; --ink: #12213d;
+}
+[data-theme="papel"] {
+  --bg0: #e4d9c5; --bg1: #f3ebdb; --bg2: #fbf6ea; --bg3: #ebe1cd; --bg4: #dccfb6; --bg5: #b9a888;
+  --text: #2d2417; --text2: #57492f; --text3: #66573b;
+  --accent: #a8431b; --accent-2: #f2bf5e; --accent-3: #7fa37f; --punch: #b8321c; --ink: #2d2417;
+}
+[data-theme="lavanda"] {
+  --bg0: #d6cdee; --bg1: #ebe5f9; --bg2: #f8f5ff; --bg3: #e3daf5; --bg4: #d0c4ea; --bg5: #ab9bd1;
+  --text: #251a42; --text2: #4c3f6e; --text3: #5c4f7f;
+  --accent: #6a3fc4; --accent-2: #ffc4e6; --accent-3: #8fc9ff; --punch: #c92e6c; --ink: #251a42;
+}
+[data-theme="menta"] {
+  --bg0: #c3e0d3; --bg1: #e1f1e9; --bg2: #f5fcf8; --bg3: #d5ebe0; --bg4: #bfdccf; --bg5: #91bdaa;
+  --text: #0f3026; --text2: #315447; --text3: #3f6255;
+  --accent: #0f7355; --accent-2: #ffe08f; --accent-3: #ffb3a1; --punch: #c4431f; --ink: #0f3026;
+}
+/* luzes de fundo próprias */
+[data-theme="cristal"] { --noite: radial-gradient(760px 620px at 12% 8%, rgba(74, 132, 255, .5), transparent 68%), radial-gradient(720px 620px at 92% 18%, rgba(196, 84, 255, .42), transparent 66%), radial-gradient(900px 640px at 62% 108%, rgba(255, 92, 150, .38), transparent 68%), var(--bg0); }
+[data-theme="gelo"] { --noite: radial-gradient(760px 620px at 10% 4%, #fff, transparent 66%), radial-gradient(760px 620px at 96% 22%, rgba(188, 160, 255, .6), transparent 66%), radial-gradient(900px 640px at 50% 110%, rgba(118, 196, 255, .7), transparent 68%), var(--bg0); }
+[data-theme="galaxia"] { --noite: radial-gradient(2px 2px at 14% 22%, #fff, transparent), radial-gradient(1.5px 1.5px at 38% 8%, #ffffffb0, transparent), radial-gradient(1.5px 1.5px at 67% 4%, #fff, transparent), radial-gradient(2px 2px at 88% 6%, #ffffffc0, transparent), radial-gradient(900px 560px at 84% -10%, rgba(125, 70, 255, .55), transparent 70%), radial-gradient(900px 620px at 0 108%, rgba(255, 70, 160, .3), transparent 68%), var(--bg0); }
+:is([data-theme="cristal"], [data-theme="gelo"]):not([data-effects="off"]):not(.iphone) :is(.sidebar, .main, .side-panel) { background: color-mix(in srgb, var(--bg1) 58%, transparent); }
+:is([data-theme="cristal"], [data-theme="gelo"]):not([data-effects="off"]):not(.iphone) .sidebar:has(.srv-title) { background: linear-gradient(180deg, color-mix(in srgb, var(--srv, var(--accent)) 24%, transparent), transparent 190px), color-mix(in srgb, var(--bg1) 58%, transparent); }
+:is([data-theme="cristal"], [data-theme="gelo"]):not([data-effects="off"]):not(.iphone) .chat-wrap { background-color: transparent; }
+[data-theme="neon"]:not([data-effects="off"]) :is(.btn.primary, .rail-btn.active, .side-item.active) { box-shadow: inset 0 0 0 1px var(--accent), 0 0 22px -6px var(--accent); }
+
+/* ===== 2. Tema feito pela pessoa: quatro cores viram a paleta toda ===== */
+[data-theme="meu"] {
+  --bg0: var(--m-fundo); --bg1: color-mix(in oklab, var(--m-fundo) 91%, #fff); --bg2: color-mix(in oklab, var(--m-fundo) 94%, #fff); --bg3: color-mix(in oklab, var(--m-fundo) 84%, #fff); --bg4: color-mix(in oklab, var(--m-fundo) 76%, #fff); --bg5: color-mix(in oklab, var(--m-fundo) 62%, #fff);
+  --text: color-mix(in oklab, var(--m-fundo) 5%, #fff); --text2: color-mix(in oklab, var(--m-fundo) 20%, #fff); --text3: color-mix(in oklab, var(--m-fundo) 34%, #fff);
+  --accent: var(--m-destaque); --accent-2: color-mix(in oklab, var(--m-segunda) 60%, #fff); --accent-3: var(--m-segunda); --punch: var(--m-aviso); --ink: color-mix(in oklab, var(--m-fundo) 60%, #000);
+}
+[data-theme="meu"][data-claro] {
+  --bg0: color-mix(in oklab, var(--m-fundo) 88%, #456); --bg1: color-mix(in oklab, var(--m-fundo) 96%, #456); --bg2: color-mix(in oklab, var(--m-fundo) 60%, #fff); --bg3: color-mix(in oklab, var(--m-fundo) 91%, #456); --bg4: color-mix(in oklab, var(--m-fundo) 83%, #456); --bg5: color-mix(in oklab, var(--m-fundo) 64%, #456);
+  --text: color-mix(in oklab, var(--m-fundo) 8%, #0b1220); --text2: color-mix(in oklab, var(--m-fundo) 22%, #0b1220); --text3: color-mix(in oklab, var(--m-fundo) 28%, #0b1220);
+}
+@supports (color: oklch(from red l c h)) {
+  [data-theme="meu"] { --on-accent: color(from var(--accent) xyz-d65 clamp(0, (.18 - y) * 9999, 1) clamp(0, (.18 - y) * 9999, 1) clamp(0, (.18 - y) * 9999, 1)); }
+}
+
+/* ===== 3. Vidro líquido =====
+   Um vidro grosso: deixa ver o que passa atrás, entorta a imagem perto da borda (js/vidro.js desenha a
+   lente do tamanho de cada peça) e pega luz em cima e embaixo, como uma gota. */
+:root {
+  --vidro: linear-gradient(180deg, color-mix(in srgb, var(--bg3) 34%, transparent), color-mix(in srgb, var(--bg2) 50%, transparent));
+  --desfoque: blur(14px) saturate(1.9) brightness(1.06);
+  --vidro-fio:
+    inset 1.2px 1.2px .6px -.6px rgba(255, 255, 255, .72), inset -1.2px -1.2px .6px -.6px rgba(255, 255, 255, .42),
+    inset 0 0 0 .8px rgba(255, 255, 255, .13), inset 0 12px 16px -14px rgba(255, 255, 255, .5), inset 0 -12px 16px -14px rgba(255, 255, 255, .2);
+  --vidro-bt: linear-gradient(178deg, rgba(255, 255, 255, .19), rgba(255, 255, 255, .05) 46%, rgba(255, 255, 255, .1));
+}
+[data-claro] {
+  --vidro: linear-gradient(180deg, rgba(255, 255, 255, .42), rgba(255, 255, 255, .24));
+  --vidro-bt: linear-gradient(178deg, rgba(255, 255, 255, .92), rgba(255, 255, 255, .45) 50%, rgba(255, 255, 255, .7));
+  --vidro-fio:
+    inset 1.2px 1.2px .6px -.6px #fff, inset -1.2px -1.2px .6px -.6px rgba(255, 255, 255, .9),
+    inset 0 0 0 .8px color-mix(in srgb, var(--text) 15%, transparent), inset 0 -12px 16px -14px color-mix(in srgb, var(--text) 26%, transparent);
+}
+[data-vidro="suave"] { --desfoque: blur(22px) saturate(1.5); --vidro: color-mix(in srgb, var(--bg3) 62%, transparent); }
+[data-vidro="cheio"], [data-effects="off"] { --vidro: var(--bg3); --desfoque: none; }
+@media (prefers-reduced-transparency: reduce) { :root[data-theme] { --vidro: var(--bg3); --desfoque: none; } }
+
+/* no PC a barra de cima também flutua, arredondada */
+html:not(.iphone) .topbar { height: 56px; margin: 10px 12px 0; padding: 0 8px 0 18px; border: 0; border-radius: max(0px, calc(var(--quina) - 4px)); box-shadow: var(--vidro-fio), 0 14px 30px -20px #000; }
+@media (max-width: 600px) { html:not(.iphone) .topbar { margin: 6px 6px 0; padding-inline: 8px; } }
+html:not(.iphone) .composer-area { padding-inline: 12px; }
+.composer .tool:not(.send):hover { background: var(--vidro-bt); }
+/* menus e avisos no mesmo vidro */
+:root:not([data-vidro="cheio"]):not([data-effects="off"]) :is(.menu, .toast:not(.error), .autocomplete) { background: linear-gradient(180deg, color-mix(in srgb, var(--bg3) 66%, transparent), color-mix(in srgb, var(--bg2) 78%, transparent)); -webkit-backdrop-filter: var(--desfoque); backdrop-filter: var(--desfoque); border-color: transparent; box-shadow: var(--vidro-fio), 0 24px 54px -20px #000; color: var(--text); }
+.me-bar, .tocador { background: linear-gradient(180deg, rgba(255, 255, 255, .08), transparent 70%), color-mix(in srgb, var(--bg3) 72%, transparent); box-shadow: var(--vidro-fio); }
+/* a luz da borda gira com o mouse */
+[data-effects="full"]:not([data-vidro="cheio"]):not(.iphone) :is(.composer, .topbar, .rail)::after { content: ""; position: absolute; inset: 0; z-index: 1; padding: 1.4px; border-radius: inherit; pointer-events: none; background: conic-gradient(from var(--angulo, 200deg), transparent 0 28%, rgba(255, 255, 255, .85) 38%, transparent 50% 78%, rgba(255, 255, 255, .5) 88%, transparent); -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); opacity: .75; }
+[data-effects="full"]:not([data-layout="doca"]):not([data-layout="lateral"]):not([data-layout="ilhas"]) .rail::after { display: none; }
+.composer { position: relative; }
+
+/* ===== 4. Posição dos botões (só no PC) ===== */
+@media (min-width: 961px) {
+  /* a faixa de servidores vira vidro quando flutua */
+  html:not(.iphone):is([data-layout="doca"], [data-layout="lateral"], [data-layout="ilhas"]) .rail { position: relative; background: var(--vidro); -webkit-backdrop-filter: var(--desfoque); backdrop-filter: var(--desfoque); box-shadow: var(--vidro-fio), 0 18px 40px -22px #000; }
+
+  /* doca: tudo embaixo, no centro */
+  html:not(.iphone)[data-layout="doca"] .app { grid-template-rows: minmax(0, 1fr) 78px; }
+  html:not(.iphone)[data-layout="doca"] .rail { grid-row: 2; justify-self: center; align-self: start; height: 62px; max-width: calc(100vw - 24px); padding-inline: 9px; border-radius: 24px; }
+  html:not(.iphone)[data-layout="doca"] :is(.sidebar, .main, .side-panel) { grid-row: 1; margin-top: 12px; }
+  html:not(.iphone)[data-layout="doca"] .rail-grow { flex: none; width: 1px; min-width: 0; height: 24px; margin: 0 8px; background: var(--line2); }
+  html:not(.iphone)[data-layout="doca"] :is(.rail-name, .rail-voice) { display: none; }
+  html:not(.iphone)[data-layout="doca"] .rail-srv { padding: 0 7px; }
+  html:not(.iphone)[data-layout="doca"][data-effects="full"] :is(.rail-btn, .rail-srv):hover { transform: translateY(-7px) scale(1.12); }
+  html:not(.iphone)[data-layout="doca"] #rail-home .rail-lbl { display: none; }
+
+  /* lateral: coluna fina de ícones à esquerda */
+  html:not(.iphone)[data-layout="lateral"] .app { grid-template-columns: 84px 264px minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr); }
+  html:not(.iphone)[data-layout="lateral"] .rail { grid-column: 1; flex-direction: column; margin: 12px 0 12px 12px; padding: 10px 0; border-radius: var(--quina); overflow: hidden; }
+  html:not(.iphone)[data-layout="lateral"] .rail-list { flex-direction: column; min-width: 0; padding: 2px 10px; overflow: hidden auto; }
+  html:not(.iphone)[data-layout="lateral"] :is(.rail-name, .rail-lbl) { display: none; }
+  html:not(.iphone)[data-layout="lateral"] :is(.rail-btn, .rail-srv) { width: 50px; min-width: 0; height: 46px; padding: 0; }
+  html:not(.iphone)[data-layout="lateral"] .rail-srv .rail-voice { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; }
+  html:not(.iphone)[data-layout="lateral"] .rail-srv .pill-badge { position: absolute; top: 0; right: 0; }
+  html:not(.iphone)[data-layout="lateral"] .rail-sep { width: 26px; height: 1px; margin: 6px 0; }
+  html:not(.iphone)[data-layout="lateral"] :is(.sidebar, .main, .side-panel) { margin-top: 12px; }
+
+  /* espelho: conversas à direita */
+  html:not(.iphone)[data-layout="espelho"] .app { grid-template-columns: auto minmax(0, 1fr) 272px; }
+  html:not(.iphone)[data-layout="espelho"] .rail { flex-direction: row-reverse; }
+  html:not(.iphone)[data-layout="espelho"] .sidebar { grid-column: 3; grid-row: 2; margin: 0 12px 12px 0; }
+  html:not(.iphone)[data-layout="espelho"] .main { grid-column: 2; grid-row: 2; }
+  html:not(.iphone)[data-layout="espelho"] .side-panel { grid-column: 1; grid-row: 2; margin: 0 0 12px 12px; }
+
+  /* foco: a coluna encolhe e abre quando o mouse chega */
+  html:not(.iphone)[data-layout="foco"] .app { grid-template-columns: 92px minmax(0, 1fr) auto; }
+  html:not(.iphone)[data-layout="foco"] .sidebar { position: relative; z-index: 20; width: 80px; transition: width .26s var(--ease), box-shadow .26s; }
+  html:not(.iphone)[data-layout="foco"] .sidebar > * { width: 262px; flex-shrink: 0; }
+  html:not(.iphone)[data-layout="foco"] .sidebar > .side-body { flex-shrink: 1; }
+  html:not(.iphone)[data-layout="foco"] .sidebar :is(.me-bar, .voice-panel, .tocador) { width: 244px; }
+  html:not(.iphone)[data-layout="foco"] .sidebar:is(:hover, :focus-within) { width: 266px; box-shadow: var(--topo-luz), 0 24px 60px -18px #000; }
+  html:not(.iphone)[data-layout="foco"] .sidebar:not(:hover, :focus-within) :is(.side-section, .me-text, .side-empty, .tocador .ghost-icon, .toc-nome > span:last-child, .vp-actions, .vp-stream-row, .side-equipe, .passos, .srv-title, .search-fake > :not(.ico), .side-item > :not(.ico, .avatar, .av-wrap, .avatar-wrap, .group-icon), .voice-users) { opacity: 0; }
+  html:not(.iphone)[data-layout="foco"] .sidebar :is(.side-section, .me-text, .srv-title, .side-item > *) { transition: opacity .2s; }
+
+  /* ilhas: sem molduras; cada barra é uma peça solta e a conversa fica no centro */
+  html:not(.iphone)[data-layout="ilhas"] .app { grid-template-rows: 78px minmax(0, 1fr); }
+  html:not(.iphone)[data-layout="ilhas"] .rail { align-self: center; height: 56px; margin: 0 12px; padding-inline: 8px; border-radius: 20px; }
+  html:not(.iphone)[data-layout="ilhas"] .main { margin-inline: 6px 12px; border-color: transparent; background: none; box-shadow: none; }
+  html:not(.iphone)[data-layout="ilhas"] .chat-wrap { background: none; }
+  html:not(.iphone)[data-layout="ilhas"] .topbar { margin-top: 0; }
+  html:not(.iphone)[data-layout="ilhas"] :is(.messages > *, .composer-area > *) { width: 100%; max-width: 900px; margin-inline: auto; }
+  html:not(.iphone)[data-layout="ilhas"] .messages { display: flex; flex-direction: column; }
+  html:not(.iphone)[data-layout="ilhas"] .messages > :first-child { margin-top: auto; }
+}
+[data-corners="square"] :is(.rail, .topbar) { border-radius: 0 !important; }
+
+/* ===== 5. Galeria ===== */
+.estilos { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+.estilo { display: grid; gap: 8px; text-align: start; border-radius: var(--r-lg); }
+.estilo b { font-family: var(--display); font-size: 1.02rem; line-height: 1.2; }
+.estilo small { color: var(--text2); font-size: .84rem; line-height: 1.3; }
+.mini { position: relative; display: grid; width: 100%; aspect-ratio: 16 / 10; padding: 6px; gap: 5px; overflow: hidden; border-radius: var(--r); background: var(--f, var(--a)); box-shadow: inset 0 0 0 1px var(--borda); transition: box-shadow .15s, transform .22s var(--ease); grid-template: "r r" 11px "s m" minmax(0, 1fr) / 27% minmax(0, 1fr); }
+.mini i { border-radius: 4px; }
+.mini .r { grid-area: r; background: linear-gradient(90deg, var(--d) 0 12px, transparent 0 17px, var(--e) 0 29px, transparent 0) 4px 50% / 100% 5px no-repeat, var(--b); }
+.mini .s { grid-area: s; background: linear-gradient(var(--e) 0 0) 50% 6px / 70% 5px no-repeat, linear-gradient(var(--e) 0 0) 50% 16px / 70% 5px no-repeat, var(--b); }
+.mini .m { grid-area: m; background: linear-gradient(var(--b) 0 0) 6px 8px / 46% 8px no-repeat, linear-gradient(var(--d) 0 0) calc(100% - 6px) 22px / 40% 9px no-repeat, linear-gradient(var(--b) 0 0) 50% calc(100% - 5px) / 88% 7px no-repeat, var(--a); }
+.mini[data-l="doca"] { grid-template: "s m" minmax(0, 1fr) "r r" 11px / 27% minmax(0, 1fr); }
+.mini[data-l="doca"] .r { width: 46%; justify-self: center; }
+.mini[data-l="lateral"] { grid-template: "r s m" minmax(0, 1fr) / 9px 24% minmax(0, 1fr); }
+.mini[data-l="lateral"] .r { background: radial-gradient(circle, var(--d) 2.5px, transparent 3px) 0 2px / 100% 10px, var(--b); }
+.mini[data-l="espelho"] { grid-template: "r r" 11px "m s" minmax(0, 1fr) / minmax(0, 1fr) 27%; }
+.mini[data-l="foco"] { grid-template: "r r" 11px "s m" minmax(0, 1fr) / 11% minmax(0, 1fr); }
+.mini[data-l="ilhas"] { gap: 7px; }
+.mini[data-l="ilhas"] .m { background: linear-gradient(var(--b) 0 0) 50% 3px / 90% 7px no-repeat, linear-gradient(var(--b) 0 0) 20% 18px / 40% 8px no-repeat, linear-gradient(var(--d) 0 0) 80% 31px / 36% 8px no-repeat, linear-gradient(var(--b) 0 0) 50% calc(100% - 2px) / 80% 8px no-repeat; }
+.estilo:hover .mini { box-shadow: 0 0 0 3px var(--bg5); transform: translateY(-3px); }
+.estilo.active .mini { box-shadow: 0 0 0 3px var(--bg1), 0 0 0 6px var(--accent); }
+.mini:not([class*="tp-"]) { --a: var(--bg2); --b: var(--bg4); --d: var(--accent); --e: var(--bg5); }
+.theme-opt .tp, .mini { --c: color-mix(in srgb, #000 22%, var(--b)); --e: color-mix(in srgb, var(--d) 45%, var(--b)); }
+.tp-cristal { --a: #24305e; --b: #3b4a7c; --d: #8fd3ff; --f: linear-gradient(135deg, #2f63d8, #8b3fc4 60%, #d14a82); }
+.tp-galaxia { --a: #1d1240; --b: #35266a; --d: #c9a6ff; }
+.tp-neon { --a: #0a0a0f; --b: #20202c; --d: #3dffcf; }
+.tp-grafite { --a: #1f2022; --b: #34363a; --d: #e9e9ec; }
+.tp-cafe { --a: #271a13; --b: #4a3427; --d: #e9b17a; }
+.tp-cereja { --a: #220b12; --b: #4b1d2b; --d: #ff6f86; }
+.tp-gelo { --a: #f8fbff; --b: #cfdcee; --d: #2b62e0; --f: linear-gradient(135deg, #e6f1ff, #cdbcf5); }
+.tp-papel { --a: #fbf6ea; --b: #e0d3ba; --d: #a8431b; }
+.tp-lavanda { --a: #f8f5ff; --b: #d6cbee; --d: #6a3fc4; }
+.tp-menta { --a: #f5fcf8; --b: #c3dfd2; --d: #0f7355; }
+.meu-tema { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
+.meu-tema > :is(header, .row) { grid-column: 1 / -1; }
+.meu-tema header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.meu-tema h4 { font-size: 1.1rem; }
+.cor-campo { display: flex; align-items: center; gap: 10px; font-size: .94rem; cursor: pointer; }
+.cor-campo input[type=color] { width: 40px; height: 40px; padding: 3px; border-radius: 50%; }
+.cor-campo input[type=color]::-webkit-color-swatch { border: 0; border-radius: 50%; }
+.galeria-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 16px; }
+.galeria-lista .estilo > .row { gap: 6px; }
+.galeria-lista .mini { --a: color-mix(in oklab, var(--mf) 94%, #fff); --b: color-mix(in oklab, var(--mf) 78%, var(--ms)); --d: var(--md); --f: var(--mf); }
+/* no celular a barra fica em cima do texto o tempo todo: o vidro precisa de mais corpo para o nome ficar legível */
+html.iphone:not([data-vidro="cheio"]):not([data-effects="off"]) { --vidro: linear-gradient(180deg, color-mix(in srgb, var(--bg2) 66%, transparent), color-mix(in srgb, var(--bg2) 52%, transparent)); --desfoque: blur(18px) saturate(1.8); }
+:root:not([data-vidro="cheio"]):not([data-effects="off"]) .toast:not(.error) { background: color-mix(in srgb, var(--bg3) 86%, transparent); }

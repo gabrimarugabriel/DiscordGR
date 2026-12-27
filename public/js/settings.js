@@ -19,7 +19,7 @@ const AJUSTES = [
   ['security', 'Senha', 'trocar password'], ['security', 'Códigos de recuperação', 'esqueci'], ['security', 'Verificação em duas etapas', '2fa totp'], ['security', 'Aparelhos conectados', 'sessões sair'], ['security', 'Levar meus dados', 'baixar exportar cópia lgpd'], ['security', 'Apagar minha conta', 'excluir deletar encerrar lgpd'],
   ['privacy', 'Quem pode te mandar mensagem', 'estranho conversa particular dm'], ['privacy', 'Quem pode te mandar pedido de amizade', ''], ['privacy', 'Imagens de outros sites', 'carregar link ip vídeo'], ['privacy', 'Bloqueados', ''],
   ['voice', 'Microfone', 'mic'], ['voice', 'Saída de áudio', 'fone caixa som'], ['voice', 'Teste do microfone', ''], ['voice', 'Supressão de ruído', 'barulho'], ['voice', 'Apertar para falar', 'ptt'], ['voice', 'Volume geral', ''], ['voice', 'Equalizador', ''], ['voice', 'Radar de áudio 3D', ''],
-  ['appearance', 'Idioma', 'language lingua inglês espanhol'], ['appearance', 'Tema', 'claro escuro cor modo'], ['appearance', 'Cor de destaque', ''], ['appearance', 'Fonte', 'letra'], ['appearance', 'Tamanho do texto', 'letra grande zoom'], ['appearance', 'Fundo do chat', 'papel de parede'], ['appearance', 'Densidade das mensagens', 'compacto'], ['appearance', 'Estilo das mensagens', 'balões lista'], ['appearance', 'Cantos', ''], ['appearance', 'Efeitos', 'animação movimento'], ['appearance', 'Modo leve', 'lento travando pc fraco'],
+  ['appearance', 'Idioma', 'language lingua inglês espanhol'], ['appearance', 'Estilos prontos', 'tema visual design layout'], ['appearance', 'Lugar dos botões', 'layout posição doca lateral'], ['appearance', 'Vidro das barras', 'transparente'], ['appearance', 'Cores', 'tema claro escuro cor modo'], ['voice', 'Qualidade do som', 'estúdio estéreo áudio microfone'], ['appearance', 'Cor de destaque', ''], ['appearance', 'Fonte', 'letra'], ['appearance', 'Tamanho do texto', 'letra grande zoom'], ['appearance', 'Fundo do chat', 'papel de parede'], ['appearance', 'Densidade das mensagens', 'compacto'], ['appearance', 'Estilo das mensagens', 'balões lista'], ['appearance', 'Cantos', ''], ['appearance', 'Efeitos', 'animação movimento'], ['appearance', 'Modo leve', 'lento travando pc fraco'],
   ['notifications', 'Avisos na área de trabalho', ''], ['notifications', 'Som de menção e mensagem direta', 'barulho'], ['notifications', 'Sons da chamada', 'call'], ['notifications', 'Volume dos avisos', ''],
   ['keys', 'Atalhos', 'teclado tecla'], ['about', 'Sobre', 'versão baixar aplicativo windows celular']
 ];
@@ -410,6 +410,9 @@ async function settingsVoice(box) {
       <div class="row gap"><button class="btn" id="v-test">${icon('mic', 16)} Testar</button><div class="meter big"><i id="v-level"></i></div></div>
       <p class="muted small">Fale normalmente. A barra deve se mexer; o som não volta para você.</p>
       <div id="v-mic-diag" class="muted small">Clique em Testar para ver o diagnóstico do microfone.</div></section>
+    <section class="set-sec"><h3>Qualidade do som</h3>
+      <div class="segmented">${[['voz', 'Voz limpa', 'Tira eco e barulho. Melhor para conversar'], ['estudio', 'Estúdio', 'Som puro em estéreo, para música. Use fones']].map(([k, l, d]) => `<button class="seg ${(somDeEstudio() ? 'estudio' : 'voz') === k ? 'active' : ''}" data-mic-modo="${k}" aria-pressed="${(somDeEstudio() ? 'estudio' : 'voz') === k}"><strong>${l}</strong><small>${d}</small></button>`).join('')}</div>
+      <label class="switch-row"><span><b>Nivelar as vozes</b><small class="muted">Quem fala baixo fica mais alto e quem grita fica mais baixo.</small></span><input type="checkbox" class="switch" id="v-nivelar" ${safeGet('dgr_nivelar') !== '0' ? 'checked' : ''} /></label></section>
     <section class="set-sec">
       <label class="switch-row"><span><b>Supressão de ruído</b><small class="muted">Reduz teclado, ventilador e barulho de fundo.</small></span><input type="checkbox" class="switch" id="v-ns" ${voice.noiseSuppression ? 'checked' : ''} /></label>
       <label class="switch-row"><span><b>Apertar para falar</b><small class="muted">Seu microfone só abre enquanto você segura a tecla (${esc(keyLabel(voice.keys.ptt))}).</small></span><input type="checkbox" class="switch" id="v-ptt" ${voice.ptt ? 'checked' : ''} /></label>
@@ -419,6 +422,11 @@ async function settingsVoice(box) {
       <div class="chips">${[['flat', 'Padrão'], ['bass', 'Graves'], ['voice', 'Voz clara'], ['fps', 'Passos (FPS)']].map(([k, l]) => `<button class="chip" data-eq="${k}">${l}</button>`).join('')}</div>
       <div class="eq">${['60 Hz', '230 Hz', '910 Hz', '3,6 kHz', '14 kHz'].map((l, i) => `<label><input type="range" class="eq-band" min="-12" max="12" value="${bands[i]}" orient="vertical" /><span>${l}</span></label>`).join('')}</div></section>
     <section class="set-sec"><h3>Radar de áudio 3D</h3><p class="muted small">No modo 3D, arraste as pessoas para escolher de onde a voz delas vem.</p><canvas id="v-radar" width="260" height="260" class="radar"></canvas></section>`;
+  box.querySelectorAll('[data-mic-modo]').forEach(b => b.onclick = () => {
+    box.querySelectorAll('[data-mic-modo]').forEach(x => { x.classList.toggle('active', x === b); x.setAttribute('aria-pressed', x === b); });
+    mudarModoDoMicrofone(b.dataset.micModo);
+  });
+  $('#v-nivelar').onchange = (e) => audioEngine.setNivelar(e.target.checked);
   // dispositivos
   try {
     // os nomes dos aparelhos só aparecem com a permissão dada; se já foi, não liga o microfone à toa
@@ -558,7 +566,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
   if (b) b.classList.remove('hidden');
 });
 
-const THEMES = [['nite', 'Noite'], ['light', 'Azulejo'], ['ocean', 'Litoral'], ['sunset', 'Goiaba'], ['forest', 'Abacate'], ['rose', 'Açaí'], ['aurora', 'Piscina'], ['midnight', 'Breu']];
+const THEMES = [['nite', 'Noite'], ['cristal', 'Cristal'], ['galaxia', 'Galáxia'], ['neon', 'Neon'], ['grafite', 'Grafite'], ['midnight', 'Breu'], ['cafe', 'Café'], ['cereja', 'Cereja'], ['ocean', 'Litoral'], ['sunset', 'Goiaba'], ['forest', 'Abacate'], ['rose', 'Açaí'], ['aurora', 'Piscina'], ['light', 'Azulejo'], ['gelo', 'Gelo'], ['papel', 'Papel'], ['lavanda', 'Lavanda'], ['menta', 'Menta']];
 const ACCENTS = ['#ffb52e', '#f0704a', '#f7b9b0', '#ee4f7b', '#c3da62', '#6cc4b4', '#7db5e3', '#cfaede'];
 const FONTS = [['inter', 'Hanken', 'Padrão'], ['grotesk', 'Gabarito', 'Redondinha e forte'], ['system', 'Do sistema', 'A do seu aparelho'], ['rounded', 'Arredondada', 'Mais suave'], ['mono', 'Monoespaçada', 'Letras de mesma largura'], ['readable', 'Leitura fácil', 'Letras bem distintas']];
 const WALLPAPERS = [['none', 'Nenhum'], ['stars', 'Azulejo'], ['aurora', 'Calçadão'], ['grid', 'Caderno'], ['dots', 'Bolinhas']];
@@ -577,8 +585,10 @@ function settingsAppearance(box) {
       <select id="ap-idioma" data-nt aria-label="Idioma"><option value="">${esc(traduzir('Automático (idioma do aparelho)'))}</option>${opcoesDeIdioma(idiomaEscolhido)}</select>
       <p class="muted small">O app abre de novo no idioma escolhido. Mensagens das pessoas não são traduzidas.</p>
       <p class="muted small">Traduções feitas por computador. Achou algo estranho? Avise em Ajuda.</p></section>
-    <section class="set-sec"><h3>Tema</h3>
-      <div class="theme-pick">${THEMES.map(([k, l]) => `<button class="theme-opt ${a.theme === k ? 'active' : ''}" data-theme-opt="${k}" aria-pressed="${a.theme === k}"><span class="tp tp-${k}"><i></i><i></i><i></i></span>${l}</button>`).join('')}</div></section>
+    ${temasHtml(a)}
+    <section class="set-sec"><h3>Cores</h3>
+      <div class="theme-pick">${THEMES.map(([k, l]) => `<button class="theme-opt ${a.theme === k ? 'active' : ''}" data-theme-opt="${k}" aria-pressed="${a.theme === k}"><span class="tp tp-${k}"><i></i><i></i><i></i></span>${l}</button>`).join('')}</div>
+      ${meuTemaHtml(a)}</section>
     <section class="set-sec"><h3>Cor de destaque</h3>
       <div class="accent-pick">${ACCENTS.map(c => `<button class="accent-dot ${a.accent === c ? 'active' : ''}" style="--c:${c}" data-accent="${c}" title="${c}" aria-label="Cor ${c}" aria-pressed="${a.accent === c}"></button>`).join('')}
         <input type="color" class="accent-custom" id="ap-accent" value="${esc(a.accent || getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || ACCENTS[0])}" title="Escolher outra cor" aria-label="Escolher outra cor" />
@@ -591,19 +601,21 @@ function settingsAppearance(box) {
     ${Object.entries(APPEARANCE_SEGS).map(([name, [title, opts]]) => `<section class="set-sec"><h3>${title}</h3>
       <div class="segmented">${opts.map(([k, l, d]) => `<button class="seg ${a[name] === k ? 'active' : ''}" data-ap="${name}" data-v="${k}" aria-pressed="${a[name] === k}"><strong>${l}</strong><small>${d}</small></button>`).join('')}</div></section>`).join('')}
     <section class="set-sec">
-      <label class="switch-row"><span><b>Modo leve</b><small class="muted">Para aparelho mais lento: desliga efeitos e fundo do chat de uma vez.</small></span><input type="checkbox" class="switch" id="ap-light" ${light ? 'checked' : ''} /></label>
+      <label class="switch-row"><span><b>Modo leve</b><small class="muted">Para aparelho mais lento: desliga efeitos e fundo do chat de uma vez.</small></span><input type="checkbox" class="switch" id="ap-light" ${light ? 'checked' : ''} /></label>${opcaoDeEconomia()}
       <div class="row end"><button class="btn" id="ap-reset">${icon('undo-2', 15)} Restaurar padrão</button></div>
     </section>`;
   const change = (name, value) => {
     niteAparencia.mudar(name, value);
     applyAppearance();
     const top = box.scrollTop, focus = document.activeElement;
-    const key = focus?.dataset && ['themeOpt', 'accent', 'fontOpt', 'wallOpt', 'v'].find(k => focus.dataset[k]);
+    const key = focus?.dataset && ['estilo', 'layoutOpt', 'themeOpt', 'accent', 'fontOpt', 'wallOpt', 'v'].find(k => focus.dataset[k]);
     const attr = key && `[data-${key.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}="${focus.dataset[key]}"]${focus.dataset.ap ? `[data-ap="${focus.dataset.ap}"]` : ''}`;
     settingsAppearance(box);
     box.scrollTop = top; // a prévia é a própria tela: a lista não pode pular para o começo
     if (attr) box.querySelector(attr)?.focus({ preventScroll: true });
   };
+  ligarTemas(box, change);
+  ligarOpcaoDeEconomia(box);
   box.querySelectorAll('[data-theme-opt]').forEach(b => b.onclick = () => change('theme', b.dataset.themeOpt));
   box.querySelectorAll('[data-font-opt]').forEach(b => b.onclick = () => change('font', b.dataset.fontOpt));
   box.querySelectorAll('[data-wall-opt]').forEach(b => b.onclick = () => change('wallpaper', b.dataset.wallOpt));

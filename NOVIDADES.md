@@ -4,7 +4,8 @@ O que mudou em cada versão, da mais nova para a mais antiga.
 
 | Versão | Data | Em uma frase |
 |---|---|---|
-| [**1.1 beta**](#11-beta) | 24/12/2026 | Visual novo, Android, câmera e atualização pelo app |
+| [**1.2 beta**](#12-beta) | 27/12/2026 | Temas, vidro líquido, músicas, bots e chamadas melhores |
+| [1.1 beta](#11-beta) | 24/12/2026 | Visual novo, Android, câmera e atualização pelo app |
 | [1.0 beta](#10-beta) | 24/12/2026 | Primeira versão pública do NiteGR |
 | [NiteGR 4](#nitegr-4) | 24/12/2026 | Nome e visual novos, app de celular |
 | [Zênite GR beta](#zênite-gr-beta) | 23/11/2026 | Mais segurança, planos e Pix |
@@ -14,9 +15,38 @@ A numeração recomeçou em 1.0 na primeira versão aberta para todo mundo. Por 
 
 ---
 
+# 1.2 beta
+
+**27 de dezembro de 2026** · [Baixar](https://github.com/gabrimarugabriel/DiscordGR/#readme)
+
+### Novo
+
+- **Estilos prontos:** 12 visuais completos em **Configurações › Aparência**. Um toque troca cores, letra, cantos e o lugar dos botões.
+- **Lugar dos botões (PC):** Clássico, Doca, Lateral, Espelho, Foco e Ilhas.
+- **18 temas de cor:** os oito de antes e mais dez, como Cristal, Galáxia, Neon e Papel.
+- **O seu tema:** escolha quatro cores e o app monta o resto. Dá para mandar por código ou publicar em **Temas da comunidade**.
+- **Músicas:** arraste arquivos MP3 ou escolha uma pasta. Cada pasta vira uma lista, com busca, ordem aleatória e repetir. As músicas ficam no seu aparelho.
+- **Música na chamada:** ligue **Tocar para a chamada** e todo mundo ouve, com o som abaixando quando alguém fala. Também aparece na mesa de sons.
+- **Bots nos servidores:** Recepção, Xerife, Diversão, Lembretes, Níveis e Sorteio. Quem cuida do servidor liga em **Configurações do servidor › Bots**.
+- **O seu próprio bot:** com nome, ícone e respostas, sem programar. Quem programa pode criar uma chave que só vale naquele servidor.
+
+### Visual
+
+- Vidro novo nas barras: transparente, com brilho nas bordas e, no PC, uma curva que entorta o que passa atrás. Dá para trocar por Fosco ou Sem vidro.
+- A barra de cima da conversa agora flutua, e as telas ficaram mais limpas.
+
+### Melhorou
+
+- **Voz:** mais qualidade, correção de falhas da internet e um ajuste que deixa todo mundo em volume parecido.
+- **Modo Estúdio:** microfone em estéreo e sem filtros, para tocar ou cantar.
+- **Transmissão de tela:** a imagem começa nítida mais rápido, o limite de qualidade subiu e o app escolhe o formato de vídeo que a sua placa faz melhor. Cada tela mostra tamanho, quadros por segundo e formato.
+- **Menos memória no Windows:** @@MEMORIA@@
+
+---
+
 # 1.1 beta
 
-**24 de dezembro de 2026** · [Baixar](https://github.com/gabrimarugabriel/DiscordGR/#readme)
+**24 de dezembro de 2026** · [Baixar](https://github.com/gabrimarugabriel/DiscordGR/releases/tag/v1.1-beta)
 
 ### Novo
 

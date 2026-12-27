@@ -93,7 +93,9 @@ class NiteGRAudioEngine {
 
   ensureContext() {
     if (!this.ctx) {
-      this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      // 48 kHz é o formato em que a voz viaja: sem conversão no caminho. No iPhone quem decide é o sistema.
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      try { this.ctx = new Ctx(SOM_DIRETO ? undefined : { latencyHint: 'interactive', sampleRate: 48000 }); } catch { this.ctx = new Ctx(); }
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.masterVolume;
       const freqs = [60, 230, 910, 3600, 14000];
@@ -107,7 +109,19 @@ class NiteGRAudioEngine {
       });
       for (let i = 0; i < this.eqFilters.length - 1; i++) this.eqFilters[i].connect(this.eqFilters[i + 1]);
       this.eqFilters[this.eqFilters.length - 1].connect(this.masterGain);
-      this.masterGain.connect(this.ctx.destination);
+      // segura os picos quando muita coisa toca junta: som alto não vira chiado
+      const teto = this.ctx.createDynamicsCompressor(), volta = this.ctx.createGain();
+      teto.threshold.value = -3; teto.knee.value = 0; teto.ratio.value = 20; teto.attack.value = 0.003; teto.release.value = 0.12;
+      volta.gain.value = 0.82; // o navegador compensa a mais; isto devolve o volume de antes
+      this.masterGain.connect(teto).connect(volta).connect(this.ctx.destination);
+      // as vozes entram por aqui: quem fala baixo sobe e quem grita desce
+      this.vozes = this.ctx.createGain();
+      this.nivelador = this.ctx.createDynamicsCompressor();
+      this.nivelador.threshold.value = -26; this.nivelador.knee.value = 18; this.nivelador.ratio.value = 3; this.nivelador.attack.value = 0.006; this.nivelador.release.value = 0.22;
+      const folga = this.ctx.createGain();
+      folga.gain.value = 0.55; // o navegador sobe tudo junto; isto evita subir também o chiado de fundo
+      this.nivelador.connect(folga).connect(this.eqFilters[0]);
+      this.setNivelar(safeGet('dgr_nivelar') !== '0');
       this.ctx.onstatechange = () => this.onStateChange?.();
       this.eqOn = safeGet('dgr_eq_on') === '1';
       if (this.eqOn) {
@@ -146,6 +160,13 @@ class NiteGRAudioEngine {
     this.eqFilters.forEach((f, i) => { f.gain.value = enabled ? (bands[i] || 0) : 0; });
     this.eqOn = !!enabled;
     this.updatePanners();
+  }
+
+  setNivelar(ligado) {
+    safeSet('dgr_nivelar', ligado ? '1' : '0');
+    if (!this.ctx) return;
+    this.vozes.disconnect();
+    this.vozes.connect(ligado ? this.nivelador : this.eqFilters[0]);
   }
 
   setSpatialMode(mode) { this.spatialMode = mode; this.updatePanners(); }
@@ -308,9 +329,9 @@ class NiteGRAudioEngine {
         n.spatial = spatial;
         n.direct = direct;
         try { n.gain.disconnect(); p.disconnect(); } catch {}
-        if (spatial) { n.gain.connect(p); p.connect(this.eqFilters[0]); }
+        if (spatial) { n.gain.connect(p); p.connect(this.vozes); }
         else if (direct) n.gain.connect(this.silence());
-        else n.gain.connect(this.eqFilters[0]);
+        else n.gain.connect(this.vozes);
       }
       const quiet = !direct || n.muted || this.deafened;
       if (n.keep.muted !== quiet) { n.keep.muted = quiet; if (!quiet) n.keep.play().catch(() => {}); }

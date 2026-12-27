@@ -1,0 +1,46 @@
+/* Bots do servidor: galeria, bots próprios e a janela de criação. */
+.bots-intro { margin-bottom: 16px; }
+.bots-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.bot-cartao { display: flex; flex-direction: column; gap: 6px; padding: 16px; border-radius: var(--quina); background: var(--bg1); box-shadow: var(--topo-luz), inset 0 0 0 1px var(--borda); transition: background .2s, box-shadow .2s; }
+.bot-cartao header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.bot-cartao > b { font-family: var(--display); font-size: 1.2rem; }
+.bot-cartao p { flex: 1; font-size: .92rem; line-height: 1.4; }
+.bot-cartao .btn { align-self: flex-start; margin-top: 8px; }
+.bot-cartao.ligado { background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 17%, var(--bg1)), var(--bg1) 62%); box-shadow: var(--topo-luz), inset 0 0 0 1px color-mix(in srgb, var(--accent) 38%, transparent); }
+.bot-icone { display: grid; flex: none; place-items: center; width: 46px; height: 46px; border-radius: calc(var(--quina) * .64); background: var(--bg3); color: var(--text2); }
+.bot-cartao.ligado .bot-icone, .bot-previa .bot-icone { background: var(--accent); color: var(--on-accent); }
+
+.bot-linha { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); }
+.bot-linha:first-of-type { margin-top: 12px; }
+.bot-linha .bot-icone { width: 40px; height: 40px; margin-inline-end: 4px; }
+.bot-linha > div { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.bot-linha :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#bot-prefixo { flex: none; width: 84px; text-align: center; font-weight: 700; }
+.bot-ex { overflow-wrap: anywhere; color: var(--accent-text); }
+.bot-ex-titulo { margin: 18px 0 8px; font-size: 1.1rem; }
+.bot-codigo { max-height: 240px; padding: 14px; overflow: auto; border-radius: var(--r); background: var(--bg0); font-size: .82rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+
+.bot-ajuste .switch-row { margin-bottom: 4px; }
+.bot-ajuste .switch-row + .field { margin-top: 14px; }
+.bot-ajuste p.small { margin-bottom: 12px; }
+.bot-previa { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+.bot-previa .field { margin-bottom: 0; }
+.bot-previa .bot-icone { width: 58px; height: 58px; }
+.bot-icones { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 4px; }
+.bot-icones .ghost-icon { width: 100%; height: 42px; border-radius: var(--r-sm); }
+.bot-icones .escolhido { background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 0 0 0 1.5px var(--accent); }
+#mb-mais { align-self: flex-start; }
+.bot-comando { display: grid; grid-template-columns: 170px 1fr auto; gap: 8px; align-items: start; margin-bottom: 8px; }
+.bot-comando textarea { width: 100%; min-width: 0; }
+.bot-gatilho { display: flex; align-items: center; gap: 6px; font-weight: 700; }
+.bot-gatilho input { width: 100%; min-width: 0; }
+@media (max-width: 640px) {
+  .bots-grade { grid-template-columns: 1fr; }
+  .bot-cartao { position: relative; padding-inline-start: 76px; }
+  .bot-cartao header { position: static; justify-content: flex-end; height: 26px; margin-bottom: -30px; }
+  .bot-cartao header .bot-icone { position: absolute; inset-inline-start: 16px; top: 16px; }
+  .bot-cartao > b { padding-inline-end: 64px; }
+  .bot-comando { grid-template-columns: 1fr auto; }
+  .bot-comando textarea { grid-column: 1; }
+  .bot-comando .ghost-icon { grid-row: 1; grid-column: 2; }
+}

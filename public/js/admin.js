@@ -247,6 +247,7 @@ function openServerSettings(serverId, tab = 'overview', focusUid = null) {
     ['overview', 'Visão geral', 'settings', canI('MANAGE_SERVER', srv)],
     ['roles', 'Cargos', 'shield', canI('MANAGE_ROLES', srv)],
     ['members', 'Membros', 'users', true],
+    ['bots', 'Bots', 'bot', podeMexerNosBots(srv)],
     ['invites', 'Convites', 'link', canI('MANAGE_SERVER', srv)],
     ['bans', 'Banimentos', 'hammer', canI('BAN_MEMBERS', srv)],
     ['reports', 'Denúncias', 'flag', canI('BAN_MEMBERS', srv) || canI('KICK_MEMBERS', srv)],
@@ -284,7 +285,7 @@ function drawServerSettings() {
   el.querySelector('[data-sstab].active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   const box = el.querySelector('#ss-content');
   const scroll = box.scrollTop;
-  ({ overview: ssOverview, roles: ssRoles, members: ssMembers, invites: ssInvites, bans: ssBans, reports: ssReports, audit: ssAudit })[srvSettings.tab](box, srv);
+  ({ overview: ssOverview, roles: ssRoles, members: ssMembers, bots: ssBots, invites: ssInvites, bans: ssBans, reports: ssReports, audit: ssAudit })[srvSettings.tab](box, srv);
   hydrateIcons(box);
   box.scrollTop = scroll;
 }

@@ -188,6 +188,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
       { label: 'Copiar meu número', icon: 'copy', fn: () => copyText(`#${S.me.id}`, 'Número copiado.') },
       { label: 'Falar com a equipe', icon: 'hand', fn: () => openSupport() },
       S.me.isPlatformAdmin && { label: 'Painel ADM', icon: 'diamond', hint: numeroAdm() || '', fn: () => openAdmin() },
+      { label: 'Músicas', icon: 'music', fn: () => niteMusica.abrir() },
       { label: 'Configurações', icon: 'settings', fn: () => openSettings() }
     ]);
   }
@@ -437,6 +438,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     if (acao === 'camera') alternarCamera();
     if (acao === 'mais') openMenu(0, 0, [
       { label: 'Sons', icon: 'sticker', fn: () => soundboardPopover(b.getBoundingClientRect()) },
+      { label: 'Músicas', icon: 'music', fn: () => niteMusica.abrir() },
       { label: voice.noiseSuppression ? 'Desligar supressão de ruído' : 'Ligar supressão de ruído', icon: 'wand-sparkles', fn: () => $('#vp-ns')?.click() },
       { label: 'Áudio espacial', icon: 'orbit', fn: () => $('#vp-spatial')?.click() },
       { label: 'Configurações de voz', icon: 'settings', fn: () => openSettings('voice') }
@@ -658,7 +660,7 @@ if (document.documentElement.classList.contains('iphone')) (() => {
     corDoRelogio = estilo;
     try { window.Capacitor?.nativePromise?.('SystemBars', 'setStyle', { style: estilo })?.catch?.(() => {}); } catch { }
   }
-  new MutationObserver(pintarRelogio).observe(html, { attributes: true, attributeFilter: ['data-theme', 'data-cor'] });
+  new MutationObserver(pintarRelogio).observe(html, { attributes: true, attributeFilter: ['data-theme', 'data-cor', 'data-claro'] });
   new MutationObserver(pintarRelogio).observe($('#layer'), { childList: true });
   new MutationObserver(pintarRelogio).observe($('#auth'), { attributes: true, attributeFilter: ['class'] });
   pintarRelogio();

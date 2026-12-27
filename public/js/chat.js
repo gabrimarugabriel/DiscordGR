@@ -260,7 +260,7 @@ function messageHtml(msg, prev, info) {
   const own = msg.authorId === S.me.id && !msg.isBot;
   const figurinha = figurinhaDe(msg.content);
   return `<div class="msg ${grouped ? 'grouped' : ''} ${figurinha ? 'com-figurinha' : ''} ${own ? 'own' : ''} ${msg.isIA ? 'ia' : ''} ${mentionsMe(msg) ? 'mentioned' : ''} ${msg.pinned ? 'pinned' : ''} ${bubble}" data-mid="${esc(msg.id)}">
-    <div class="msg-gutter">${grouped ? `<span class="msg-time mini">${fmtTime(msg.createdAt)}</span>` : bot ? `<div class="avatar bot" style="--s:40px">${icon('sparkles', 18)}</div>` : `<span data-user="${esc(msg.authorId)}">${avatarHtml(msg.authorId, 40)}</span>`}</div>
+    <div class="msg-gutter">${grouped ? `<span class="msg-time mini">${fmtTime(msg.createdAt)}</span>` : bot ? `<div class="avatar bot" style="--s:40px">${icon(Object.hasOwn(ICON_PATHS, msg.botIcon || '') ? msg.botIcon : 'sparkles', msg.botIcon ? 21 : 18)}</div>` : `<span data-user="${esc(msg.authorId)}">${avatarHtml(msg.authorId, 40)}</span>`}</div>
     <div class="msg-body">${ref}${head}${content}
       ${(msg.attachments || []).length ? attachmentsHtml(msg.attachments) : ''}
       ${msg.poll ? pollHtml(msg) : ''}${cartao}${msg.content && !cartao ? extractEmbeds(msg.content) : ''}
@@ -613,6 +613,7 @@ function autoGrow() {
   if (!t.offsetParent) { t.style.height = ''; return; }
   t.style.height = 'auto';
   t.style.height = Math.min(t.scrollHeight, 220) + 'px';
+  t.style.overflowY = t.scrollHeight > 220 ? 'auto' : 'hidden';
 }
 
 function renderReplyBar() {
@@ -725,7 +726,7 @@ let typingSentAt = 0;
 function medirBarras() {
   const b = $('#messages'), noFim = b.scrollHeight - b.scrollTop - b.clientHeight < 4;
   const m = $('.main').style, call = $('.barra-call.dentro')?.offsetHeight || 0; // no celular, a barra da call fica logo abaixo do topo
-  m.setProperty('--barra-topo', `${$('#topbar').offsetHeight + (call && call + 4)}px`);
+  m.setProperty('--barra-topo', `${$('#topbar').offsetHeight + (parseFloat(getComputedStyle($('#topbar')).marginTop) || 0) + (call && call + 4)}px`);
   m.setProperty('--barra-escrever', `${$('.composer-area').offsetHeight}px`);
   if (noFim) b.scrollTop = b.scrollHeight;
 }
@@ -826,6 +827,7 @@ function handleAutocomplete() {
     const q = word.slice(1).toLowerCase();
     if (info?.kind === 'server') items = info.srv.channels.filter(c => c.type !== 'voice' && c.name.includes(q)).slice(0, 8).map(c => ({ html: `${icon(channelIcon(c), 15)}<b>${esc(c.name)}</b>`, insert: `<#${c.id}> ` }));
   }
+  if (!items.length) items = sugestoesDeBots(before);
   if (!items.length) { ac.classList.add('hidden'); return; }
   ac.innerHTML = items.map((it, i) => `<button type="button" class="ac-item ${i === 0 ? 'sel' : ''}" data-i="${i}">${it.html}</button>`).join('');
   ac.classList.remove('hidden');

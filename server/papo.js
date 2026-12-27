@@ -110,7 +110,7 @@ const palavras = (s) => (fold(s).match(/[a-z0-9]+/g) || []).filter(w => !VAZIAS.
 // Só o assunto sai do servidor, sem quem perguntou. Devolve null se não achar uma página com esse nome.
 async function pesquisar(assunto) {
   const q = new URLSearchParams({ action: 'query', format: 'json', generator: 'search', gsrsearch: assunto, gsrlimit: '4', prop: 'extracts|pageprops', exintro: '1', explaintext: '1', exsentences: '3', exlimit: '4', ppprop: 'disambiguation' });
-  const r = await fetch(`https://pt.wikipedia.org/w/api.php?${q}`, { headers: { 'user-agent': 'NiteGR/1.1' }, signal: AbortSignal.timeout(6000) });
+  const r = await fetch(`https://pt.wikipedia.org/w/api.php?${q}`, { headers: { 'user-agent': 'NiteGR/1.2' }, signal: AbortSignal.timeout(6000) });
   if (!r.ok) return null;
   const alvo = palavras(assunto);
   const paginas = Object.values((await r.json()).query?.pages || {}).filter(p => p.extract && !p.pageprops).map(p => {

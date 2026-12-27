@@ -630,6 +630,7 @@ const ACTIONS = {
   'support-server': () => openServer('srv-geral'),
   'read-rules': () => lerRegras(),
   'mural': () => openMural(),
+  'musicas': () => niteMusica.abrir(),
   'accept-rules': (el) => aceitarRegras(el),
   'support-kind': (el) => openSupport({ kind: el.dataset.kind }),
   'mobile-menu': () => document.querySelector('.app')?.classList.toggle('sidebar-open')
@@ -706,7 +707,7 @@ function quickSwitcher() {
   const acoes = [
     ['Adicionar amigo', 'user-plus', () => addFriendDialog()], ['Criar servidor', 'plus', () => createServerDialog()], ['Entrar com convite', 'link', () => joinServerDialog()],
     ['Mudar o tema', 'palette', () => openSettings('appearance')], ['Editar perfil', 'pencil', () => openSettings('profile')], ['Testar o microfone', 'mic', () => openSettings('voice')],
-    ['Falar com a equipe', 'hand', () => openSupport()], ['Mural de ideias', 'sparkles', () => openMural()], ['Loja', 'shopping-bag', () => openShop()], ['Planos GR', 'gem', () => openGR()], ['Configurações', 'settings', () => openSettings()]
+    ['Falar com a equipe', 'hand', () => openSupport()], ['Mural de ideias', 'sparkles', () => openMural()], ['Músicas', 'music', () => niteMusica.abrir()], ['Loja', 'shopping-bag', () => openShop()], ['Planos GR', 'gem', () => openGR()], ['Configurações', 'settings', () => openSettings()]
   ].map(([label, ic, go]) => ({ acao: true, label: traduzir(label), sub: traduzir('ação'), ic, novas: 0, go }));
   // sem nada digitado: o que tem mensagem nova, as últimas conversas e algumas ações
   const inicio = [...items.filter(i => i.novas), ...items.filter(i => !i.novas && !i.canal).slice(0, 5), ...acoes.slice(0, 4)].slice(0, 10);
@@ -752,7 +753,9 @@ function setupIdle() {
 }
 
 function applyAppearance() {
+  const m = $('#messages'), noFim = m && m.scrollHeight - m.scrollTop - m.clientHeight < 120;
   niteAparencia.aplicar();
+  if (noFim) setTimeout(() => { m.scrollTop = m.scrollHeight; }, 60); // a conversa muda de altura junto com o tema
   const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg0').trim();
   if (bg) $('meta[name=theme-color]')?.setAttribute('content', bg);
 }

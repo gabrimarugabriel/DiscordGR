@@ -49,6 +49,29 @@ Nome do recebedor, cidade e preços ficam no Painel ADM (só a conta #1). A chav
 É opcional, porque usa mais de 1 GB de bibliotecas. Sem ela, o painel mostra "não instalada" e as imagens
 **não** são analisadas. Para ligar, dentro do projeto: `npm run moderacao:instalar` e `npm start`.
 
+## Bots
+
+Cada servidor liga os seus em **Configurações do servidor › Bots** (`server/bots.js`). Os comandos começam com `!`,
+e dá para trocar o símbolo. Escreva `!ajuda` no canal para ver a lista. Os bots só falam em canais de texto abertos.
+
+| Bot | O que faz |
+|---|---|
+| Recepção | boas-vindas, despedida e cargo automático |
+| Xerife | barra convites, links, gritaria, repetição e palavras proibidas antes de a mensagem aparecer |
+| Diversão | `!dado`, `!moeda`, `!escolher`, `!8ball`, `!ppt`, `!piada`, `!amor`, `!numero` |
+| Lembretes | `!lembrar 10m texto`, `!lembretes`, `!cancelar 1` |
+| Níveis | `!nivel`, `!ranking` |
+| Sorteio | `!sortear 10m prêmio`, `!encerrar` |
+| Meu bot | até 5 por servidor, com 25 comandos cada |
+
+Para programar um bot, crie a chave na mesma tela e use o [`bot-example.js`](../bot-example.js). Ela só vale naquele
+servidor e o banco guarda só um resumo dela (hash).
+
+## Temas
+
+As cores ficam em `public/temas.css` e `public/style.css`, e os estilos prontos em `public/js/temas.js`. Um tema
+publicado na comunidade leva só quatro cores e opções conhecidas (`server/temas.js`), nunca CSS nem código.
+
 ## Para quem mexe no código
 
 | Pasta | O que é |

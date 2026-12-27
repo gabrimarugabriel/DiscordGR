@@ -382,7 +382,7 @@ function normalize(db) {
   if (!db.meta.nextUserId) db.meta.nextUserId = Math.max(0, ...Object.keys(db.users || {}).map(Number)) + 1;
   if (!db.meta.botToken) db.meta.botToken = crypto.randomBytes(18).toString('hex');
   for (const key of ['users', 'sessions', 'messages', 'uploads']) if (!db[key] || typeof db[key] !== 'object') db[key] = {};
-  for (const key of ['servers', 'groups', 'reports', 'platformBans', 'adminLog', 'shopItems', 'flags', 'tickets', 'ideias']) if (!Array.isArray(db[key])) db[key] = [];
+  for (const key of ['servers', 'groups', 'reports', 'platformBans', 'adminLog', 'shopItems', 'flags', 'tickets', 'ideias', 'temas']) if (!Array.isArray(db[key])) db[key] = [];
   if (!Array.isArray(db.meta.hiddenItems)) db.meta.hiddenItems = [];
   // pedidos Pix pendentes: mesma versão de banco, sem migração e sem tocar nas contas
   if (!Array.isArray(db.meta.pixOrders)) db.meta.pixOrders = [];

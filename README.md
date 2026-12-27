@@ -1,10 +1,10 @@
 <div align="center">
 
-<a href="https://github.com/gabrimarugabriel/DiscordGR/releases/latest"><img src="docs/fotos/faixa.png" width="100%" alt="NiteGR 1.1 beta. Converse, ligue e combine coisas com a sua turma."></a>
+<a href="https://github.com/gabrimarugabriel/DiscordGR/releases/latest"><img src="docs/fotos/faixa.png" width="100%" alt="NiteGR 1.2 beta. Converse, ligue e combine coisas com a sua turma."></a>
 
-# Versão nova: NiteGR 1.1 beta
+# Versão nova: NiteGR 1.2 beta
 
-**24 de dezembro de 2026** · [veja tudo o que mudou](NOVIDADES.md#11-beta)
+**27 de dezembro de 2026** · [veja tudo o que mudou](NOVIDADES.md#12-beta)
 
 <a href="https://github.com/gabrimarugabriel/DiscordGR/raw/main/download/NiteGR.exe"><img src="docs/fotos/baixar-windows.png" width="270" alt="Baixar para PC, Windows 10 e 11"></a>
 <a href="https://github.com/gabrimarugabriel/DiscordGR/raw/main/download/NiteGR-Android.apk"><img src="docs/fotos/baixar-android.png" width="270" alt="Baixar para Android, direto no celular"></a>
@@ -16,16 +16,14 @@
 
 O NiteGR é um lugar para conversar, ligar e combinar coisas com a sua turma. Não pede e-mail nem @: cada pessoa ganha um número, e é por ele que os amigos te encontram.
 
-### O que chegou na 1.1 beta
+### O que chegou na 1.2 beta
 
-- **Visual novo** no computador e no celular
-- **NiteGR para Android**, em um arquivo `.apk`
-- **Atualizar pelo aplicativo:** quando sai versão nova, aparece um botão
-- **Câmera** nas salas de voz e nas ligações, com tela cheia própria no celular
-- **Tela do iPhone** transmitida com som
-- **Assistente (IA):** uma conversa em que toda mensagem tem resposta
-- **Os seus próprios sons** na mesa de sons
-- **Cofre:** contas e mensagens podem ficar guardadas fora do servidor
+- **12 estilos prontos** e 6 lugares para os botões, além do seu próprio tema
+- **Vidro líquido** nas barras
+- **Músicas em MP3:** arraste os arquivos ou escolha uma pasta
+- **Bots** nos servidores, prontos ou feitos por você
+- **Som e transmissão de tela melhores**
+- **Menos memória** no programa de Windows
 
 ## O que dá para fazer
 
@@ -35,11 +33,17 @@ O NiteGR é um lugar para conversar, ligar e combinar coisas com a sua turma. N�
 | **Ligar** | voz e câmera com amigos, salas de voz e transmissão de tela |
 | **Juntar a turma** | servidores com canais, cargos e convites por link |
 | **Combinar** | marque dia e hora e veja quem vai |
-| **Brincar** | Ligue Quatro na conversa e uma pergunta nova por dia |
+| **Ouvir** | suas músicas em MP3, sozinho ou para a chamada toda |
+| **Brincar** | Ligue Quatro na conversa, bots e uma pergunta nova por dia |
+| **Deixar do seu jeito** | estilos prontos, temas e o lugar dos botões |
 | **Pedir ajuda** | servidor de suporte com regras e mural de ideias para votar |
 | **Cuidar** | painel de administração, denúncias, backup e restauração |
 
 <div align="center"><img src="docs/fotos/computador.png" width="68%" alt="Conversa e câmeras no computador"> <img src="docs/fotos/iphone-conversa.png" width="24%" alt="Sala de voz com câmeras no celular"></div>
+
+<div align="center"><img src="docs/fotos/temas.jpg" width="92%" alt="Seis estilos do NiteGR: Cristal, Gelo, Órbita, Arcade, Cafeteria e Estúdio"></div>
+
+<div align="center"><img src="docs/fotos/bots-e-musicas.jpg" width="92%" alt="Bots de um servidor e a lista de músicas em MP3"></div>
 
 <div align="center"><img src="docs/fotos/suporte.png" width="80%" alt="Servidor de suporte do NiteGR"></div>
 
@@ -129,7 +133,7 @@ npm run test:telas # percorre as telas (precisa do Microsoft Edge)
 | `mobile/` | iPhone e Android, com Capacitor |
 | `tests/` | testes |
 
-Quer criar um bot? Comece pelo [`bot-example.js`](bot-example.js). O resto está nos [detalhes técnicos](docs/DETALHES.md).
+Quer criar um bot? Crie a chave em **Configurações do servidor › Bots** e comece pelo [`bot-example.js`](bot-example.js). O resto está nos [detalhes técnicos](docs/DETALHES.md).
 
 ## Como ajudar
 
@@ -147,7 +151,7 @@ Quer criar um bot? Comece pelo [`bot-example.js`](bot-example.js). O resto está
 
 ## Código-fonte
 
-<a href="https://github.com/gabrimarugabriel/DiscordGR/archive/refs/heads/main.zip"><img src="docs/fotos/baixar-codigo.png" width="300" alt="Baixar o código-fonte da 1.1 beta"></a>
+<a href="https://github.com/gabrimarugabriel/DiscordGR/archive/refs/heads/main.zip"><img src="docs/fotos/baixar-codigo.png" width="300" alt="Baixar o código-fonte da 1.2 beta"></a>
 
 Também em [`.tar.gz`](https://github.com/gabrimarugabriel/DiscordGR/archive/refs/heads/main.tar.gz), ou com `git clone`, como está em [Monte o seu servidor](#monte-o-seu-servidor).
 

@@ -44,17 +44,105 @@ async function refreshIceServers() {
 }
 
 const QUALITIES = [
-  { id: '720p30', h: 720, w: 1280, fps: 30, label: '720p · 30 fps', bitrate: 2500000 },
+  { id: '720p30', h: 720, w: 1280, fps: 30, label: '720p · 30 fps', bitrate: 3500000 },
   { id: '1080p30', h: 1080, w: 1920, fps: 30, label: '1080p · 30 fps', bitrate: 6000000 },
-  { id: '1080p60', h: 1080, w: 1920, fps: 60, label: '1080p · 60 fps', bitrate: 9000000 },
-  { id: '1440p60', h: 1440, w: 2560, fps: 60, label: '1440p · 60 fps', bitrate: 14000000 },
-  { id: '2160p60', h: 2160, w: 3840, fps: 60, label: '4K · 60 fps', bitrate: 25000000 },
+  { id: '1080p60', h: 1080, w: 1920, fps: 60, label: '1080p · 60 fps', bitrate: 12000000 },
+  { id: '1440p60', h: 1440, w: 2560, fps: 60, label: '1440p · 60 fps', bitrate: 20000000 },
+  { id: '2160p60', h: 2160, w: 3840, fps: 60, label: '4K · 60 fps', bitrate: 30000000 },
   { id: '2160p120', h: 2160, w: 3840, fps: 120, label: '4K · 120 fps · ultra bitrate', bitrate: 75000000, ultra: true }
 ];
 
+// Estúdio: o som entra como é, em estéreo, sem os filtros que cortam música e instrumento.
+const somDeEstudio = () => safeGet('dgr_mic_modo') === 'estudio';
 function micConstraints() {
-  const id = safeGet('dgr_mic');
-  return { audio: { deviceId: id ? { ideal: id } : undefined, echoCancellation: true, noiseSuppression: voice.noiseSuppression, autoGainControl: true } };
+  const id = safeGet('dgr_mic'), estudio = somDeEstudio();
+  return { audio: { deviceId: id ? { ideal: id } : undefined, sampleRate: { ideal: 48000 }, channelCount: { ideal: estudio ? 2 : 1 },
+    echoCancellation: !estudio, noiseSuppression: !estudio && voice.noiseSuppression, autoGainControl: !estudio } };
+}
+async function mudarModoDoMicrofone(modo) {
+  safeSet('dgr_mic_modo', modo);
+  await switchMic(safeGet('dgr_mic'));
+  ajustarSom();
+}
+
+// ---------- qualidade do som e da imagem no caminho até as outras pessoas ----------
+// O navegador combina voz em mono e com pouca informação se ninguém pedir mais. Estes pedidos vão
+// no texto da conexão: estéreo, recuperação de pedaços perdidos e espaço para um som cheio.
+function linhasBoas(sdp, inicio = 0) {
+  return sdp.split(/(?=^m=)/m).map(parte => {
+    const fim = parte.includes('\r\n') ? '\r\n' : '\n';
+    if (/^m=audio/.test(parte)) {
+      const pt = parte.match(/a=rtpmap:(\d+) opus\/48000/i)?.[1];
+      if (!pt) return parte;
+      const quero = { stereo: 1, 'sprop-stereo': 1, useinbandfec: 1, maxaveragebitrate: 256000 };
+      const re = new RegExp(`^a=fmtp:${pt} (.*?)\\r?$`, 'm'), linha = parte.match(re);
+      const tem = Object.fromEntries((linha?.[1] || '').split(';').filter(Boolean).map(x => x.trim().split('=')));
+      const nova = `a=fmtp:${pt} ${Object.entries({ ...tem, ...quero }).map(([k, v]) => `${k}=${v}`).join(';')}`;
+      return linha ? parte.replace(re, () => nova + (fim === '\r\n' ? '\r' : '')) : parte.replace(new RegExp(`^(a=rtpmap:${pt} .*)$`, 'm'), (l) => `${l.replace(/\r$/, '')}${fim}${nova}${fim === '\r\n' ? '\r' : ''}`);
+    }
+    // a imagem já começa boa, em vez de passar segundos borrada enquanto a conexão se mede
+    if (inicio && /^m=video/.test(parte)) {
+      for (const [, pt] of parte.matchAll(/^a=rtpmap:(\d+) (?:AV1|VP9|VP8|H264)\/90000/gim)) {
+        const re = new RegExp(`^(a=fmtp:${pt} .*?)(\\r?)$`, 'm');
+        parte = re.test(parte) ? parte.replace(re, (_, l, r) => `${l};x-google-start-bitrate=${inicio}${r}`)
+          : parte.replace(new RegExp(`^(a=rtpmap:${pt} .*?)(\\r?)$`, 'm'), (_, l, r) => `${l}${fim}a=fmtp:${pt} x-google-start-bitrate=${inicio}${r}`);
+      }
+    }
+    return parte;
+  }).join('');
+}
+const partidaDaTela = () => (voice.screenStream && voice.screenQuality ? Math.round(Math.min(5000, Math.max(1500, effectiveBitrate(voice.screenQuality) / 3000))) : 0);
+const ouvirBem = (d) => ({ type: d.type, sdp: linhasBoas(d.sdp, partidaDaTela()) });
+// cria a minha parte da conexão já com os pedidos; se o navegador não aceitar, vai do jeito comum
+async function descreverMinhaParte(pc, tipo) {
+  // se chegou uma oferta nesse meio-tempo, a minha sai depois: o navegador chama de novo quando a conversa sossega
+  const vez = () => pc.signalingState === (tipo === 'offer' ? 'stable' : 'have-remote-offer');
+  try {
+    const d = tipo === 'offer' ? await pc.createOffer() : await pc.createAnswer();
+    if (!vez()) return false;
+    await pc.setLocalDescription({ type: d.type, sdp: linhasBoas(d.sdp) });
+  } catch {
+    // sem dizer o tipo o navegador escolhe pelo momento: fora da vez, sairia uma oferta no lugar da resposta
+    if (!vez()) return false;
+    await pc.setLocalDescription();
+  }
+  return pc.localDescription?.type === tipo;
+}
+// Cada pessoa recebe direto de quem fala: com a sala cheia a voz usa um pouco menos para caber na internet.
+function ajustarSom() {
+  const n = voice.peers.size, faixasDaTela = voice.screenStream?.getAudioTracks() || [];
+  const cheio = !!window.niteMusica?.naChamada || somDeEstudio();
+  const voz = n <= 4 ? 96000 : n <= 9 ? 64000 : 40000, musica = n <= 4 ? 192000 : n <= 9 ? 128000 : 72000;
+  for (const p of voice.peers.values()) for (const s of p.pc.getSenders()) {
+    if (s.track?.kind !== 'audio') continue;
+    const params = s.getParameters();
+    if (!params.encodings?.length) continue;
+    const alvo = faixasDaTela.includes(s.track) || cheio ? musica : voz;
+    if (params.encodings[0].maxBitrate === alvo) continue;
+    Object.assign(params.encodings[0], { maxBitrate: alvo, priority: 'high', networkPriority: 'high' });
+    s.setParameters(params).catch(() => {});
+  }
+}
+// Formatos de vídeo em ordem de preferência. Placa de vídeo que codifica sozinha vence sempre;
+// sem ela, VP9 dá letra mais nítida em tela parada e H.264 pesa menos em jogo.
+const NOMES_DE_CODEC = { av1: 'AV1', vp9: 'VP9', h264: 'H.264', vp8: 'VP8' };
+async function ordenarCodecs(q) {
+  const todos = window.RTCRtpReceiver?.getCapabilities?.('video')?.codecs || [];
+  const nome = (c) => c.mimeType.split('/')[1].toLowerCase();
+  const pesado = q.w * q.h * q.fps > 1920 * 1080 * 31;
+  const base = pesado ? { h264: 4, vp8: 3, vp9: 2, av1: 1 } : { vp9: 4, h264: 3, vp8: 2, av1: 1 };
+  const nota = { ...base };
+  await Promise.all(Object.keys(base).map(async (n) => {
+    const c = todos.find(x => nome(x) === n);
+    if (!c) return;
+    try {
+      const r = await navigator.mediaCapabilities.encodingInfo({ type: 'webrtc', video: { contentType: c.mimeType + (n === 'h264' && c.sdpFmtpLine ? `;${c.sdpFmtpLine}` : ''), width: q.w, height: q.h, framerate: q.fps, bitrate: effectiveBitrate(q) } });
+      if (r.supported && r.powerEfficient) nota[n] += { av1: 14, vp9: 11, h264: 11, vp8: 10 }[n];
+    } catch {}
+  }));
+  const quer = safeGet('dgr_stream_codec');
+  if (nota[quer]) nota[quer] += 100;
+  return todos.map((c, i) => [c, (nota[nome(c)] || 0) * 1000 - i]).sort((a, b) => b[1] - a[1]).map(x => x[0]);
 }
 
 function applyMicEnabled() {
@@ -148,7 +236,8 @@ async function ligarMicrofone() {
   if (!(await abrirMicrofone())) return;
   if (voice.channelId !== sala) return stopLocalMic();
   audioEngine.attachLocal(voice.localStream, S.me.id);
-  for (const p of voice.peers.values()) for (const t of voice.localStream.getAudioTracks()) p.pc.addTrack(t, voice.localStream);
+  window.niteMusica?.microfoneMudou();
+  await trocarMinhaVoz([]);
   rpc('voice:update', { muted: semVoz() }, { silent: true });
   renderVoicePanel();
 }
@@ -170,6 +259,7 @@ function stopLocalMic() {
   voice.localStream?.getTracks().forEach(t => t.stop());
   voice.localStream = null;
   audioEngine.detachLocal();
+  window.niteMusica?.microfoneMudou();
   tipoDeSom('auto');
 }
 
@@ -292,18 +382,19 @@ function getPeer(socketId, uid, starts = false) {
   pc.onnegotiationneeded = async () => {
     try {
       peer.makingOffer = true;
-      await pc.setLocalDescription();
-      S.socket.emit('webrtc:signal', { to: socketId, description: pc.localDescription });
+      if (await descreverMinhaParte(pc, 'offer')) S.socket.emit('webrtc:signal', { to: socketId, description: pc.localDescription });
     } catch (e) { if (pc.signalingState !== 'closed') console.warn('negociação', e); }
     finally { peer.makingOffer = false; }
   };
   pc.onicecandidate = ({ candidate }) => { if (candidate) S.socket.emit('webrtc:signal', { to: socketId, candidate }); };
   pc.onconnectionstatechange = () => vigiarConexao(socketId, peer);
   peer.vigia = setTimeout(() => religar(socketId, peer), 12000);
-  pc.ontrack = ({ track, streams }) => {
+  pc.ontrack = ({ track, streams, receiver }) => {
     const stream = streams[0] || new MediaStream([track]);
     if (track.kind === 'video' && camera.ids.get(socketId) === stream.id) return cameraDoOutro(socketId, peer.uid, stream, track);
     const isScreen = stream.getVideoTracks().length > 0 || voice.streamMeta.get(socketId) === stream.id;
+    // na transmissão uma folga pequena evita engasgos; a voz continua o mais imediata possível
+    if (isScreen) try { receiver.jitterBufferTarget = 90; } catch {}
     if (track.kind === 'video') {
       renderVideoTile(socketId, peer.uid, stream);
       track.onended = () => { removeVideoTile(socketId); audioEngine.detachStreamAudio(socketId); voice.streamMeta.delete(socketId); };
@@ -330,11 +421,30 @@ function calarQuemPrecisa() {
     if (n.muted !== quieto) audioEngine.setPeerMuted(n.uid, quieto);
   }
 }
+// O que sai como a minha voz: o microfone ou, com música na chamada, o microfone junto com ela (musica.js).
+function minhaVoz() {
+  const mista = window.niteMusica?.mistura;
+  if (mista) return { faixa: mista.getAudioTracks()[0], stream: mista };
+  const faixa = voice.localStream?.getAudioTracks()[0];
+  return faixa ? { faixa, stream: voice.localStream } : null;
+}
+async function trocarMinhaVoz(antigas) {
+  const voz = minhaVoz();
+  for (const p of voice.peers.values()) {
+    if (!p.ready) continue;
+    const s = p.pc.getSenders().find(x => x.track && antigas.includes(x.track));
+    if (s && voz) await s.replaceTrack(voz.faixa).catch(() => {});
+    else if (s) { try { p.pc.removeTrack(s); } catch {} }
+    else if (voz && !p.pc.getSenders().some(x => x.track === voz.faixa)) { try { p.pc.addTrack(voz.faixa, voz.stream); } catch {} } // renegocia sozinho
+  }
+  ajustarSom();
+}
 function sendMyTracks(peer) {
   if (peer.ready) return;
   peer.ready = true;
   const sent = new Set(peer.pc.getSenders().map(s => s.track));
-  if (voice.localStream) for (const t of voice.localStream.getTracks()) if (!sent.has(t)) peer.pc.addTrack(t, voice.localStream);
+  const voz = minhaVoz();
+  if (voz && !sent.has(voz.faixa)) peer.pc.addTrack(voz.faixa, voz.stream);
   if (voice.screenStream && !voice.screenStream.getTracks().some(t => sent.has(t))) addScreenTracks(peer.pc);
   mandarCamera(peer.pc);
 }
@@ -348,6 +458,8 @@ function vigiarConexao(socketId, peer) {
     peer.ligou = true;
     peer.falhou = false;
     peer.tentativas = 0;
+    ajustarSom();
+    tuneScreenSenders();
   } else if (estado === 'failed') religar(socketId, peer);
   else if (estado === 'disconnected') {
     clearTimeout(peer.vigia);
@@ -379,6 +491,7 @@ function closePeer(socketId) {
   removeVideoTile(socketId);
   esquecerCamera(socketId);
   ajustarCamera();
+  ajustarSom();
 }
 
 async function onSignal({ from, description, candidate }) {
@@ -394,11 +507,13 @@ async function onSignal({ from, description, candidate }) {
       if (peer.ignoreOffer) return;
       if (description.type === 'answer' && pc.signalingState !== 'have-local-offer') return; // resposta repetida
       peer.settingAnswer = description.type === 'answer';
-      try { await pc.setRemoteDescription(description); } finally { peer.settingAnswer = false; }
+      try {
+        try { await pc.setRemoteDescription(ouvirBem(description)); } catch (e) { if (pc.signalingState === 'closed') throw e; await pc.setRemoteDescription(description); }
+      } finally { peer.settingAnswer = false; }
+      ajustarSom();
       if (description.type === 'offer') {
         sendMyTracks(peer);
-        await pc.setLocalDescription();
-        S.socket.emit('webrtc:signal', { to: from, description: pc.localDescription });
+        if (await descreverMinhaParte(pc, 'answer')) S.socket.emit('webrtc:signal', { to: from, description: pc.localDescription });
       }
     } else if (candidate) {
       try { await pc.addIceCandidate(candidate); } catch (e) { if (!peer.ignoreOffer && pc.signalingState !== 'closed') console.warn('ice', e); }
@@ -497,6 +612,8 @@ function toggleLocalMute(uid) {
 async function setNoiseSuppression(on) {
   voice.noiseSuppression = on;
   safeSet('dgr_ns', on ? '1' : '0');
+  if (on && somDeEstudio()) return mudarModoDoMicrofone('voz'); // no estúdio não existe filtro para ligar
+  if (somDeEstudio()) return;
   const t = voice.localStream?.getAudioTracks()[0];
   if (t) await t.applyConstraints({ noiseSuppression: on, echoCancellation: true, autoGainControl: true }).catch(() => {});
 }
@@ -512,16 +629,10 @@ async function switchMic(deviceId) {
     const nt = ns.getAudioTracks()[0];
     if (!nt) throw new Error('Nenhuma faixa de microfone.');
     nt.enabled = !!audioEngine.localEnabled; // quem está mutado continua mutado durante a troca
-    for (const p of voice.peers.values()) {
-      let replaced = false;
-      for (const s of p.pc.getSenders()) {
-        if (s.track && oldTracks.includes(s.track)) { await s.replaceTrack(nt); replaced = true; }
-      }
-      // se por algum motivo o sender antigo sumiu, adiciona a nova faixa (renegocia sozinho)
-      if (!replaced) { try { p.pc.addTrack(nt, ns); } catch {} }
-    }
-    old.getTracks().forEach(t => t.stop());
     voice.localStream = ns;
+    window.niteMusica?.microfoneMudou();
+    await trocarMinhaVoz(oldTracks);
+    old.getTracks().forEach(t => t.stop());
     watchMic(ns);
     applyMicEnabled();
     audioEngine.attachLocal(ns, S.me.id);
@@ -661,6 +772,7 @@ function renderCallBar() {
 }
 
 function renderVoicePanel() {
+  window.niteMusica?.conferir();
   const panel = $('#voice-panel');
   renderCallBar();
   atualizarChamada();
@@ -745,7 +857,13 @@ function soundboardPopover(rect) {
   const owned = S.me.inventory || [], meus = S.me.sons || [];
   const sounds = [{ id: 'sound-free', name: 'Corneta', icon: 'megaphone' }, ...S.shop.items.filter(i => i.category === 'sound' && (!i.hidden || owned.includes(i.id)))];
   const el = openPopover(rect, `<div class="sb-title">Soundboard</div>
-    <div class="sb-rolar">
+    <div class="sb-abas" role="tablist"><button class="tab active" role="tab" aria-selected="true" data-sb-aba="sons">${icon('sticker', 16)} Sons</button><button class="tab" role="tab" aria-selected="false" data-sb-aba="musicas">${icon('music', 16)} Músicas</button></div>
+    <div class="sb-rolar sb-lado-musicas hidden">
+      <label class="switch-row inline"><span>Tocar para a chamada</span><input type="checkbox" class="switch" data-mus-todos /></label>
+      <div class="sb-musicas"></div>
+      <div class="sb-mais"><button class="btn sm" data-mus="arquivos">${icon('plus', 15)} Adicionar</button><button class="btn sm" data-mus="pasta">${icon('folder', 15)} Pasta</button><button class="btn sm" data-mus="abrir">${icon('maximize', 15)} Abrir</button></div>
+    </div>
+    <div class="sb-rolar sb-lado-sons">
       <div class="sb-sub">Meus sons <small>${meus.length}/${MAX_MEUS_SONS}</small></div>
       <div class="sb-meus">${meus.map(s => `<div class="sb-meu"><button class="sb-item" data-sound="${esc(s.id)}">${icon('music', 18)}<span data-nt>${esc(s.nome)}</span></button><button class="ghost-icon" data-tirar="${esc(s.id)}" title="Remover som" aria-label="Remover som">${icon('trash-2', 16)}</button></div>`).join('')}</div>
       <button class="btn sm wide" data-act="som-novo" ${meus.length >= MAX_MEUS_SONS ? 'disabled' : ''}>${icon('plus', 16)} Adicionar som ou música</button>
@@ -756,6 +874,15 @@ function soundboardPopover(rect) {
   }).join('')}</div>
     </div>
     <div class="sb-pe"><button class="btn sm" data-act="som-parar">${icon('square', 14)} Parar som</button><button class="link small" data-act="shop">Mais sons na Loja</button></div>`, { cls: 'sb-pop', side: 'top' });
+  el.querySelectorAll('[data-sb-aba]').forEach(b => b.onclick = () => {
+    const musicas = b.dataset.sbAba === 'musicas';
+    el.querySelectorAll('[data-sb-aba]').forEach(x => { x.classList.toggle('active', x === b); x.setAttribute('aria-selected', x === b); });
+    el.querySelector('.sb-lado-musicas').classList.toggle('hidden', !musicas);
+    el.querySelector('.sb-lado-sons').classList.toggle('hidden', musicas);
+    el.querySelector('.sb-pe').classList.toggle('hidden', musicas);
+    if (musicas) niteMusica.noSoundboard(el);
+    el.style.top = `${Math.max(8, Math.min(rect.top - el.offsetHeight - 10, innerHeight - el.offsetHeight - 8))}px`;
+  });
   el.querySelectorAll('[data-sound]').forEach(b => b.onclick = () => {
     if (b.classList.contains('locked')) { closePop(); openShop(); return; }
     rpc('voice:soundboard', { soundId: b.dataset.sound });
@@ -832,7 +959,7 @@ function tuneScreenSenders() {
       const params = sender.getParameters();
       if (!params.encodings?.length) params.encodings = [{}];
       Object.assign(params.encodings[0], {
-        maxBitrate: effectiveBitrate(q), maxFramerate: q.fps,
+        maxBitrate: effectiveBitrate(q), maxFramerate: q.fps, priority: 'medium', networkPriority: 'medium',
         scaleResolutionDownBy: Math.max(1, captured / q.h)
       });
       params.degradationPreference = preferSmooth(q) ? 'maintain-framerate' : 'maintain-resolution';
@@ -919,6 +1046,7 @@ async function screenShareDialog() {
         <label class="field grow"><span>Qualidade</span><select id="ss-q">${qs.map(q => `<option value="${q.id}" ${q.locked ? 'disabled' : ''} ${q.id === def.id ? 'selected' : ''}>${q.label}${q.locked ? ' — com GR' : ''}</option>`).join('')}</select></label>
         <label class="field grow"><span>Priorizar</span><select id="ss-mode">${STREAM_MODES.map(([id, l, d]) => `<option value="${id}" ${id === voice.screenMode ? 'selected' : ''}>${l} · ${d}</option>`).join('')}</select></label>
       </div>
+      <label class="field"><span>Formato do vídeo</span><select id="ss-codec">${[['', 'Automático · o melhor para este computador'], ['h264', 'H.264 · mais leve'], ['vp9', 'VP9 · letra mais nítida'], ['av1', 'AV1 · melhor imagem, pede placa de vídeo nova']].map(([id, l]) => `<option value="${id}" ${id === (safeGet('dgr_stream_codec') || '') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="check ${audioUnsupported ? 'disabled' : ''}"><input type="checkbox" id="ss-audio" ${shareAudio && !audioUnsupported ? 'checked' : ''} ${audioUnsupported ? 'disabled' : ''} /> Compartilhar o som do computador</label>
       <p class="note small">${icon('info', 14)} ${audioUnsupported
         ? 'Seu Windows não permite separar o som do NiteGR do resto do PC (precisa do Windows 10 22H2 ou do Windows 11). Para ninguém ouvir a própria voz de volta, a transmissão vai sem som.'
@@ -932,6 +1060,7 @@ async function screenShareDialog() {
         const q = QUALITIES.find(x => x.id === m.el.querySelector('#ss-q').value);
         const audio = m.el.querySelector('#ss-audio').checked;
         safeSet('dgr_stream_q', q.id);
+        safeSet('dgr_stream_codec', m.el.querySelector('#ss-codec').value);
         safeSet('dgr_stream_audio', audio ? '1' : '0');
         voice.screenMode = m.el.querySelector('#ss-mode').value;
         safeSet('dgr_stream_mode', voice.screenMode);
@@ -1012,6 +1141,8 @@ async function startScreenShare({ sourceId, quality, audio }) {
 async function publicarTela(stream, quality) {
   const video = stream.getVideoTracks()[0];
   stopScreenShare({ notify: false }); // uma transmissão por vez
+  voice.codecs = await ordenarCodecs(quality).catch(() => []);
+  if (video.readyState !== 'live' || !voice.channelId) return stream.getTracks().forEach(t => t.stop());
   voice.screenStream = stream;
   voice.screenQuality = quality;
   for (const p of voice.peers.values()) p.drop = p.bad = p.good = 0;
@@ -1037,8 +1168,10 @@ function addScreenTracks(pc) {
   for (const t of stream.getTracks()) {
     if (pc.getSenders().some(s => s.track === t)) continue;
     pc.addTrack(t, stream);
+    if (t.kind === 'video' && voice.codecs?.length) try { pc.getTransceivers().find(x => x.sender.track === t)?.setCodecPreferences(voice.codecs); } catch (e) { console.info('codec', e.message); }
   }
   tuneScreenSenders();
+  ajustarSom();
 }
 
 // Adapta a transmissão à rede de cada pessoa: com perda ou atraso alto, ela recebe um degrau a menos;
@@ -1052,9 +1185,11 @@ async function sampleScreenQuality() {
   for (const p of voice.peers.values()) {
     const sender = p.pc.getSenders().find(s => s.track === track);
     if (!sender) continue;
-    let loss = 0, rtt = 0, seen = false;
+    let loss = 0, rtt = 0, seen = false, pesado = false;
     try {
       (await sender.getStats()).forEach(r => {
+        // o computador não dá conta: imagem engasgando é pior do que um degrau a menos
+        if (r.type === 'outbound-rtp' && r.qualityLimitationReason === 'cpu') pesado = (r.framesPerSecond || 0) < qualityForPeer(p).fps * 0.6;
         if (r.type !== 'remote-inbound-rtp') return;
         seen = true;
         loss = Math.max(loss, Number(r.fractionLost) || 0);
@@ -1062,7 +1197,7 @@ async function sampleScreenQuality() {
       });
     } catch {}
     if (!seen) continue;
-    if (loss > 0.08 || rtt > 0.6) { p.bad++; p.good = 0; }
+    if (loss > 0.08 || rtt > 0.6 || pesado) { p.bad++; p.good = 0; }
     else if (loss < 0.02 && rtt < 0.3) { p.good++; p.bad = 0; }
     else p.bad = p.good = 0;
     if (p.bad >= 2 && p.drop < steps) { p.drop++; p.bad = 0; changed = true; }
@@ -1096,6 +1231,30 @@ function stopScreenShare({ notify = true } = {}) {
 }
 
 // ---------------- palco de vídeo ----------------
+// Mostra em cada transmissão o que está chegando de verdade: tamanho, quadros, velocidade e formato.
+const medidas = new Map();
+async function medirTelas() {
+  if (document.hidden || !voice.channelId) return;
+  for (const tile of $$('#stage-grid .tile[data-sid]')) {
+    const id = tile.dataset.sid, local = id === 'local';
+    const peer = local ? Array.from(voice.peers.values()).find(p => p.ligou) : voice.peers.get(id) || telasAssistidas.get(id);
+    const faixa = tile.querySelector('video').srcObject?.getVideoTracks()[0], rotulo = tile.querySelector('.tile-quality');
+    if (!peer || !faixa || !rotulo) continue;
+    const quem = local ? peer.pc.getSenders().find(s => s.track === faixa) : peer.pc.getReceivers().find(r => r.track === faixa);
+    const st = await quem?.getStats().catch(() => null);
+    if (!st) continue;
+    let r = null;
+    st.forEach(x => { if (x.kind === 'video' && x.type === (local ? 'outbound-rtp' : 'inbound-rtp')) r = x; });
+    if (!r?.frameHeight) continue;
+    const antes = medidas.get(id), bytes = r.bytesSent ?? r.bytesReceived ?? 0;
+    medidas.set(id, { bytes, em: r.timestamp });
+    const mb = antes && r.timestamp > antes.em ? (bytes - antes.bytes) * 8 / (r.timestamp - antes.em) / 1000 : 0;
+    const codec = NOMES_DE_CODEC[(st.get(r.codecId)?.mimeType || '').split('/')[1]?.toLowerCase()] || '';
+    rotulo.textContent = [`${r.frameHeight}p`, r.framesPerSecond ? `${Math.round(r.framesPerSecond)} fps` : '', mb > 0 ? `${mb.toFixed(1).replace('.', ',')} Mb/s` : '', codec].filter(Boolean).join(' · ');
+  }
+}
+setInterval(medirTelas, 3000);
+
 function renderVideoTile(id, uid, stream, isLocal = false) {
   let tile = $(`#tile-${CSS.escape(id)}`);
   if (!tile) {
@@ -1106,7 +1265,7 @@ function renderVideoTile(id, uid, stream, isLocal = false) {
     tile.dataset.sid = id;
     const vol = Math.round(Number(safeGet('dgr_stream_vol') || 0.8) * 100);
     tile.innerHTML = `<video autoplay playsinline muted></video>
-      <div class="tile-top"><span class="live">AO VIVO</span><span class="tile-name">${esc(isLocal ? 'Sua tela' : prof(uid).displayName)}</span>${isLocal ? '<span class="tile-quality"></span>' : ''}</div>
+      <div class="tile-top"><span class="live">AO VIVO</span><span class="tile-name">${esc(isLocal ? 'Sua tela' : prof(uid).displayName)}</span><span class="tile-quality"></span></div>
       <div class="tile-controls">
         ${isLocal ? `<span class="tile-note">${icon('eye', 14)} Prévia da sua transmissão (sem som para você)</span>` : `
         <button class="tc-btn" data-tile="mute" title="Mutar a transmissão">${icon('volume-2', 18)}</button>
