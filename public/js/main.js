@@ -970,10 +970,14 @@ function renderUpdateBar() {
   let left = 15;
   const draw = () => {
     bar.innerHTML = `${icon('refresh-cw', 16)}<span>${auto ? `Nova versão do NiteGR. Atualizando em ${left}s…` : voice.channelId ? 'Nova versão do NiteGR. Ela entra quando você sair da call.' : 'Nova versão do NiteGR disponível.'}</span>
-      <button class="btn sm primary" id="upd-now">Atualizar agora</button>${auto ? '<button class="btn sm" id="upd-later">Depois</button>' : ''}`;
+      <button class="btn sm primary" id="upd-now">Atualizar agora</button><button class="btn sm" id="upd-later">Depois</button>`;
     $('#upd-now').onclick = doReload;
-    const later = $('#upd-later');
-    if (later) later.onclick = () => { updateSnoozeUntil = Date.now() + 10 * 60000; renderUpdateBar(); };
+    $('#upd-later').onclick = () => {
+      updateSnoozeUntil = Date.now() + 10 * 60000;
+      bar.remove();
+      clearInterval(updateTimer);
+      updateTimer = setTimeout(renderUpdateBar, 10 * 60000 + 500); // o clearInterval lá de cima também cancela este
+    };
   };
   draw();
   updateTimer = setInterval(() => {

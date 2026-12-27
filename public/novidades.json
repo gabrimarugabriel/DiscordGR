@@ -8,6 +8,8 @@
     { "icone": "bot", "titulo": "Bots nos servidores", "texto": "Boas-vindas, moderação, jogos, níveis, sorteios e lembretes. Você também cria os seus." },
     { "icone": "volume-2", "titulo": "Som melhor nas chamadas", "texto": "A voz ganhou mais qualidade, e há um modo Estúdio em estéreo para música." },
     { "icone": "monitor-up", "titulo": "Transmissão mais nítida", "texto": "A imagem começa boa mais rápido e o app escolhe o melhor formato para o seu computador." },
-    { "icone": "hard-drive", "titulo": "Menos memória", "texto": "Minimizado, o programa de Windows quase para de usar memória e continua avisando." }
+    { "icone": "hard-drive", "titulo": "Menos memória", "texto": "Minimizado, o programa de Windows quase para de usar memória e continua avisando." },
+    { "icone": "shield", "titulo": "Mais privacidade", "texto": "As fotos JPEG perdem a localização antes de serem guardadas, e quem é denunciado não vê quem denunciou." },
+    { "icone": "check", "titulo": "Mais de 200 melhorias", "texto": "Chamadas, conversas, loja, bots e celular foram revisados parte por parte." }
   ]
 }

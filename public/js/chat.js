@@ -115,6 +115,7 @@ function renderOutboxBar() {
   if (!el) return;
   clearTimeout(chat.barraTimer);
   const agora = Date.now(), todos = myOutbox();
+  if (!todos.length) $$('#toasts .toast').filter(t => t._chave?.startsWith('error|Sem resposta do servidor. A mensagem ficou')).forEach(t => t.remove()); // já saiu
   if (todos.some(i => i.channelId === S.activeChannelId) || $('#messages .pendente')) renderMessages(); // a mensagem que ainda está saindo aparece na conversa
   // o envio normal leva um instante: a barra só aparece quando algo está atrasado
   const recentes = !S.socket?.connected ? [] : todos.filter(i => i.status === 'sending' && agora - (i.tentadoEm || 0) <= ATRASO);

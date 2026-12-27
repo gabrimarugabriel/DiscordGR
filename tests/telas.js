@@ -642,8 +642,13 @@ async function passo(p, titulo, fn) {
       const p = await nova({ ...o, armazenar: { dgr_idioma: 'pt', dgr_welcomed_1: '1' } });
       await p.abrir(URL_APP);
       await entrar(p, '1', 'SenhaDaEquipe1');
-      await p.ver('.modal', 'Novo acesso à sua conta'); // aparelho novo: a pessoa é avisada
-      await p.tocar('.modal-foot .btn', 'Entendi');
+      // o aviso de aparelho novo aparece nos aparelhos que já estavam na conta, não no que acabou de entrar
+      // (e a primeira entrada, sem ninguém conectado, fica guardada para o aparelho seguinte)
+      const antes = paginas.filter(x => x !== p && /equipe/.test(x.nome));
+      for (const q of antes.length ? [...antes, p] : []) {
+        await q.ver('.modal', 'Novo acesso à sua conta');
+        await q.tocar('.modal-foot .btn', 'Entendi');
+      }
       return p;
     };
     const iphone = SO === 'iphone';
